@@ -80,6 +80,21 @@ static void ycc_composite(float white, float black, float sat, const float tint[
 static void put_cm(uint8_t *dst, const float m[4][5]) { for (int k = 0; k < 3; k++) { uint16_t h[4] = { half_of(m[k][0]), half_of(m[k][1]), half_of(m[k][2]), half_of(m[k][4]) }; memcpy(dst + 8 * k, h, 8); } }
 static void putf(uint8_t *u, int off, float v) { memcpy(u + off, &v, 4); }
 
+/* The cache of drawn glass: the render server draws a backdrop group again only when its generation changed (what lies under it or its layers);
+ * here the same question is asked of the pixels: the region the shader reads (backdrop, margin and all) and every input of the draw are hashed,
+ * and when both match a shape drawn before, its result is copied back without running the shader, and no luma is sent (update_backdrop_luma
+ * samples only groups that were rendered again).  WS_GLASS_CACHE=0 turns it off. */
+static uint64_t hash_bytes(uint64_t h, const void *p, size_t n)
+{
+	const uint8_t *b = p; uint64_t w;
+	for (; n >= 8; n -= 8, b += 8) { memcpy(&w, b, 8); h = (h ^ w) * 0x9E3779B97F4A7C15ULL; h ^= h >> 29; }
+	while (n--) { h = (h ^ *b++) * 0x100000001B3ULL; }
+	return h;
+}
+#define GC_N 48
+static struct { int sx, sy, W, H; uint64_t hin, hpar; uint8_t *out; unsigned age; } gc[GC_N];
+static unsigned gc_clock;
+
 int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy)
 {
 	if (!g->has_params || !glass_init()) return 0;
@@ -88,6 +103,26 @@ int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy)
 	int W = x1 - x0, H = y1 - y0;
 	if (W < 8 || H < 8) { if (getenv("WS_GLASS_DEBUG")) fprintf(stderr, "glass_gpu: region %dx%d too small (origin %d,%d rect %d,%d %dx%d, image %dx%d)\n", W, H, ox, oy, g->rect.x, g->rect.y, g->rect.w, g->rect.h, img->w, img->h); return 0; }
 	int levels = 1; while ((W >> levels) > 0 || (H >> levels) > 0) levels++;
+	static int use_cache = -1; if (use_cache < 0) use_cache = !(getenv("WS_GLASS_CACHE") && !strcmp(getenv("WS_GLASS_CACHE"), "0"));
+	uint64_t hin = 0, hpar = 0; int ci = -1;
+	if (use_cache) {
+		hin = 0xcbf29ce484222325ULL;
+		for (int y = 0; y < H; y++) hin = hash_bytes(hin, img->px + (size_t)(y0 + y) * img->stride + (size_t)x0 * 4, (size_t)W * 4);
+		hpar = hash_bytes(0x84222325cbf29ce4ULL, &g->rect, sizeof g->rect);
+		int ints[4] = { g->radius, g->mode, g->has_under, sx - x0 }; hpar = hash_bytes(hpar, ints, sizeof ints);
+		hpar = hash_bytes(hpar, g->p, sizeof g->p); hpar = hash_bytes(hpar, g->set, sizeof g->set); hpar = hash_bytes(hpar, &g->src_blur, sizeof g->src_blur);
+		if (g->has_under) hpar = hash_bytes(hpar, g->under_m, sizeof g->under_m);
+		hpar = hash_bytes(hpar, &g->backdrop_id, sizeof g->backdrop_id);
+		static int verify = -1; if (verify < 0) verify = getenv("WS_GLASS_CACHE_VERIFY") && *getenv("WS_GLASS_CACHE_VERIFY") == '1';	/* debug: draw anyway and compare with what the cache had */
+		for (int i = 0; i < GC_N && !verify; i++) if (gc[i].out && gc[i].sx == x0 && gc[i].sy == y0 && gc[i].W == W && gc[i].H == H && gc[i].hin == hin && gc[i].hpar == hpar) {
+			for (int y = 0; y < H; y++) memcpy(img->px + (size_t)(y0 + y) * img->stride + (size_t)x0 * 4, gc[i].out + (size_t)y * W * 4, (size_t)W * 4);
+			gc[i].age = ++gc_clock;
+			if (getenv("WS_GLASS_DEBUG")) { static int hits; if (++hits % 100 == 1) fprintf(stderr, "glass_gpu: cache hits %d\n", hits); }
+			return 1;
+		}
+		if (getenv("WS_GLASS_DEBUG")) { static int miss; if (++miss % 100 == 1) fprintf(stderr, "glass_gpu: cache misses %d\n", miss); }
+		ci = 0; for (int i = 1; i < GC_N; i++) if (!gc[i].out || (gc[ci].out && gc[i].age < gc[ci].age)) ci = i;	/* a free slot, else the least recently used */
+	}
 
 	/* the backdrop with its mipmaps (2 x 2 averages) */
 	uint32_t fmt = getenv("WS_GLASS_SRGB") && atoi(getenv("WS_GLASS_SRGB")) ? 81 /* BGRA8Unorm_sRGB: the shader works on linear values */ : 80;
@@ -215,8 +250,13 @@ int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy)
 	int ok = pmwc_commit_wait(&L) == 0;
 	if (!ok && getenv("WS_GLASS_DEBUG")) fprintf(stderr, "glass_gpu: the command buffer failed\n");
 	free(L.b);
-	if (ok && pmwc_texture_get(dst, (uint32_t)W, (uint32_t)H, nx, (uint64_t)W * 4) == 0)
+	if (ok && pmwc_texture_get(dst, (uint32_t)W, (uint32_t)H, nx, (uint64_t)W * 4) == 0) {
 		for (int y = 0; y < H; y++) memcpy(img->px + (size_t)(y0 + y) * img->stride + (size_t)x0 * 4, nx + (size_t)y * W * 4, (size_t)W * 4);
+		if (ci >= 0) for (int i = 0; i < GC_N; i++) if (gc[i].out && gc[i].sx == x0 && gc[i].sy == y0 && gc[i].W == W && gc[i].H == H && gc[i].hin == hin && gc[i].hpar == hpar) {	/* only with WS_GLASS_CACHE_VERIFY */
+			int md = 0; for (size_t k = 0; k < (size_t)W * H * 4; k++) { int d = abs((int)gc[i].out[k] - (int)nx[k]); if (d > md) md = d; }
+			fprintf(stderr, "glass_gpu: cache verify %d,%d %dx%d: max difference %d\n", sx, sy, sw, sh, md); ci = i; break; }
+		if (ci >= 0) { free(gc[ci].out); gc[ci].out = nx; nx = NULL; gc[ci].sx = x0; gc[ci].sy = y0; gc[ci].W = W; gc[ci].H = H; gc[ci].hin = hin; gc[ci].hpar = hpar; gc[ci].age = ++gc_clock; }
+	}
 	free(lv); free(nx);
 	pmwc_release(src); pmwc_release(dst);
 	return ok;
