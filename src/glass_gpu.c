@@ -156,8 +156,11 @@ int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy)
 			if (cov <= 0) continue;
 			uint8_t *p = lv + ((size_t)y * W + x) * 4; float c[4] = { p[2] / 255.0f, p[1] / 255.0f, p[0] / 255.0f, p[3] / 255.0f }, o[4];
 			for (int k = 0; k < 4; k++) { const float *m = g->under_m + 5 * k; o[k] = m[0] * c[0] + m[1] * c[1] + m[2] * c[2] + m[3] * c[3] + m[4]; o[k] = o[k] < 0 ? 0 : o[k] > 1 ? 1 : o[k]; }
-			/* the strength: QuartzCore reduces a vibrant fill under glass (vibrancy_strength_reduction, inlined in prepare_layer_image: not decompiled yet); 0.3 is measured
-			 * against the Mac over identical backdrops (without it -6, with all of it +14 per channel) */
+			/* the strength K: an approximation.  QuartzCore has no strength factor: vibrancy_strength_reduction (inlined in prepare_layer_image, decompiled) only swaps the layer's
+			 * vibrantColorMatrix filter for a compositing filter vibrantColorMatrixSourceOver (0x2e6; backdropAwareVibrantColorMatrixSourceOver 0x3c when inputBackdropAware),
+			 * and that blend is out = dst + (M.dst - dst) * src.alpha (SW::tex_vibrant_color_matrix -> tex_mix), M's rows scaled by the layer's colour (render_vibrant_color_matrix).
+			 * The tile's colour is white, alpha 1, opacity 1, so Apple writes M.dst whole; what dst holds when the tile is drawn (the order against the glass's backdrop
+			 * capture) is not settled, and this K = 0.3 (measured over identical backdrops: K 0 gives -6, K 1 gives +14 per channel) stands in for it */
 			static float K = -1; if (K < 0) K = getenv("WS_GLASS_UNDER_K") ? (float)atof(getenv("WS_GLASS_UNDER_K")) : 0.3f;
 			for (int k = 0; k < 3; k++) { float v = c[k] + K * (o[k] * cov - c[k] * o[3] * cov); c[k] = v > 1 ? 1 : v < 0 ? 0 : v; }
 			p[2] = (uint8_t)(c[0] * 255 + 0.5f); p[1] = (uint8_t)(c[1] * 255 + 0.5f); p[0] = (uint8_t)(c[2] * 255 + 0.5f);

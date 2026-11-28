@@ -857,7 +857,7 @@ static void glass_walk(uint64_t id, double ox, double oy, double pbx, double pby
 	if (l->cls == 'E' && l->w > 3 && l->h > 3 && *n < max) { out[*n].x = (int)(x + 0.5); out[*n].y = (int)(H - (y + l->h) + 0.5); out[*n].w = (int)(l->w + 0.5); out[*n].h = (int)(l->h + 0.5); out[*n].radius = (int)(l->cr + 0.5); out[*n].mode = (l->w < 160 || l->h < 160) ? 10 : 9;
 		out[*n].p = gl ? (const float (*)[4])gl->gp : NULL; out[*n].set = gl ? gl->gset : NULL; out[*n].src_blur = gb;
 		out[*n].under_m = NULL; out[*n].backdrop_id = gl && gl->bid && gl->tracks_luma ? gl->bid : 0;	/* only a backdrop that tracks its luma is reported (the Now Playing module's does not: its glass keeps the light style over a dark backdrop on the Mac) */
-		if (glass_vcm && fabs(glass_vcm->w - l->w) < 1 && fabs(glass_vcm->h - l->h) < 1) { out[*n].under_m = glass_vcm->vcmM; glass_vcm->under_glass = 1; glass_vcm = NULL; }	/* the tile's vibrant fill lies under its glass (same size, drawn before) */
+		if (glass_vcm && fabs(glass_vcm->w - l->w) < 1 && fabs(glass_vcm->h - l->h) < 1) { out[*n].under_m = glass_vcm->vcmM; glass_vcm->under_glass = 1; if (getenv("CA_DEBUG_VCM")) fprintf(stderr, "ca_scene: vibrant layer under glass %gx%g: colour %g %g %g %g (set %d) opacity %g\n", glass_vcm->w, glass_vcm->h, glass_vcm->col[0], glass_vcm->col[1], glass_vcm->col[2], glass_vcm->col[3], glass_vcm->any_col, (glass_vcm->unk[0] & 0xff) / 255.0); glass_vcm = NULL; }	/* the tile's vibrant fill lies under its glass (same size, drawn before) */
 		(*n)++; }
 	if (l->vcm) glass_vcm = l;
 	if (l->gp) gl = l;
