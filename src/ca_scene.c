@@ -42,6 +42,8 @@ typedef struct {
 	uint64_t subs[MAXS]; int nsubs;
 	uint64_t img;		/* id of the Image object, 0: none */
 	uint64_t bid;			/* a CABackdropLayer: the id of its render BackdropLayer (the luma reports name it) */
+	int sdf_kind, sdf_merge; float sdf_smooth, sdf_gauss, sdf_off;	/* an SDFLayer ('S'): its effect kind, mergeElements, smoothness, gaussianRadius, effectOffset */
+	uint8_t el_mode, el_op;		/* an SDFElementLayer ('E'): its mode and operation */
 	int tracks_luma;		/* its tracksLuma: bit 2 of the BackdropLayer's Object flags (update_backdrop_luma takes only render backdrops whose word at +0xc & 0x4ff is 0x403: type 3 with that bit, moved to 0x400) */
 	char cls;			/* the class of the layer by its class object: 0 plain, 'E' CASDFElementLayer (0x2f), 'S' CASDFLayer (0x30), 'B' CABackdropLayer (3) */
 	double dd[6]; uint32_t unk[5];	/* the doubles of the record (position, ?, ?, size) and the words between the colour and them */
@@ -119,7 +121,7 @@ static img_t *getimg(uint64_t id) { for (int i = 0; i < nIM; i++) if (IM[i].id =
 
 /* ---- decoder ---- */
 struct shape { int nt, np; uint8_t *types; double *pts; float fill[5]; float stroke[5]; double lw; int rule, cap, join; int has_path; };	/* a CAShapeLayer (CA::Render::ShapeLayer 0x33 with a CA::Render::Path 0x26): the path elements (0 move 1 line 2 quad 3 cubic 4 close) and their points, the fill and stroke colours (5 floats like a layer's), the fill rule */
-typedef struct { int kind; uint64_t id; int attached; const uint8_t *inl; size_t inl_n; shape_t *pshape; grad_t *grad; int w, h, bpp, stride; uint64_t imgid; char cls; double vec[4]; int nvec; float tint[4]; int has_tint; int32_t shape[4]; int has_shape; int qcap; uint64_t bid; uint32_t bflags; int32_t bint[4]; } contents_t;	/* kind: 0 none, 1 image, 2 reference */
+typedef struct { int kind; uint64_t id; int attached; const uint8_t *inl; size_t inl_n; shape_t *pshape; grad_t *grad; int w, h, bpp, stride; uint64_t imgid; char cls; double vec[4]; int nvec; float tint[4]; int has_tint; int32_t shape[4]; int has_shape; int qcap; uint64_t bid; uint32_t bflags; int32_t bint[4]; int sdf_kind, sdf_merge; float sdf_smooth, sdf_gauss, sdf_off; uint8_t el_mode, el_op; } contents_t;	/* kind: 0 none, 1 image, 2 reference */
 static int cur_ool_msg;			/* the file number of the message being read, or -1 */
 static int ool_desc[256], n_ool;		/* descriptor indexes of its out-of-line data */
 static int ool_taken;
@@ -330,8 +332,14 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 		{ uint32_t bf = u32(r); uint64_t bid = u64(r); if (ct) { ct->bid = bid; ct->bflags = bf; } } skip_obj(r, depth + 1, NULL);	/* the vm_size_t: the id the render server reports the backdrop's luma with (BackdropDidChangeLuma: the u64 at +0x10 of the render BackdropLayer; the client looks its CABackdropLayer up by it) */
 		for (int i = 0; i < 4; i++) { uint32_t v = u32(r); if (ct) ct->bint[i] = (int32_t)v; }
 		raw(r, 0x20); u32(r); raw(r, 0x20); u8(r); break; }
-	case 0x2f: u32(r); u8(r); u8(r); u32(r); u32(r); u32(r); u8(r); if (ct) ct->cls = 'E'; break;		/* SDFElementLayer: Object flags, i8 mode, i8 operation, i32 contentsZeroValueDistance, i32 contentsOneValueDistance, i32 gradientOvalization, i8 hitTestsAsFill (Solarium docs/RENDER-STREAM.md) */
-	case 0x30: u32(r); raw(r, 0x70); if (ct) ct->cls = 'S'; break;		/* SDFLayer: Object flags, 0x70 bytes of effect parameters */
+	case 0x2f: { u32(r); uint8_t md = u8(r), op = u8(r); u32(r); u32(r); u32(r); u8(r); if (ct) { ct->cls = 'E'; ct->el_mode = md; ct->el_op = op; } break; }		/* SDFElementLayer: Object flags, i8 mode, i8 operation, i32 contentsZeroValueDistance, i32 contentsOneValueDistance, i32 gradientOvalization, i8 hitTestsAsFill (Solarium docs/RENDER-STREAM.md) */
+	case 0x30: {		/* CA::Render::SDFLayer::SDFLayer(Decoder*) (decompiled, 0x7ff80d33016e): Object flags, decode_data of the 0x70 bytes of effect parameters (vm_size_t length, then the bytes), i8 effect kind (0..8),
+				 * i32 smoothness, i32 gaussianRadius, i32 effectOffset (float bits), i8 mergeElements, vm_size_t (the element list), a Gradient when the kind is 3 */
+		u32(r); uint64_t dl = u64(r); if (dl && dl != 0xffffffffULL && dl != ~0ULL) raw(r, dl);
+		uint8_t kind = u8(r); uint32_t sm = u32(r), ga = u32(r), eo = u32(r); uint8_t mg = u8(r); u64(r);
+		if (kind == 3) { uint64_t n = u64(r); u32(r); uint32_t fl = u32(r) & 0xff; if (n) { raw(r, 20 * n); if (fl & 2) raw(r, 4 * n); if (fl & 4) raw(r, 0x20 * n - 0x20); } }	/* Gradient: as the GradientLayer's */
+		if (ct) { ct->cls = 'S'; ct->sdf_kind = kind; ct->sdf_merge = mg != 0; memcpy(&ct->sdf_smooth, &sm, 4); memcpy(&ct->sdf_gauss, &ga, 4); memcpy(&ct->sdf_off, &eo, 4); }
+		break; }
 	case 0x40: u32(r); u64(r); skip_cf(r, 0); u8(r); break;		/* SeparatedOptions: i32, i64, a CF dictionary, i8 */
 	case 7: u32(r); break;		/* Object (QuartzCore decode_object: a bare Object: its flags) */
 	case 0x14: {		/* GradientLayer: Object flags, Gradient (vm_size_t n, i32 width = 5, i32 flags, n*5*4 bytes, locations n*4 if flags & 2, interpolations n*0x20-0x20 if flags & 4), 2 x 2 cgfloats, 2 x 2 cgfloats, atom, i32, a texture object if Object flags bit 11, colorspace */
@@ -467,7 +475,7 @@ static void do_layer(rd *r, int depth, uint64_t id)
 		{ const uint8_t *ra = raw(r, 16), *rb = raw(r, 16); if (ra && rb && id && !r->err) { layer_t *lr = get(id); if (lr) { memcpy(lr->rectA, ra, 16); memcpy(lr->rectB, rb, 16); lr->has_rects = 1; } } }
 		u64(r); u64(r); raw(r, 0x14); const uint8_t *sof = raw(r, 8);
 		uint32_t srb = u32(r); if (id && !r->err && sof) { layer_t *ls = get(id); if (ls) { memcpy(ls->shoff, sof, 8); memcpy(&ls->shrad, &srb, 4); ls->has_sh = 1; } }	/* shadowOffset (two floats) and shadowRadius, measured: 4 6 / 8 for .shadow(radius: 8, x: 4, y: 6); the shadow opacity is the byte at pod + 0x15 (0xff = 1.0) */
-		{ uint32_t crb = u32(r); float crf; memcpy(&crf, &crb, 4); if (id && !r->err) { layer_t *lc = get(id); if (lc) { lc->cr = crf; lc->cls = cls0.cls; if (cls0.bid) { lc->bid = cls0.bid; lc->tracks_luma = (cls0.bflags & 4) != 0; if (getenv("CA_DEBUG_BFLAGS")) fprintf(stderr, "ca_scene: backdrop %llx flags %#x ints %d %d %d %d\n", (unsigned long long)cls0.bid, cls0.bflags, cls0.bint[0], cls0.bint[1], cls0.bint[2], cls0.bint[3]); } if (cls0.grad) { if (lc->grad) { free(lc->grad->v); free(lc->grad->loc); free(lc->grad); } lc->grad = cls0.grad; } if (cls0.pshape) { if (lc->pshape) { free(lc->pshape->types); free(lc->pshape->pts); free(lc->pshape); } lc->pshape = cls0.pshape; } } } } u32(r); uint32_t bwb = u32(r);
+		{ uint32_t crb = u32(r); float crf; memcpy(&crf, &crb, 4); if (id && !r->err) { layer_t *lc = get(id); if (lc) { lc->cr = crf; lc->cls = cls0.cls; if (cls0.cls == 'S') { lc->sdf_kind = cls0.sdf_kind; lc->sdf_merge = cls0.sdf_merge; lc->sdf_smooth = cls0.sdf_smooth; lc->sdf_gauss = cls0.sdf_gauss; lc->sdf_off = cls0.sdf_off; if (getenv("CA_DEBUG_SDF")) fprintf(stderr, "ca_scene: SDF layer %llx %gx%g kind %d merge %d smoothness %g gaussianRadius %g effectOffset %g\n", (unsigned long long)id, lc->w, lc->h, lc->sdf_kind, lc->sdf_merge, lc->sdf_smooth, lc->sdf_gauss, lc->sdf_off); } if (cls0.cls == 'E') { lc->el_mode = cls0.el_mode; lc->el_op = cls0.el_op; if (getenv("CA_DEBUG_SDF")) fprintf(stderr, "ca_scene: SDF element %llx mode %d operation %d\n", (unsigned long long)id, lc->el_mode, lc->el_op); } if (cls0.bid) { lc->bid = cls0.bid; lc->tracks_luma = (cls0.bflags & 4) != 0; if (getenv("CA_DEBUG_BFLAGS")) fprintf(stderr, "ca_scene: backdrop %llx flags %#x ints %d %d %d %d\n", (unsigned long long)cls0.bid, cls0.bflags, cls0.bint[0], cls0.bint[1], cls0.bint[2], cls0.bint[3]); } if (cls0.grad) { if (lc->grad) { free(lc->grad->v); free(lc->grad->loc); free(lc->grad); } lc->grad = cls0.grad; } if (cls0.pshape) { if (lc->pshape) { free(lc->pshape->types); free(lc->pshape->pts); free(lc->pshape); } lc->pshape = cls0.pshape; } } } } u32(r); uint32_t bwb = u32(r);
 		{ const uint8_t *bc = raw(r, 0x14); if (id && !r->err && bc) { layer_t *lb = get(id); if (lb) { memcpy(&lb->bw, &bwb, 4); memcpy(lb->bcol, bc, 20); } } }	/* borderWidth (the second word after the corner radius) and the border colour (5 floats), measured against the stream of a SwiftUI stroke: 4.0 and green */
 		for (int i = 0; i < 5; i++) u32(r);
 		raw(r, 0x14); for (int i = 0; i < 5; i++) u32(r);
