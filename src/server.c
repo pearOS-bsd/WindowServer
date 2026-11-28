@@ -50,6 +50,7 @@ typedef struct {
 	uint32_t shadow_gen;
 	int blur_radius, blur_flag; float blur_amount;   /* SetWindowBackgroundBlurRadius */
 	ws_glass glass[WS_GLASS_MAX]; int nglass;   /* the glass shapes of the window */
+	ws_surface *under; int has_under;          /* the content of its render context that lies below its glass in the layer tree (drawn before the glass: the glass reads it as its backdrop) */
 	ws_rect *shape;       /* window-relative rectangles, NULL = the whole frame */
 	int nshape;
 	ws_rect *evshape; int nev;   /* SetWindowEventShape: where the window takes events, when different from where it is drawn */
@@ -205,7 +206,7 @@ int ws_release_window(ws_server *s, ws_wid id)
 	if (s->grab == id) s->grab = 0;
 	if (s->key_win == id) s->key_win = 0;
 	for (size_t i = 0; i < s->n; i++) { if (s->win[i].parent == id) s->win[i].parent = 0; if (s->win[i].mvparent == id) s->win[i].mvparent = 0; if (s->win[i].ogparent == id) s->win[i].ogparent = 0; }       /* children of a destroyed window lose their parent / groups */
-	ws_surface_free(w->backing); ws_surface_free(w->shadow); ws_surface_free(w->front); free(w->shape); free(w->gclip); free(w->evshape); free(w->cap_excl); free(w->mesh);
+	ws_surface_free(w->backing); ws_surface_free(w->under); ws_surface_free(w->shadow); ws_surface_free(w->front); free(w->shape); free(w->gclip); free(w->evshape); free(w->cap_excl); free(w->mesh);
 	bump(s);
 	if (w->shm[0]) ws_shm_unlink(w->shm);
 	*w = s->win[--s->n];
@@ -214,6 +215,14 @@ int ws_release_window(ws_server *s, ws_wid id)
 }
 
 ws_surface *ws_window_backing(ws_server *s, ws_wid id) { window *w = get(s, id); return w ? w->backing : NULL; }
+ws_surface *ws_window_under(ws_server *s, ws_wid id, int wd, int ht)
+{
+	window *w = get(s, id); if (!w || wd <= 0 || ht <= 0) return NULL;
+	if (w->under && (w->under->w != wd || w->under->h != ht)) { ws_surface_free(w->under); w->under = NULL; }
+	if (!w->under) w->under = ws_surface_new(wd, ht);
+	return w->under;
+}
+void ws_window_set_has_under(ws_server *s, ws_wid id, int on) { window *w = get(s, id); if (w && w->has_under != (on != 0)) { w->has_under = on != 0; bump(s); } else if (w && on) bump(s); }
 
 void ws_set_window_shape(ws_server *s, ws_wid id, const ws_rect *r, int n)
 {
@@ -1224,8 +1233,18 @@ static void compose_impl(ws_server *s, ws_surface *screen, int reference)
 		if (cur && !full_frame(all, scr) && !r_meet(cur[i].f, all)) continue;       /* nothing of this window (shadow and effect margin included) lies in the damage */
 		if (v[i]->mesh) {}       /* a window drawn through its mesh (the genie): its blur / glass stays out, else the backdrop of the unwarped rectangle stayed blurred (a blur spot) and every frame paid for it */
 		else if (v[i]->nglass > 0) {                                               /* the glass material (the Dock's bar, the menu bar, glass views): the window's shapes melt into one */
+			ws_surface *pre = NULL;
+			if (v[i]->has_under && v[i]->under) {	/* the content below the glass first: the glass reads it */
+				int sb = 0; for (int q = 0; q < v[i]->nglass; q++) if (v[i]->glass[q].src_blur > 0) sb = 1;
+				if (sb && (pre = ws_surface_new(screen->w, screen->h))) for (int y = 0; y < screen->h; y++) memcpy(pre->px + (size_t)y * pre->stride, screen->px + (size_t)y * screen->stride, (size_t)screen->w * 4);	/* the screen before it: a gaussianBlur backdrop blurs only that */
+				if (s->comp->flush) s->comp->flush(s->comp);
+				s->comp->over(s->comp, screen, v[i]->frame.x, v[i]->frame.y, v[i]->under, EFFA(v[i]), all);
+				if (s->comp->flush) s->comp->flush(s->comp);
+				ws_glass_pre = pre; ws_glass_under = v[i]->under; ws_glass_under_x = v[i]->frame.x; ws_glass_under_y = v[i]->frame.y;
+			}
 			if (s->comp->flush) s->comp->flush(s->comp);
 			ws_glass_regions(screen, v[i]->glass, v[i]->nglass, v[i]->frame.x, v[i]->frame.y);
+			ws_glass_pre = NULL; ws_glass_under = NULL; ws_surface_free(pre);
 		} else if (v[i]->blur_radius > 0) {                                          /* blur what is behind the window (sigma = radius / 2: an estimate) */
 			if (s->comp->flush) s->comp->flush(s->comp);
 			float sg = ws_blur_sigma(v[i]->blur_radius); int m = (int)ceilf(3.0f * sg);
@@ -1403,6 +1422,15 @@ int ws_set_window_glass_params(ws_server *s, ws_wid id, int slot, const float (*
 	g->backdrop_id = backdrop_id; g->owner = owner;
 	if (!p) { if (g->has_params) { g->has_params = 0; bump(s); } return 0; }
 	if (!g->has_params || memcmp(g->p, p, sizeof g->p) || memcmp(g->set, set, sizeof g->set) || g->src_blur != src_blur || g->has_under != (under_m != NULL) || (under_m && memcmp(g->under_m, under_m, sizeof g->under_m))) { memcpy(g->p, p, sizeof g->p); memcpy(g->set, set, sizeof g->set); g->src_blur = src_blur; g->has_under = under_m != NULL; if (under_m) memcpy(g->under_m, under_m, sizeof g->under_m); g->has_params = 1; bump(s); }
+	return 0;
+}
+int ws_set_window_glass_group(ws_server *s, ws_wid id, int slot, int nel, const int (*el)[5], float smooth)
+{
+	window *w = get(s, id); if (!w || slot < 0 || slot >= WS_GLASS_MAX) return -1;
+	ws_glass *g = &w->glass[slot];
+	if (nel < 2 || !el) nel = 0;
+	if (nel > WS_GLASS_ELEMS) nel = WS_GLASS_ELEMS;
+	if (g->nel != nel || g->smooth != smooth || (nel && memcmp(g->el, el, sizeof(int[5]) * (size_t)nel))) { g->nel = nel; g->smooth = smooth; if (nel) memcpy(g->el, el, sizeof(int[5]) * (size_t)nel); bump(s); }
 	return 0;
 }
 int ws_set_window_glass(ws_server *s, ws_wid id, ws_rect r, int radius, int mode) { return ws_set_window_glass_slot(s, id, 0, r, radius, mode); }

@@ -199,7 +199,8 @@ void ws_cursor_reveal(ws_server *, uint32_t cid);
 /* WS_GLASS_KEYS: the keys of a glassBackground filter (CA atoms 0x14d..0x1af, QuartzCore's GlassBackgroundFilter, Solarium docs/CONTROLCENTER-GLASS.md): p[key - 0x14d] = up to 4 numbers; has_params 0 = none (the compositor's own material) */
 #define WS_GLASS_KEY0 0x14d
 #define WS_GLASS_KEYS 100
-typedef struct { ws_rect rect; int radius, mode; int has_params; float p[WS_GLASS_KEYS][4]; unsigned char set[WS_GLASS_KEYS]; float src_blur; int has_under; float under_m[20]; uint64_t backdrop_id; int owner; } ws_glass;	/* backdrop_id / owner: the CABackdropLayer of the glass and its client (pid): the render server reports the luma of its backdrop (0x9dd9) */	/* has_under / under_m: a vibrantColorMatrix layer of the shape drawn before its glass (SwiftUI's tile): applied to the backdrop the glass reads */	/* src_blur: the inputRadius of the gaussianBlur backdrop the shape's glass reads (SwiftUI's container: its blur feeds the glass and is not drawn itself), 0 none */
+#define WS_GLASS_ELEMS 8
+typedef struct { ws_rect rect; int radius, mode; int has_params; float p[WS_GLASS_KEYS][4]; unsigned char set[WS_GLASS_KEYS]; float src_blur; int has_under; float under_m[20]; uint64_t backdrop_id; int owner; int nel; int el[WS_GLASS_ELEMS][5]; float smooth; } ws_glass;	/* backdrop_id / owner: the CABackdropLayer of the glass and its client (pid): the render server reports the luma of its backdrop (0x9dd9) */	/* has_under / under_m: a vibrantColorMatrix layer of the shape drawn before its glass (SwiftUI's tile): applied to the backdrop the glass reads */	/* src_blur: the inputRadius of the gaussianBlur backdrop the shape's glass reads (SwiftUI's container: its blur feeds the glass and is not drawn itself), 0 none */
 #define WS_GLASS_MAX 32
 typedef struct {
 	ws_wid id;
@@ -256,6 +257,10 @@ int ws_draw_text_small(ws_surface *img, int x, int y, const char *s, int scale);
 void ws_glass_regions(ws_surface *img, const ws_glass *g, int n, int origin_x, int origin_y);
 /* the parameters of a glass slot's glassBackground filter (NULL: none) */
 int ws_set_window_glass_params(ws_server *s, ws_wid id, int slot, const float (*p)[4], const unsigned char *set, float src_blur, const float *under_m, uint64_t backdrop_id, int owner);
+ws_surface *ws_window_under(ws_server *s, ws_wid id, int w, int h);	/* the surface of what lies below the window's glass (made or resized on demand) */
+void ws_window_set_has_under(ws_server *s, ws_wid id, int on);
+extern ws_surface *ws_glass_pre; extern const ws_surface *ws_glass_under; extern int ws_glass_under_x, ws_glass_under_y;	/* while a window's glass is drawn: the screen before its under-glass content, that content and where it lies (a source blur applies to the screen part only) */
+int ws_set_window_glass_group(ws_server *s, ws_wid id, int slot, int nel, const int (*el)[5], float smooth);	/* nel >= 2: the slot's shape is the smooth union (smoothness) of these rounded rectangles (window coordinates like the slot's rect); 0: a single shape */
 /* the luma of a glass's backdrop changed (glass_gpu): sls_carender sends it to the client through carender-stub */
 void ws_glass_luma(int owner, uint64_t backdrop_id, float luma) __attribute__((weak));
 /* the glass material over a rounded rectangle of the screen image: blur, saturation, lens at the edge, specular rim (mode 1 regular, 2 clear) */

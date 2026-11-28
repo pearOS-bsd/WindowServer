@@ -12,7 +12,8 @@
 #include <string.h>
 
 static int state;		/* 0 not tried, 1 ready, -1 not available */
-static uint64_t pso, pso_srgb;
+ws_surface *ws_glass_pre; const ws_surface *ws_glass_under; int ws_glass_under_x, ws_glass_under_y;
+static uint64_t pso, pso_srgb, pso_grp;	/* pso_grp: variable_blur_vert_lpf + glass_background_lpf, the glass of a group of SDF elements (its shape is a distance-field texture) */
 
 static int glass_init(void)
 {
@@ -45,6 +46,13 @@ static int glass_init(void)
 	a = NULL; n = 0;
 	if (pmwc_call(PMW_RENDER_PSO_NEW, q, sizeof q, &a, &n) == 0 && n >= 8) memcpy(&pso_srgb, a, 8);
 	free(a);
+	{	/* GlassBackgroundFilter::render without an inline element (pipeline 0x44): the backdrop at texture 3, the group's field at texture 4, the same 272-byte GlassBackgroundUniforms at buffer 1 */
+		uint64_t vg = pmwc_function(lib, "variable_blur_vert_lpf"), fg = pmwc_function(lib, "glass_background_lpf");
+		if (vg && fg) { rd->vertex_fn = vg; rd->fragment_fn = fg; rd->color[0].format = 80; a = NULL; n = 0;
+			if (pmwc_call(PMW_RENDER_PSO_NEW, q, sizeof q, &a, &n) == 0 && n >= 8) memcpy(&pso_grp, a, 8);
+			else fprintf(stderr, "WindowServer: glass group pipeline: %.*s\n", (int)n, a ? (char *)a : "");
+			free(a); }
+	}
 	state = 1;
 	fprintf(stderr, "WindowServer: Liquid Glass through QuartzCore's shaders\n");
 	return 1;
@@ -113,6 +121,7 @@ int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy)
 		hpar = hash_bytes(hpar, g->p, sizeof g->p); hpar = hash_bytes(hpar, g->set, sizeof g->set); hpar = hash_bytes(hpar, &g->src_blur, sizeof g->src_blur);
 		if (g->has_under) hpar = hash_bytes(hpar, g->under_m, sizeof g->under_m);
 		hpar = hash_bytes(hpar, &g->backdrop_id, sizeof g->backdrop_id);
+		if (g->nel >= 2) { hpar = hash_bytes(hpar, g->el, sizeof(int[5]) * (size_t)g->nel); hpar = hash_bytes(hpar, &g->smooth, sizeof g->smooth); }
 		static int verify = -1; if (verify < 0) verify = getenv("WS_GLASS_CACHE_VERIFY") && *getenv("WS_GLASS_CACHE_VERIFY") == '1';	/* debug: draw anyway and compare with what the cache had */
 		for (int i = 0; i < GC_N && !verify; i++) if (gc[i].out && gc[i].sx == x0 && gc[i].sy == y0 && gc[i].W == W && gc[i].H == H && gc[i].hin == hin && gc[i].hpar == hpar) {
 			for (int y = 0; y < H; y++) memcpy(img->px + (size_t)(y0 + y) * img->stride + (size_t)x0 * 4, gc[i].out + (size_t)y * W * 4, (size_t)W * 4);
@@ -146,6 +155,29 @@ int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy)
 		 * Here a shape is drawn only when its region was damaged, which is that condition; the Mac's sample period (next time rounded to 1/4 s) would need a compose scheduled for later, so every draw sends */
 		if (slot >= 0) { seen[slot].l = luma; seen[slot].t = tnow; ws_glass_luma(g->owner, g->backdrop_id, luma); }
 	}
+	int grp = g->nel >= 2 && pso_grp;
+	float *fd = NULL;
+	if (grp) {	/* the group's distance field, as SDFElementGroupNode draws it (LayerNode::apply, decompiled): each element's signed distance in device pixels (negative inside) with its
+			 * gradient, in a float surface, the first one copied, the next ones combined with ShaderUtils::sdf_union(src, dst, k), k = max(smoothness, 1e-4):
+			 *   kk = k * saturate(0.5 - 0.5 * dot(src.g, dst.g)); h = saturate(0.5 + 0.5 * (dst.d - src.d) / kk); d = mix(dst.d, src.d, h) - kk * h * (1 - h); g = mix(dst.g, src.g, h) */
+		float k = g->smooth > 1e-4f ? g->smooth : 1e-4f; fd = malloc((size_t)W * H * 16);
+		for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+			float px = x0 + x + 0.5f, py = y0 + y + 0.5f, D = 1e4f, Gx = 0, Gy = 0; int have = 0;
+			for (int e = 0; e < g->nel; e++) {
+				const int *el = g->el[e]; float ew = (float)el[2], eh = (float)el[3], r = (float)el[4], hw = ew / 2, hh = eh / 2;
+				if (r > hw) r = hw; if (r > hh) r = hh; if (r < 0) r = 0;
+				float dx = px - (ox + el[0] + hw), dy = py - (oy + el[1] + hh), sx_ = dx < 0 ? -1.0f : 1.0f, sy_ = dy < 0 ? -1.0f : 1.0f;
+				float qx = fabsf(dx) - (hw - r), qy = fabsf(dy) - (hh - r), d, gx, gy;
+				if (qx > 0 && qy > 0) { float l = sqrtf(qx * qx + qy * qy); d = l - r; gx = qx / l * sx_; gy = qy / l * sy_; }
+				else if (qx > qy) { d = qx - r; gx = sx_; gy = 0; }
+				else { d = qy - r; gx = 0; gy = sy_; }
+				if (!have) { D = d; Gx = gx; Gy = gy; have = 1; continue; }
+				float kk = k * clamp01(0.5f - 0.5f * (gx * Gx + gy * Gy)), h = kk > 1e-6f ? clamp01(0.5f + 0.5f * (D - d) / kk) : (D > d ? 1.0f : D < d ? 0.0f : 0.5f);
+				D = D + (d - D) * h - kk * h * (1 - h); Gx = Gx + (gx - Gx) * h; Gy = Gy + (gy - Gy) * h;
+			}
+			float *o = fd + ((size_t)y * W + x) * 4; o[0] = D; o[1] = Gx; o[2] = Gy; o[3] = 1;
+		}
+	}
 	if (g->has_under && !(getenv("WS_GLASS_NO_UNDER") && *getenv("WS_GLASS_NO_UNDER"))) {		/* the tile's vibrantColorMatrix fill, drawn before the glass on the Mac: M (4 x 5) on the backdrop inside the shape, the result added (premultiplied, alpha 0 adds) */
 		float R2 = (float)(g->radius > 0 ? g->radius : 0);
 		for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
@@ -153,6 +185,7 @@ int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy)
 			if (px_ < 0 || py_ < 0 || px_ > sw || py_ > sh) continue;
 			float cx_ = px_ < R2 ? R2 : px_ > sw - R2 ? sw - R2 : px_, cy_ = py_ < R2 ? R2 : py_ > sh - R2 ? sh - R2 : py_, dx_ = px_ - cx_, dy_ = py_ - cy_;
 			float d_ = sqrtf(dx_ * dx_ + dy_ * dy_) - R2 + 0.5f, cov = d_ <= 0 ? 1 : d_ >= 1 ? 0 : 1 - d_;
+			if (fd) cov = clamp01(0.5f - fd[((size_t)y * W + x) * 4]);		/* a group: inside its melted shape */
 			if (cov <= 0) continue;
 			uint8_t *p = lv + ((size_t)y * W + x) * 4; float c[4] = { p[2] / 255.0f, p[1] / 255.0f, p[0] / 255.0f, p[3] / 255.0f }, o[4];
 			for (int k = 0; k < 4; k++) { const float *m = g->under_m + 5 * k; o[k] = m[0] * c[0] + m[1] * c[1] + m[2] * c[2] + m[3] * c[3] + m[4]; o[k] = o[k] < 0 ? 0 : o[k] > 1 ? 1 : o[k]; }
@@ -170,6 +203,20 @@ int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy)
 	if (g->src_blur > 0) {		/* the glass reads its container's gaussianBlur backdrop (inputRadius; sigma = radius / WS_GLASS_BLUR_DIV, 2 by default) */
 		float div = getenv("WS_GLASS_BLUR_DIV") ? (float)atof(getenv("WS_GLASS_BLUR_DIV")) : 2.0f;
 		ws_surface t = { 0 }; t.w = W; t.h = H; t.stride = (size_t)W * 4; t.px = lv;
+		if (ws_glass_pre && ws_glass_under) {	/* the blur of the window's gaussianBlur backdrop reaches only what lies below it (the desktop), not the window's own content drawn after it: source = under + (1 - under alpha) * blur(screen before under) */
+			uint8_t *pb = malloc((size_t)W * H * 4);
+			for (int y = 0; y < H; y++) memcpy(pb + (size_t)y * W * 4, ws_glass_pre->px + (size_t)(y0 + y) * ws_glass_pre->stride + (size_t)x0 * 4, (size_t)W * 4);
+			uint8_t *raw = malloc((size_t)W * H * 4); memcpy(raw, pb, (size_t)W * H * 4);
+			ws_surface t2 = { 0 }; t2.w = W; t2.h = H; t2.stride = (size_t)W * 4; t2.px = pb;
+			ws_blur_region(&t2, (ws_rect){ 0, 0, W, H }, (ws_rect){ 0, 0, W, H }, g->src_blur / div);
+			for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+				int ux = x0 + x - ws_glass_under_x, uy = y0 + y - ws_glass_under_y; int ua = 0;
+				if (ux >= 0 && uy >= 0 && ux < ws_glass_under->w && uy < ws_glass_under->h) ua = ws_glass_under->px[(size_t)uy * ws_glass_under->stride + (size_t)ux * 4 + 3];
+				uint8_t *o = lv + ((size_t)y * W + x) * 4; const uint8_t *b2 = pb + ((size_t)y * W + x) * 4, *r2 = raw + ((size_t)y * W + x) * 4;
+				for (int c = 0; c < 4; c++) { int v = o[c] + (255 - ua) * (b2[c] - r2[c]) / 255; o[c] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
+			}
+			free(pb); free(raw);
+		} else
 		ws_blur_region(&t, (ws_rect){ 0, 0, W, H }, (ws_rect){ 0, 0, W, H }, g->src_blur / div);
 	}
 	pmwc_texture_replace(src, (uint32_t)W, (uint32_t)H, lv, (uint64_t)W * 4);
@@ -239,15 +286,27 @@ int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy)
 		vx[i][4] = px[i] - cx; vx[i][5] = py[i] - cy; vx[i][6] = px[i] / W; vx[i][7] = flip ? 1 - py[i] / H : py[i] / H; }
 	float mvp[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 }, texmat[4] = { 1, 1, 0, 0 };
 
+	uint64_t field = 0;
+	if (grp && fd) {
+		pmw_texture_desc tf = { 2, 115 /* RGBA16Float: filterable everywhere (an RGBA32Float field sampled as 0 on lavapipe) */, 1, 0, (uint64_t)W, (uint64_t)H, 1, 1, 1, 1, 0 };
+		field = pmwc_texture(&tf);
+		if (field) { uint16_t *hf = malloc((size_t)W * H * 8); for (size_t q = 0; q < (size_t)W * H * 4; q++) hf[q] = half_of(fd[q]); pmwc_texture_replace(field, (uint32_t)W, (uint32_t)H, (uint8_t *)hf, (uint64_t)W * 8); free(hf); }
+		if (!field) grp = 0;
+		for (int i = 0; i < 6; i++) vx[i][5] = vx[i][7], vx[i][4] = vx[i][6];	/* texcoord1: the field covers the region like the backdrop */
+	}
+	if (getenv("WS_GLASS_DEBUG") && g->nel >= 2) { static int c4; if (c4++ < 6) fprintf(stderr, "glass_gpu: group of %d, smoothness %g, region %dx%d at %d,%d, pipeline %llx field %llx, centre %g\n", g->nel, g->smooth, W, H, x0, y0, (unsigned long long)pso_grp, (unsigned long long)field, fd ? fd[((size_t)(sy - y0 + sh / 2) * W + (sx - x0 + sw / 2)) * 4] : 0.0f); }
+	free(fd); fd = NULL;
 	pmwc_list L = { 0 };
 	pmw_render_pass rp; memset(&rp, 0, sizeof rp);
 	rp.color[0].tex = dst; rp.color[0].load = 1; rp.color[0].store = 1;
 	pmwc_cmd(&L, PMWC_RENDER_BEGIN, &rp, sizeof rp);
-	pmwc_cmd(&L, PMWC_SET_RENDER_PSO, fmt == 81 ? &pso_srgb : &pso, 8);
+	pmwc_cmd(&L, PMWC_SET_RENDER_PSO, grp ? &pso_grp : fmt == 81 ? &pso_srgb : &pso, 8);
 #define BYTES(stage, idx, ptr, len) { uint8_t b[8 + (len)]; uint32_t s2[2] = { stage, idx }; memcpy(b, s2, 8); memcpy(b + 8, ptr, len); pmwc_cmd(&L, PMWC_SET_BYTES, b, (uint16_t)sizeof b); }
-	BYTES(1, 0, vx, sizeof vx); BYTES(1, 2, mvp, 64); BYTES(1, 3, texmat, 16); BYTES(2, 1, u, 320); BYTES(2, 6, &edr, 4);
+	if (grp) { float tm2[8] = { 1, 1, 0, 0, 1, 1, 0, 0 }; BYTES(1, 0, vx, sizeof vx); BYTES(1, 2, mvp, 64); BYTES(1, 3, tm2, 32); BYTES(2, 1, G, 272); BYTES(2, 6, &edr, 4); }
+	else { BYTES(1, 0, vx, sizeof vx); BYTES(1, 2, mvp, 64); BYTES(1, 3, texmat, 16); BYTES(2, 1, u, 320); BYTES(2, 6, &edr, 4); }
 #undef BYTES
 	{ uint8_t b[16]; uint32_t s2[2] = { 2, 3 }; memcpy(b, s2, 8); memcpy(b + 8, &src, 8); pmwc_cmd(&L, PMWC_SET_TEXTURE, b, sizeof b); }
+	if (grp) { uint8_t b[16]; uint32_t s2[2] = { 2, 4 }; memcpy(b, s2, 8); memcpy(b + 8, &field, 8); pmwc_cmd(&L, PMWC_SET_TEXTURE, b, sizeof b); }
 	{ uint64_t dr[5]; uint32_t pr[2] = { 3, 0 }; memcpy(dr, pr, 8); dr[1] = 0; dr[2] = 6; dr[3] = 1; dr[4] = 0; pmwc_cmd(&L, PMWC_DRAW, dr, sizeof dr); }
 	pmwc_cmd(&L, PMWC_END, NULL, 0);
 	int ok = pmwc_commit_wait(&L) == 0;
@@ -261,6 +320,6 @@ int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy)
 		if (ci >= 0) { free(gc[ci].out); gc[ci].out = nx; nx = NULL; gc[ci].sx = x0; gc[ci].sy = y0; gc[ci].W = W; gc[ci].H = H; gc[ci].hin = hin; gc[ci].hpar = hpar; gc[ci].age = ++gc_clock; }
 	}
 	free(lv); free(nx);
-	pmwc_release(src); pmwc_release(dst);
+	pmwc_release(src); pmwc_release(dst); pmwc_release(field);
 	return ok;
 }

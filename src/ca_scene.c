@@ -712,12 +712,17 @@ stroke:
 }
 static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth, int pflip, double ph);
 static void paint_layer(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth) { paint_layer_f(win, id, ox, oy, pbx, pby, op, depth, 0, 0); }
+static uint8_t *split_under; static int split_ustride, split_done;	/* ca_paint_root_split: the canvas so far moves there at the first glass backdrop */
 /* pflip, ph: the parent has geometryFlipped (bit 0x800 of the word at pod offset 8: NSHostingView's backing layer has it, its children measure y from the top) and this height */
 static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth, int pflip, double ph)
 {
 	layer_t *l = find(id);
 	int H = win->h;
 	if (!l || depth > 64) return;
+	if (split_under && !split_done && l->gp) {	/* the glass of this backdrop reads what was drawn before it (CABackdropLayer): that is below the glass, the rest above */
+		for (int y = 0; y < win->h; y++) { memcpy(split_under + (size_t)y * split_ustride, win->px + (size_t)y * win->stride, (size_t)win->w * 4); memset(win->px + (size_t)y * win->stride, 0, (size_t)win->w * 4); }
+		split_done = 1;
+	}
 	if (getenv("CA_PAINT_DEBUG") && l->nsubs >= 0)	fprintf(stderr, "ca_scene: tree depth %d layer %llx d=%g %g %g %g %g %g unk=%08x %08x %08x %08x %08x nsubs %d cls %c col %g %g %g %g %g any %d cr %g img %d\n", depth, (unsigned long long)id, l->dd[0], l->dd[1], l->dd[2], l->dd[3], l->dd[4], l->dd[5], l->unk[0], l->unk[1], l->unk[2], l->unk[3], l->unk[4], l->nsubs, l->cls ? l->cls : '-', l->col[0], l->col[1], l->col[2], l->col[3], l->col[4], l->any_col, l->cr, l->img != 0);
 	if (getenv("CA_PAINT_DEBUG") && depth <= 1) fprintf(stderr, "ca_scene: paint depth %d id %llx at %.1f,%.1f size %.1fx%.1f parent origin %.1f,%.1f nsubs %d\n", depth, (unsigned long long)id, l->px_, l->py_, l->w, l->h, ox, oy, l->nsubs);
 	double ax = (l->unk[3] >> 24) & 1 ? 0.0 : 0.5, fx = l->dd[0] - (ax * l->w + l->dd[2]), fy = l->dd[1] - (ax * l->h + l->dd[3]);
@@ -847,6 +852,9 @@ static void paint_scene(ca_canvas *win)
 /* The glass of a context: the rectangles of the CASDFElementLayers (the shapes of the Liquid Glass of macOS 26: NSGlassEffectView / SwiftUI glassEffect put them under a CABackdropLayer with the glassBackground filter), in the window of the context (origin at the top left), with their corner radius. */
 /* The glass parameters of a shape: the glassBackground filter of the CABackdropLayer drawn before it (SwiftUI puts the backdrop with the filter beside the SDFLayer of the shapes, in front of it in the sublayers) */
 static layer_t *glass_vcm;	/* the last vibrantColorMatrix layer met in the walk (drawn before what follows it) */
+static struct { layer_t *l; double x, y; int used; } glass_vq[32]; static int glass_nvq;	/* every vibrantColorMatrix layer met, where it is: a shape takes the one at its place (two SwiftUI glass circles have two fills, met before both shapes) */
+static uint64_t glass_sdf_id; static float glass_sdf_k;
+static double glass_gbr[4];	/* where the last gaussianBlur backdrop met lies (walk coordinates): its blur feeds only the glass inside it (Control Center's panel), not a shape beside it (a window's title bar backdrop) */	/* the CASDFLayer whose subtree the walk is in, and its smoothness */
 static void glass_walk(uint64_t id, double ox, double oy, double pbx, double pby, int pflip, double ph, int H, ca_glass *out, int max, int *n, int depth, const layer_t *gl, float gb)
 {
 	layer_t *l = find(id); if (!l || depth > 64) return;
@@ -855,19 +863,41 @@ static void glass_walk(uint64_t id, double ox, double oy, double pbx, double pby
 	if (pflip && depth > 0) fy = ph - (fy + l->h);
 	double x = depth == 0 ? 0 : ox + fx - pbx, y = depth == 0 ? 0 : oy + fy - pby;
 	if (l->cls == 'E' && l->w > 3 && l->h > 3 && *n < max) { out[*n].x = (int)(x + 0.5); out[*n].y = (int)(H - (y + l->h) + 0.5); out[*n].w = (int)(l->w + 0.5); out[*n].h = (int)(l->h + 0.5); out[*n].radius = (int)(l->cr + 0.5); out[*n].mode = (l->w < 160 || l->h < 160) ? 10 : 9;
-		out[*n].p = gl ? (const float (*)[4])gl->gp : NULL; out[*n].set = gl ? gl->gset : NULL; out[*n].src_blur = gb;
+		out[*n].p = gl ? (const float (*)[4])gl->gp : NULL; out[*n].set = gl ? gl->gset : NULL; out[*n].src_blur = gb > 0 && x >= glass_gbr[0] - 1 && y >= glass_gbr[1] - 1 && x + l->w <= glass_gbr[0] + glass_gbr[2] + 1 && y + l->h <= glass_gbr[1] + glass_gbr[3] + 1 ? gb : 0;
+		out[*n].nel = 0; out[*n].sdf = glass_sdf_id; out[*n].smooth = glass_sdf_k;
 		out[*n].under_m = NULL; out[*n].backdrop_id = gl && gl->bid && gl->tracks_luma ? gl->bid : 0;	/* only a backdrop that tracks its luma is reported (the Now Playing module's does not: its glass keeps the light style over a dark backdrop on the Mac) */
-		if (glass_vcm && fabs(glass_vcm->w - l->w) < 1 && fabs(glass_vcm->h - l->h) < 1) { out[*n].under_m = glass_vcm->vcmM; glass_vcm->under_glass = 1; if (getenv("CA_DEBUG_VCM")) fprintf(stderr, "ca_scene: vibrant layer under glass %gx%g: colour %g %g %g %g (set %d) opacity %g\n", glass_vcm->w, glass_vcm->h, glass_vcm->col[0], glass_vcm->col[1], glass_vcm->col[2], glass_vcm->col[3], glass_vcm->any_col, (glass_vcm->unk[0] & 0xff) / 255.0); glass_vcm = NULL; }	/* the tile's vibrant fill lies under its glass (same size, drawn before) */
+		{ int best = -1; for (int q = 0; q < glass_nvq; q++) { layer_t *v = glass_vq[q].l; if (glass_vq[q].used || fabs(v->w - l->w) >= 1 || fabs(v->h - l->h) >= 1) continue; if (fabs(glass_vq[q].x - x) < 1.5 && fabs(glass_vq[q].y - y) < 1.5) { best = q; break; } if (best < 0 || glass_vq[q].l == glass_vcm) best = q; }
+		  if (best >= 0) { layer_t *v = glass_vq[best].l; glass_vq[best].used = 1; out[*n].under_m = v->vcmM; v->under_glass = 1; if (v == glass_vcm) glass_vcm = NULL; if (getenv("CA_DEBUG_VCM")) fprintf(stderr, "ca_scene: vibrant layer under glass %gx%g: colour %g %g %g %g (set %d) opacity %g\n", v->w, v->h, v->col[0], v->col[1], v->col[2], v->col[3], v->any_col, (v->unk[0] & 0xff) / 255.0); } }	/* the tile's vibrant fill lies under its glass (same size and place, drawn before) */
 		(*n)++; }
-	if (l->vcm) glass_vcm = l;
+	if (l->vcm) { glass_vcm = l; if (glass_nvq < 32) { glass_vq[glass_nvq].l = l; glass_vq[glass_nvq].x = x; glass_vq[glass_nvq].y = y; glass_vq[glass_nvq].used = 0; glass_nvq++; } }
 	if (l->gp) gl = l;
-	if (l->gblur > 0) gb = l->gblur;
+	uint64_t sv_id = glass_sdf_id; float sv_k = glass_sdf_k;
+	if (l->cls == 'S') { glass_sdf_id = id; glass_sdf_k = l->sdf_smooth; }
+	if (l->gblur > 0) { gb = l->gblur; glass_gbr[0] = x; glass_gbr[1] = y; glass_gbr[2] = l->w; glass_gbr[3] = l->h; }
 	for (int i = 0; i < l->nsubs; i++) { layer_t *c = find(l->subs[i]); glass_walk(l->subs[i], x, y, l->dd[2], l->dd[3], (l->unk[2] & 0x800) != 0, l->h, H, out, max, n, depth + 1, gl, gb); if (c && c->gp) gl = c; if (c && c->gblur > 0) gb = c->gblur; }
+	glass_sdf_id = sv_id; glass_sdf_k = sv_k;
+}
+/* the elements of one CASDFLayer become one shape when there are two or more (LayerNode::prepare_sublayers_if_needed, decompiled: try_inline_sdf_element_layer inlines only a
+ * layer with exactly one analytic union element; any other is an SDFElementGroupNode: the elements are drawn into a distance field with sdf_union (smoothness) and the glass reads it) */
+static int glass_group(ca_glass *out, int n)
+{
+	int m = 0;
+	for (int i = 0; i < n; i++) {
+		int j, first = -1;
+		if (out[i].sdf) for (j = 0; j < m; j++) if (out[j].sdf == out[i].sdf) { first = j; break; }
+		if (first < 0) { out[m] = out[i]; if (out[m].sdf) { out[m].nel = 1; out[m].el[0][0] = out[i].x; out[m].el[0][1] = out[i].y; out[m].el[0][2] = out[i].w; out[m].el[0][3] = out[i].h; out[m].el[0][4] = out[i].radius; } m++; continue; }
+		ca_glass *g = &out[first];
+		if (g->nel < 8) { int *e = g->el[g->nel++]; e[0] = out[i].x; e[1] = out[i].y; e[2] = out[i].w; e[3] = out[i].h; e[4] = out[i].radius; }
+		int x1 = g->x + g->w > out[i].x + out[i].w ? g->x + g->w : out[i].x + out[i].w, y1 = g->y + g->h > out[i].y + out[i].h ? g->y + g->h : out[i].y + out[i].h;
+		g->x = g->x < out[i].x ? g->x : out[i].x; g->y = g->y < out[i].y ? g->y : out[i].y; g->w = x1 - g->x; g->h = y1 - g->y;
+	}
+	for (int i = 0; i < m; i++) if (out[i].nel < 2) out[i].nel = 0;
+	return m;
 }
 int ca_scene_glass(int scene, int root, int height, ca_glass *out, int max)
 {
 	int n = 0; if (scene < 0 || scene >= nscenes || root < 0 || root >= scenes[scene]->nroots) return 0;
-	S = scenes[scene]; glass_vcm = NULL; glass_walk(S->rootid[root], 0, 0, 0, 0, 0, 0, height, out, max, &n, 0, NULL, 0); return n;
+	S = scenes[scene]; glass_vcm = NULL; glass_nvq = 0; glass_sdf_id = 0; glass_sdf_k = 0; glass_walk(S->rootid[root], 0, 0, 0, 0, 0, 0, height, out, max, &n, 0, NULL, 0); return glass_group(out, n);
 }
 
 /* position and size of the root layer of a root of a scene (the content of the window that its context is bound to: the layer's position is the window's origin in the coordinates of the screen's top-left corner, as far as known) */
@@ -883,6 +913,14 @@ int ca_scene_root_geom(int scene, int i, double *x, double *y, double *w, double
 int ca_scene_nroots(int scene) { return scene >= 0 && scene < nscenes ? scenes[scene]->nroots : 0; }
 uint32_t ca_scene_root_ctx(int scene, int i) { return scene >= 0 && scene < nscenes && i >= 0 && i < scenes[scene]->nroots ? scenes[scene]->rootctx[i] : 0; }
 /* the tree of one context (its root layer) on a transparent canvas: the content of the window of that context */
+int ca_paint_root_split(int scene, int i, uint8_t *bgra, int w_, int h_, int stride, uint8_t *under, int ustride)
+{
+	for (int j = 0; j < h_; j++) memset(under + (size_t)j * ustride, 0, (size_t)w_ * 4);
+	split_under = under; split_ustride = ustride; split_done = 0;
+	ca_paint_root(scene, i, bgra, w_, h_, stride);
+	int r = split_done; split_under = NULL; split_done = 0;
+	return r;
+}
 void ca_paint_root(int scene, int i, uint8_t *bgra, int w_, int h_, int stride)
 {
 	ca_canvas cv = { bgra, w_, h_, stride };
