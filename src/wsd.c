@@ -315,6 +315,7 @@ static void push_event(void *ctx, uint32_t owner, const ws_event *e0)
 {
 	(void)ctx;
 	ws_event ev = *e0; const ws_event *e = &ev;
+	if (owner == 0 && ev.wid && ev.wid == sls_menubar_window()) { owner = sls_menubar_shown_owner(); ev.wid = 0; }	/* a click on the menu bar: the application whose bar it is gets a mouse event of no window (window 0, the location in screen coordinates), as on the Mac */
 	if (owner == 0) { ws_wid b = sls_render_bound_window(ev.wid); if (b) { ev.wid = b; owner = ws_window_owner(srv, b); } }	/* the keyboard focus can sit on the render window that shows a client's window: its events are the client window's */
 	tap_deliver(e);
 	conn *c = conn_by_id(owner);
@@ -1637,6 +1638,7 @@ int main(int argc, char **argv)
 				close(fd); c->fd = -1; c->efd = -1;
 			}
 		}
+		{ int pcx, pcy; ws_cursor_pos(srv, &pcx, &pcy); sls_scoreboard_set_cursor(pcx, pcy); }   /* the cursor in the event scoreboard that SkyLight clients read */
 		sls_menubar_refresh(w, h);                                                 /* the bar of the active application (it may have changed with the key window) */
 		if (vnc_ls >= 0 && wsd_vnc_backlog()) wsd_vnc_flush();                      /* a slow viewer: keep draining its queue between other work */
 		if (vnc_ls >= 0) {                                                         /* update the viewer when it asked and something moved or changed */

@@ -766,6 +766,8 @@ int ws_next_event(ws_server *s, ws_wid id, ws_event *out)
 
 /* the menu bars: every application draws its own at level 20; only the bar of the application that has key focus (the owner of the key window, or the last one that had it) is shown, as there is one menu bar on the Mac */
 static int is_menubar(const window *w, ws_server *s) { return w->level == 20 && w->frame.y <= 0 && w->frame.h <= 40 && w->frame.w * 2 >= s->w; }       /* an application's menu bar: level 20, at the top edge, a strip as wide as the screen (the Dock is at that level too) */
+uint32_t sls_menubar_window(void);
+__attribute__((weak)) uint32_t sls_menubar_window(void) { return 0; }	/* SkyLight/server/sls_menubar.c: the window "Menubar" */
 int sls_menubar_owner_has_bar(uint32_t owner);
 __attribute__((weak)) int sls_menubar_owner_has_bar(uint32_t owner) { (void)owner; return 0; }	/* SkyLight/server/sls_menubar.c: the application gave its bar to the window server (SLSTransactionSetMenuBars) */
 uint32_t ws_active_owner(ws_server *s) { return s->active_owner; }
@@ -821,7 +823,9 @@ void ws_server_mouse(ws_server *s, int x, int y, int buttons)
 	if (moved && s->obscured) { s->obscured = 0; s->cursor_serial++; }       /* an obscured cursor comes back when the mouse moves */
 	ws_wid target = s->grab ? s->grab : ws_find_window(s, x, y);
 	if (moved && s->cursor_shape != 0 && !s->grab && target != s->cursor_win) ws_server_set_cursor_shape(s, 0);        /* the pointer left the window that asked for this cursor (a resize arrow, an I-beam): back to the arrow */
-	if (pressed && !s->grab && target) {                       /* click: raise within its level, focus, grab */
+	if (pressed && !s->grab && target && target == sls_menubar_window()) {   /* the menu bar of the window server: the click goes to the application whose bar it is (wsd.c push_event); the key window stays */
+		s->grab = target;
+	} else if (pressed && !s->grab && target) {                       /* click: raise within its level, focus, grab */
 		ws_order_window(s, target, WS_ABOVE, 0);
 		set_key_window(s, target);
 		s->grab = target;
