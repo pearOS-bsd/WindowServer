@@ -655,6 +655,27 @@ size_t ws_tx_packed(uint8_t *out, int64_t v)
 size_t ws_tx_float(uint8_t *out, float f) { out[0] = 'H'; memcpy(out + 1, &f, 4); return 5; }
 size_t ws_tx_double(uint8_t *out, double d) { out[0] = 0x88; memcpy(out + 1, &d, 8); return 9; }
 
+/* SetMenuBars (operation 96 of SkyLight 26.7.2, what SLSTransactionSetMenuBars writes; layout in SkyLight/server/sls_menubar.c): one bar, the global settings all 0.
+ * The four image windows (light, dark, inactive light, inactive dark), the flags (2 for an application), the display (0: the main one), the space left for status items, where the
+ * Apple menu ends, and where each title ends.  The two rectangles are CGRectNull and the integral numbers packed, as SkyLight sends them when it has no titles array. */
+size_t ws_tx_menu_bars(uint8_t *o, size_t cap, const uint32_t wid[4], uint32_t flags, uint32_t display, uint32_t status_space, uint32_t first_max_x, const int32_t *brk, int nbrk)
+{
+	size_t k = 0;
+	if (cap < 160 + (size_t)nbrk * 9) return 0;
+	o[k++] = 0x60;
+	for (int i = 0; i < 8; i++) o[k++] = 0;                         /* 4 numbers and 4 floats, all 0 */
+	for (int i = 0; i < 6; i++) o[k++] = 0;                         /* the flags of the global settings */
+	k += ws_tx_packed(o + k, 1);
+	for (int i = 0; i < 4; i++) k += ws_tx_packed(o + k, wid[i]);
+	k += ws_tx_packed(o + k, flags); k += ws_tx_packed(o + k, display); k += ws_tx_packed(o + k, 0);
+	k += ws_tx_packed(o + k, 1); k += ws_tx_packed(o + k, 0);        /* revealed 1, reveal duration 0 (integral floats go packed) */
+	k += ws_tx_packed(o + k, status_space); k += ws_tx_packed(o + k, first_max_x);
+	for (int r = 0; r < 2; r++) { double inf = 1.0 / 0.0; k += ws_tx_double(o + k, inf); k += ws_tx_double(o + k, inf); o[k++] = 0; o[k++] = 0; }
+	k += ws_tx_packed(o + k, nbrk);
+	for (int i = 0; i < nbrk; i++) k += ws_tx_packed(o + k, brk[i]);
+	return k;
+}
+
 int ws_transaction_commit(ws_conn *c, const uint8_t *stream, size_t n, int sync)
 {
 	if (n > 0x4000) return 1001;

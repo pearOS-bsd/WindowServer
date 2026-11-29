@@ -39,6 +39,7 @@ size_t ws_tx_packed(uint8_t *out, int64_t v);                      /* packed64 *
 size_t ws_tx_float(uint8_t *out, float f);
 size_t ws_tx_double(uint8_t *out, double d);
 int ws_transaction_commit(ws_conn *, const uint8_t *stream, size_t n, int sync);
+size_t ws_tx_menu_bars(uint8_t *out, size_t cap, const uint32_t wid[4], uint32_t flags, uint32_t display, uint32_t status_space, uint32_t first_max_x, const int32_t *brk, int nbrk);   /* SetMenuBars (96): the window server shows the bar */
 int ws_win_set_frame(ws_conn *, ws_win *, ws_rect frame);        /* ShapeWindow: origin and size */
 int ws_win_set_resolution(ws_conn *, ws_win *, float scale);       /* SetWindowResolution (30279) */
 int ws_win_get_resolution(ws_conn *, ws_win *, float *scale);      /* GetWindowResolution (30280) */

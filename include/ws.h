@@ -107,6 +107,7 @@ uint32_t ws_active_owner(ws_server *);                      /* the application w
 ws_wid ws_active_window(ws_server *);                        /* frontmost window that has a shadow */
 int ws_release_window(ws_server *, ws_wid);
 ws_surface *ws_window_backing(ws_server *, ws_wid);
+ws_surface *ws_window_pixels(ws_server *, ws_wid, uint64_t *serial);   /* what the window shows (its flushed buffer, else its backing); serial counts its flushes */
 int ws_move_window(ws_server *, ws_wid, int x, int y);
 void ws_owner_usage(ws_server *, uint32_t owner, int *windows, double *bytes);   /* windows owned and bytes of their backing stores */
 /* movement groups (the group follows when a member moves) and ordering groups (kept, grouped windows are listed) */

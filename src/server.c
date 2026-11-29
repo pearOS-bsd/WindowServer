@@ -42,6 +42,7 @@ typedef struct {
 	int ogrel;              /* ordering group: 1 above / -1 below the group parent */
 	int corner_radius;
 	float resolution;
+	uint64_t flushes;       /* counts the frames the client flushed (a window that shows another one's pixels, the menu bar, copies them again when it changes) */
 	ws_surface *content;        /* borrowed */
 	ws_surface *front;          /* committed copy of the content: what is shown */
 	uint32_t content_id;
@@ -215,6 +216,7 @@ int ws_release_window(ws_server *s, ws_wid id)
 }
 
 ws_surface *ws_window_backing(ws_server *s, ws_wid id) { window *w = get(s, id); return w ? w->backing : NULL; }
+ws_surface *ws_window_pixels(ws_server *s, ws_wid id, uint64_t *serial) { window *w = get(s, id); if (!w) return NULL; if (serial) *serial = w->flushes; return (w->content && w->committed) ? (w->front ? w->front : w->content) : w->backing; }
 ws_surface *ws_window_under(ws_server *s, ws_wid id, int wd, int ht)
 {
 	window *w = get(s, id); if (!w || wd <= 0 || ht <= 0) return NULL;
@@ -285,7 +287,7 @@ int ws_window_flush_rect(ws_server *s, ws_wid id, const ws_rect *dirty)
 		if (fresh) w->full_dmg = 1;
 	}
 	if (!w->committed) w->full_dmg = 1;
-	w->committed = 1;
+	w->committed = 1; w->flushes++;
 	ws_window_damage(s, id, dirty);
 	bump(s);
 	return 0;
