@@ -23,6 +23,7 @@
 #include "sls_wire.h"
 #include "wsd_priv.h"
 #include "sls_menubar.h"
+#include "sls_statusbar.h"
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
@@ -318,7 +319,8 @@ static void push_event(void *ctx, uint32_t owner, const ws_event *e0)
 	if (owner == 0 && ev.wid && ev.wid == sls_menubar_window()) {	/* a click on the menu bar goes to the application whose bar it is: a client of the Mac gets a mouse event of no window (window 0, the location in
 									 * screen coordinates), as on the Mac; the AppKit of pearOS tracks its menus in the window it draws the bar into, so it gets the event there (the bar is at 0,0: the same coordinates) */
 		owner = sls_menubar_shown_owner(); conn *oc = conn_by_id(owner); ev.wid = oc && oc->mach ? 0 : sls_menubar_shown_image(); }
-	if (owner == 0) { ws_wid b = sls_render_bound_window(ev.wid); if (b) { ev.wid = b; owner = ws_window_owner(srv, b); } }	/* the keyboard focus can sit on the render window that shows a client's window: its events are the client window's */
+	if (owner == 0) { ws_wid b = sls_render_bound_window(ev.wid); if (b) { ev.wid = b; owner = ws_window_owner(srv, b); } }
+	if (ev.type == WS_EV_MOUSE_DOWN && ev.wid && sls_statusbar_is_item(ev.wid)) sls_menubar_clear_forced_inactive();	/* a click on a status item ends a forced inactive bar (PKGRetargetEventForStatusItems on the Mac) */	/* the keyboard focus can sit on the render window that shows a client's window: its events are the client window's */
 	tap_deliver(e);
 	conn *c = conn_by_id(owner);
 	if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer: event %d for window %u -> owner %u (%s)\n", e->type, (unsigned)e->wid, owner, c ? (c->efd >= 0 ? "pushed" : "no event channel") : "no connection");
