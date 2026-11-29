@@ -22,6 +22,7 @@
 #endif
 #include "sls_wire.h"
 #include "wsd_priv.h"
+#include "sls_menubar.h"
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
@@ -521,6 +522,7 @@ static int do_create_window(conn *c, const uint8_t *buf, size_t len)
 	int pfd = -1;
 	ws_wid wid = ws_create_window_fd(srv, bounds, c->id, &pfd);
 	if (!wid) { free(rects); return reply_simple(c->fd, h, CGS_ERROR_FAILURE); }
+	if (c->mach) { int sfd = wsd_window_state_shm(); if (sfd >= 0) { close(pfd); pfd = sfd; } }   /* a client of the Mac maps the memory of a window as its state, not as pixels */
 	ws_set_window_shape(srv, wid, rects, n);
 	free(rects);
 	if (rq.ca_context_id) wsd_bind_layer_ctx(wid, rq.ca_context_id);
@@ -536,6 +538,20 @@ static int do_create_window(conn *c, const uint8_t *buf, size_t len)
 	return rc;
 }
 
+
+/* The memory of a window as SkyLight of the Mac maps it (CreateWindow, GetWindowShmemReference: CGSWindowConstructInternal keeps it at +0x30 of its window object): a state that
+ * the window server writes.  Read on the Mac VM (macOS 26.7.2, research/menubar-wire: lldb, CGSWindowGetMappedImpl of a window of AppKit that is not on the screen):
+ *   01 00 00 00  02 00 00 00  02 00 00 00  0 0  then 1.0f 0 0 1.0f 0 0 1.0f (a 3x3 identity at 0x14), 0 0 0 0, 1.0f 0 0 0 0 1.0f 0 0 0 0 1.0f (from 0x40), then -1 at 0x6c.
+ * SLSWindowIsOnCurrentSpace (decompiled) reads the int at 0x6c: below 0 it asks the server (CopySpacesForWindows with mask 0x30007), else it is the answer.  -1 here: the client
+ * always asks.  The rest is copied as read; what those numbers mean is not known. */
+int wsd_window_state_shm(void)
+{
+	static const uint32_t st[] = { 1, 2, 2, 0, 0, 0x3f800000, 0, 0, 0x3f800000, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000, 0xffffffffu };
+	int fd = ws_shm_create_anon();
+	if (fd < 0) return -1;
+	if (ftruncate(fd, 4096) != 0 || pwrite(fd, st, sizeof st, 0) != (ssize_t)sizeof st) { close(fd); return -1; }
+	return fd;
+}
 
 /* surface operations shared by the direct requests and the transaction ops: return the retcode */
 int wsd_remove_surface(conn *c, uint32_t wid, uint32_t sid)
@@ -1125,6 +1141,13 @@ void wsd_window_visible_pid(int pid, uint32_t wid)
 {
 	for (int i = 0; i < MAXCONN; i++) if (conns[i].fd >= 0 && conns[i].mach && (conns[i].cpid == pid || conns[i].pid == pid)) { wsd_window_visible(&conns[i], wid); return; }
 }
+/* the main connection of a client process (the one that registered the application, else its first Mach connection): the render server knows its clients by pid */
+conn *wsd_conn_by_client_pid(int pid)
+{
+	conn *any = NULL;
+	for (int i = 0; i < MAXCONN; i++) if (conns[i].fd >= 0 && conns[i].mach && (conns[i].cpid == pid || conns[i].pid == pid)) { if (conns[i].registered) return &conns[i]; if (!any) any = &conns[i]; }
+	return any;
+}
 static int do_post_notification(conn *c, const uint8_t *buf, size_t len, int broadcast)
 {
 	const mach_msg_header_t *h = (const mach_msg_header_t *)buf;
@@ -1614,6 +1637,7 @@ int main(int argc, char **argv)
 				close(fd); c->fd = -1; c->efd = -1;
 			}
 		}
+		sls_menubar_refresh(w, h);                                                 /* the bar of the active application (it may have changed with the key window) */
 		if (vnc_ls >= 0 && wsd_vnc_backlog()) wsd_vnc_flush();                      /* a slow viewer: keep draining its queue between other work */
 		if (vnc_ls >= 0) {                                                         /* update the viewer when it asked and something moved or changed */
 			int cx, cy; ws_cursor_pos(srv, &cx, &cy);

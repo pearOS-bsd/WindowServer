@@ -103,6 +103,7 @@ int ws_set_window_system_level(ws_server *, ws_wid, int cls);
 int ws_window_set_parent(ws_server *, ws_wid child, ws_wid parent);   /* parent 0 clears; -1 for unknown windows or a cycle */
 ws_wid ws_window_parent(ws_server *, ws_wid);                            /* 0 when none */
 int ws_window_invalidate_shadow(ws_server *, ws_wid);            /* drops the cached shadow image: rebuilt on the next frame */                  /* 1 when the window casts a shadow */
+uint32_t ws_active_owner(ws_server *);                      /* the application whose menu bar is on the screen (the owner of the key window, or the last one that had it) */
 ws_wid ws_active_window(ws_server *);                        /* frontmost window that has a shadow */
 int ws_release_window(ws_server *, ws_wid);
 ws_surface *ws_window_backing(ws_server *, ws_wid);

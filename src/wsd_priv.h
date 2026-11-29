@@ -29,6 +29,11 @@ void wsd_datagram_push(conn *c, uint32_t kind, const void *payload, uint32_t n);
 extern ws_server *srv;
 extern int wsd_dirty;                                   /* set when something visible may have changed */
 conn *wsd_conn_by_id(uint32_t id);
+conn *wsd_conn_by_client_pid(int pid);
+int wsd_window_state_shm(void);                                                 /* the memory of a window for a client of the Mac (its state, written by the server): a descriptor, -1 on failure */
+ws_surface *sls_render_backing(uint32_t wid);                                  /* the pixels of a client window (the backing of its render window), NULL if none */
+void sls_window_set_title(uint32_t wid, const char *title);                    /* kCGSWindowTitle of a window of the window server (its kCGWindowName) */                                         /* the main connection of a client process, NULL if none */
+int sls_transaction_apply(conn *c, const uint8_t *ops, size_t n);              /* runs an encoded operation stream (a CA-fenced transaction) for the connection: 0, or 1001 */
 int sls_updates_hold(uint32_t owner, uint32_t wid, const ws_rect *r);       /* UI updates disabled for the connection: 1 = the flush was kept until they are enabled again */
 int sls_updates_disabled(uint32_t owner);
 int wsd_conns_for_pid(int pid, uint32_t *ids, int max);                           /* the live connections of a process */

@@ -766,10 +766,13 @@ int ws_next_event(ws_server *s, ws_wid id, ws_event *out)
 
 /* the menu bars: every application draws its own at level 20; only the bar of the application that has key focus (the owner of the key window, or the last one that had it) is shown, as there is one menu bar on the Mac */
 static int is_menubar(const window *w, ws_server *s) { return w->level == 20 && w->frame.y <= 0 && w->frame.h <= 40 && w->frame.w * 2 >= s->w; }       /* an application's menu bar: level 20, at the top edge, a strip as wide as the screen (the Dock is at that level too) */
+int sls_menubar_owner_has_bar(uint32_t owner);
+__attribute__((weak)) int sls_menubar_owner_has_bar(uint32_t owner) { (void)owner; return 0; }	/* SkyLight/server/sls_menubar.c: the application gave its bar to the window server (SLSTransactionSetMenuBars) */
+uint32_t ws_active_owner(ws_server *s) { return s->active_owner; }
 static void refresh_menubars(ws_server *s)
 {
-	window *k = s->key_win ? get(s, s->key_win) : NULL; if (k) s->active_owner = k->owner;
-	int any_active = 0; for (size_t i = 0; i < s->n; i++) if (is_menubar(&s->win[i], s) && s->win[i].owner == s->active_owner) any_active = 1;
+	window *k = s->key_win ? get(s, s->key_win) : NULL; if (k) { uint32_t o = key_owner(s, s->key_win); if (o) s->active_owner = o; }
+	int any_active = s->active_owner && sls_menubar_owner_has_bar(s->active_owner); for (size_t i = 0; i < s->n; i++) if (is_menubar(&s->win[i], s) && s->win[i].owner == s->active_owner) any_active = 1;
 	if (!any_active && s->active_owner) {        /* the active application has no menu bar (it quit): the desktop's application (the Finder) takes over, else the first bar there is */
 		uint32_t pick = 0; for (size_t i = 0; i < s->n && !pick; i++) if (s->win[i].level == -2147483603) for (size_t j = 0; j < s->n; j++) if (is_menubar(&s->win[j], s) && s->win[j].owner == s->win[i].owner) { pick = s->win[i].owner; break; }
 		for (size_t j = 0; j < s->n && !pick; j++) if (is_menubar(&s->win[j], s)) pick = s->win[j].owner;
