@@ -5,7 +5,8 @@ on:
   pull_request:
   workflow_dispatch:
 
-# WindowServer needs SkyLight (github.com/pearOS-bsd/SkyLight, the protocol): checked out next to the sources and passed with SKYLIGHT=
+# WindowServer needs SkyLight (github.com/pearOS-bsd/SkyLight, the protocol) and Metal (github.com/pearOS-bsd/Metal, client/pmwc.c: the glass through the Metal helper):
+# checked out next to the sources and passed with SKYLIGHT= and METAL=
 jobs:
   # The real target: FreeBSD on x86_64 (QEMU). Runs the test suite and renders the test window with the software compositor.
   freebsd:
@@ -15,6 +16,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with: { repository: pearOS-bsd/SkyLight, path: SkyLight }
+      - uses: actions/checkout@v4
+        with: { repository: pearOS-bsd/Metal, path: Metal }
       - name: Build, test and render on FreeBSD x86_64
         uses: vmactions/freebsd-vm@v1
         with:
@@ -26,7 +29,7 @@ jobs:
           run: |
             set -e
             uname -a
-            SK="SKYLIGHT=$PWD/SkyLight"
+            SK="SKYLIGHT=$PWD/SkyLight METAL=$PWD/Metal"
             gmake $SK
             gmake $SK check
             gmake $SK demo OUT=freebsd-sw
@@ -45,11 +48,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with: { repository: pearOS-bsd/SkyLight, path: SkyLight }
+      - uses: actions/checkout@v4
+        with: { repository: pearOS-bsd/Metal, path: Metal }
       - name: Build, test and render
         run: |
-          make SKYLIGHT=$PWD/SkyLight
-          make SKYLIGHT=$PWD/SkyLight check
-          make SKYLIGHT=$PWD/SkyLight demo OUT=macos
+          make SKYLIGHT=$PWD/SkyLight METAL=$PWD/Metal
+          make SKYLIGHT=$PWD/SkyLight METAL=$PWD/Metal check
+          make SKYLIGHT=$PWD/SkyLight METAL=$PWD/Metal demo OUT=macos
       - uses: actions/upload-artifact@v4
         if: always()
         with:

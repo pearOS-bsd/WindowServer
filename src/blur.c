@@ -184,6 +184,7 @@ static float glass_intensity(void)
 	if (v < 0) v = 0; if (v > 3) v = 3; return v;
 }
 int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy);	/* glass_gpu.c: QuartzCore's own glass shaders through the Metal helper */
+__attribute__((weak)) int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy) { (void)img; (void)g; (void)ox; (void)oy; return 0; }	/* the tests link without glass_gpu.c: the software glass then */
 void ws_glass_regions(ws_surface *img, const ws_glass *g, int n, int ox, int oy)
 {
 	if (!img || !g || n <= 0) return;

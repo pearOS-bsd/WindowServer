@@ -1415,13 +1415,15 @@ int ws_set_window_glass_slot(ws_server *s, ws_wid id, int slot, ws_rect r, int r
 	}
 	return 0;
 }
-int ws_set_window_glass_params(ws_server *s, ws_wid id, int slot, const float (*p)[4], const unsigned char *set, float src_blur, const float *under_m, uint64_t backdrop_id, int owner)
+ws_surface *ws_glass_pre; const ws_surface *ws_glass_under; int ws_glass_under_x, ws_glass_under_y;	/* set by compose while a window's glass is drawn (glass_gpu.c reads them) */
+
+int ws_set_window_glass_params(ws_server *s, ws_wid id, int slot, const float (*p)[4], const unsigned char *set, float src_blur, int nfill, const float (*fill)[24], uint64_t backdrop_id, int owner)
 {
 	window *w = get(s, id); if (!w || slot < 0 || slot >= WS_GLASS_MAX) return -1;
 	ws_glass *g = &w->glass[slot];
 	g->backdrop_id = backdrop_id; g->owner = owner;
 	if (!p) { if (g->has_params) { g->has_params = 0; bump(s); } return 0; }
-	if (!g->has_params || memcmp(g->p, p, sizeof g->p) || memcmp(g->set, set, sizeof g->set) || g->src_blur != src_blur || g->has_under != (under_m != NULL) || (under_m && memcmp(g->under_m, under_m, sizeof g->under_m))) { memcpy(g->p, p, sizeof g->p); memcpy(g->set, set, sizeof g->set); g->src_blur = src_blur; g->has_under = under_m != NULL; if (under_m) memcpy(g->under_m, under_m, sizeof g->under_m); g->has_params = 1; bump(s); }
+	if (!g->has_params || memcmp(g->p, p, sizeof g->p) || memcmp(g->set, set, sizeof g->set) || g->src_blur != src_blur || g->nfill != nfill || (nfill > 0 && memcmp(g->fill, fill, sizeof g->fill[0] * (size_t)nfill))) { if (nfill > WS_GLASS_FILLS) nfill = WS_GLASS_FILLS; if (nfill < 0) nfill = 0; memcpy(g->p, p, sizeof g->p); memcpy(g->set, set, sizeof g->set); g->src_blur = src_blur; g->nfill = nfill; g->has_under = nfill > 0; if (nfill) memcpy(g->fill, fill, sizeof g->fill[0] * (size_t)nfill); g->has_params = 1; bump(s); }
 	return 0;
 }
 int ws_set_window_glass_group(ws_server *s, ws_wid id, int slot, int nel, const int (*el)[5], float smooth)

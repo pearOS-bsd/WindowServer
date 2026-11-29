@@ -12,7 +12,6 @@
 #include <string.h>
 
 static int state;		/* 0 not tried, 1 ready, -1 not available */
-ws_surface *ws_glass_pre; const ws_surface *ws_glass_under; int ws_glass_under_x, ws_glass_under_y;
 static uint64_t pso, pso_srgb, pso_grp;	/* pso_grp: variable_blur_vert_lpf + glass_background_lpf, the glass of a group of SDF elements (its shape is a distance-field texture) */
 
 static int glass_init(void)
@@ -103,6 +102,44 @@ static uint64_t hash_bytes(uint64_t h, const void *p, size_t n)
 static struct { int sx, sy, W, H; uint64_t hin, hpar; uint8_t *out; unsigned age; } gc[GC_N];
 static unsigned gc_clock;
 
+/* The vibrantColorMatrix fill of a glass shape (SwiftUI's regular glass: one white fill layer per element, M = white with alpha 0.17).  On the Mac the fills are not in the backdrop the
+ * glass reads: SwiftUI's SDFLayer holds them, and an SDFPortalLayer after the CABackdropLayer draws them, so they go over the glass's result.  QuartzCore (vibrancy_strength_reduction,
+ * inlined in CA::OGL::prepare_layer_image, decompiled) swaps the fill's vibrantColorMatrix filter for the compositing filter vibrantColorMatrixSourceOver (0x2e6); the colour matrix
+ * (SW::tex_color_matrix_4x4_bias, decompiled) works on the unpremultiplied destination: c' = M . c + bias, alpha' likewise, premultiplied by alpha' and clamped; the SourceOver puts it
+ * over the destination: out = c' alpha' + dst (1 - alpha').  A fill has the shape of its own layer: in a group every element has its own, so the neck between two melted circles
+ * has none and stays darker, as on the Mac.  Measured with Solarium tools/merge: inside the circles within 10 levels of the Mac, the neck within 8 (docs/CONTROLCENTER-GLASS.md). */
+static void vibrant_fill(uint8_t *px, int W, int H, int x0, int y0, const ws_glass *g, int ox, int oy, int sx, int sy, int sw, int sh)
+{
+	int ne = g->nel >= 2 ? g->nel : 1;
+	for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+		float cov = 0;
+		for (int e = 0; e < ne; e++) {
+			float ex = g->nel >= 2 ? (float)(ox + g->el[e][0]) : (float)sx, ey = g->nel >= 2 ? (float)(oy + g->el[e][1]) : (float)sy;
+			float ew = g->nel >= 2 ? (float)g->el[e][2] : (float)sw, eh = g->nel >= 2 ? (float)g->el[e][3] : (float)sh, R2 = (float)(g->nel >= 2 ? g->el[e][4] : g->radius);
+			if (R2 < 0) R2 = 0; if (R2 > ew / 2) R2 = ew / 2; if (R2 > eh / 2) R2 = eh / 2;
+			float px_ = x0 + x + 0.5f - ex, py_ = y0 + y + 0.5f - ey;
+			if (px_ < 0 || py_ < 0 || px_ > ew || py_ > eh) continue;
+			float cx_ = px_ < R2 ? R2 : px_ > ew - R2 ? ew - R2 : px_, cy_ = py_ < R2 ? R2 : py_ > eh - R2 ? eh - R2 : py_, dx_ = px_ - cx_, dy_ = py_ - cy_;
+			float d_ = sqrtf(dx_ * dx_ + dy_ * dy_) - R2 + 0.5f, c1 = d_ <= 0 ? 1 : d_ >= 1 ? 0 : 1 - d_;
+			if (c1 > cov) cov = c1;
+		}
+		if (cov <= 0) continue;
+		uint8_t *p = px + ((size_t)y * W + x) * 4;
+		for (int f = 0; f < g->nfill; f++) {	/* the fills in the order of the tree, each over the result of the one before */
+			const float *m = g->fill[f], *col = g->fill[f] + 20;	/* render_vibrant_color_matrix (decompiled) scales the matrix by the layer's colour (unpremultiplied r, g, b; a) */
+			float da = p[3] / 255.0f, c[4], o[4];
+			if (da > 0) { c[0] = p[2] / 255.0f / da; c[1] = p[1] / 255.0f / da; c[2] = p[0] / 255.0f / da; } else c[0] = c[1] = c[2] = 0;
+			c[3] = da;
+			for (int k = 0; k < 4; k++) { const float *r = m + 5 * k; o[k] = clamp01(col[k] * (r[0] * c[0] + r[1] * c[1] + r[2] * c[2] + r[3] * c[3] + r[4])); }
+			float a2 = o[3] * cov;
+			p[2] = (uint8_t)(clamp01(o[0] * a2 + c[0] * da * (1 - a2)) * 255 + 0.5f);
+			p[1] = (uint8_t)(clamp01(o[1] * a2 + c[1] * da * (1 - a2)) * 255 + 0.5f);
+			p[0] = (uint8_t)(clamp01(o[2] * a2 + c[2] * da * (1 - a2)) * 255 + 0.5f);
+			p[3] = (uint8_t)(clamp01(a2 + da * (1 - a2)) * 255 + 0.5f);
+		}
+	}
+}
+
 int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy)
 {
 	if (!g->has_params || !glass_init()) return 0;
@@ -119,7 +156,7 @@ int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy)
 		hpar = hash_bytes(0x84222325cbf29ce4ULL, &g->rect, sizeof g->rect);
 		int ints[4] = { g->radius, g->mode, g->has_under, sx - x0 }; hpar = hash_bytes(hpar, ints, sizeof ints);
 		hpar = hash_bytes(hpar, g->p, sizeof g->p); hpar = hash_bytes(hpar, g->set, sizeof g->set); hpar = hash_bytes(hpar, &g->src_blur, sizeof g->src_blur);
-		if (g->has_under) hpar = hash_bytes(hpar, g->under_m, sizeof g->under_m);
+		if (g->nfill) hpar = hash_bytes(hpar, g->fill, sizeof g->fill[0] * (size_t)g->nfill);
 		hpar = hash_bytes(hpar, &g->backdrop_id, sizeof g->backdrop_id);
 		if (g->nel >= 2) { hpar = hash_bytes(hpar, g->el, sizeof(int[5]) * (size_t)g->nel); hpar = hash_bytes(hpar, &g->smooth, sizeof g->smooth); }
 		static int verify = -1; if (verify < 0) verify = getenv("WS_GLASS_CACHE_VERIFY") && *getenv("WS_GLASS_CACHE_VERIFY") == '1';	/* debug: draw anyway and compare with what the cache had */
@@ -176,27 +213,6 @@ int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy)
 				D = D + (d - D) * h - kk * h * (1 - h); Gx = Gx + (gx - Gx) * h; Gy = Gy + (gy - Gy) * h;
 			}
 			float *o = fd + ((size_t)y * W + x) * 4; o[0] = D; o[1] = Gx; o[2] = Gy; o[3] = 1;
-		}
-	}
-	if (g->has_under && !(getenv("WS_GLASS_NO_UNDER") && *getenv("WS_GLASS_NO_UNDER"))) {		/* the tile's vibrantColorMatrix fill, drawn before the glass on the Mac: M (4 x 5) on the backdrop inside the shape, the result added (premultiplied, alpha 0 adds) */
-		float R2 = (float)(g->radius > 0 ? g->radius : 0);
-		for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
-			float px_ = x0 + x + 0.5f - sx, py_ = y0 + y + 0.5f - sy;
-			if (px_ < 0 || py_ < 0 || px_ > sw || py_ > sh) continue;
-			float cx_ = px_ < R2 ? R2 : px_ > sw - R2 ? sw - R2 : px_, cy_ = py_ < R2 ? R2 : py_ > sh - R2 ? sh - R2 : py_, dx_ = px_ - cx_, dy_ = py_ - cy_;
-			float d_ = sqrtf(dx_ * dx_ + dy_ * dy_) - R2 + 0.5f, cov = d_ <= 0 ? 1 : d_ >= 1 ? 0 : 1 - d_;
-			if (fd) cov = clamp01(0.5f - fd[((size_t)y * W + x) * 4]);		/* a group: inside its melted shape */
-			if (cov <= 0) continue;
-			uint8_t *p = lv + ((size_t)y * W + x) * 4; float c[4] = { p[2] / 255.0f, p[1] / 255.0f, p[0] / 255.0f, p[3] / 255.0f }, o[4];
-			for (int k = 0; k < 4; k++) { const float *m = g->under_m + 5 * k; o[k] = m[0] * c[0] + m[1] * c[1] + m[2] * c[2] + m[3] * c[3] + m[4]; o[k] = o[k] < 0 ? 0 : o[k] > 1 ? 1 : o[k]; }
-			/* the strength K: an approximation.  QuartzCore has no strength factor: vibrancy_strength_reduction (inlined in prepare_layer_image, decompiled) only swaps the layer's
-			 * vibrantColorMatrix filter for a compositing filter vibrantColorMatrixSourceOver (0x2e6; backdropAwareVibrantColorMatrixSourceOver 0x3c when inputBackdropAware),
-			 * and that blend is out = dst + (M.dst - dst) * src.alpha (SW::tex_vibrant_color_matrix -> tex_mix), M's rows scaled by the layer's colour (render_vibrant_color_matrix).
-			 * The tile's colour is white, alpha 1, opacity 1, so Apple writes M.dst whole; what dst holds when the tile is drawn (the order against the glass's backdrop
-			 * capture) is not settled, and this K = 0.3 (measured over identical backdrops: K 0 gives -6, K 1 gives +14 per channel) stands in for it */
-			static float K = -1; if (K < 0) K = getenv("WS_GLASS_UNDER_K") ? (float)atof(getenv("WS_GLASS_UNDER_K")) : 0.3f;
-			for (int k = 0; k < 3; k++) { float v = c[k] + K * (o[k] * cov - c[k] * o[3] * cov); c[k] = v > 1 ? 1 : v < 0 ? 0 : v; }
-			p[2] = (uint8_t)(c[0] * 255 + 0.5f); p[1] = (uint8_t)(c[1] * 255 + 0.5f); p[0] = (uint8_t)(c[2] * 255 + 0.5f);
 		}
 	}
 	pmwc_texture_replace(dst, (uint32_t)W, (uint32_t)H, lv, (uint64_t)W * 4);	/* the target: the backdrop as it is */
@@ -313,6 +329,7 @@ int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy)
 	if (!ok && getenv("WS_GLASS_DEBUG")) fprintf(stderr, "glass_gpu: the command buffer failed\n");
 	free(L.b);
 	if (ok && pmwc_texture_get(dst, (uint32_t)W, (uint32_t)H, nx, (uint64_t)W * 4) == 0) {
+		if (g->has_under && !(getenv("WS_GLASS_NO_UNDER") && *getenv("WS_GLASS_NO_UNDER"))) vibrant_fill(nx, W, H, x0, y0, g, ox, oy, sx, sy, sw, sh);
 		for (int y = 0; y < H; y++) memcpy(img->px + (size_t)(y0 + y) * img->stride + (size_t)x0 * 4, nx + (size_t)y * W * 4, (size_t)W * 4);
 		if (ci >= 0) for (int i = 0; i < GC_N; i++) if (gc[i].out && gc[i].sx == x0 && gc[i].sy == y0 && gc[i].W == W && gc[i].H == H && gc[i].hin == hin && gc[i].hpar == hpar) {	/* only with WS_GLASS_CACHE_VERIFY */
 			int md = 0; for (size_t k = 0; k < (size_t)W * H * 4; k++) { int d = abs((int)gc[i].out[k] - (int)nx[k]); if (d > md) md = d; }

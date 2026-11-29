@@ -292,7 +292,7 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 						u8(r); uint32_t vn = u32(r); const uint8_t *vp = raw(r, 8ULL * vn);
 						if (vp && vn == 20) { for (int q = 0; q < 20; q++) { double d; memcpy(&d, vp + 8 * q, 8); m[q] = (float)d; } have = 1; }
 					} else {
-						if ((name == 283 || name == 280 || name == 627) && getenv("CA_DEBUG_GLASS") && r->p + 12 <= r->n) { fprintf(stderr, "ca_scene: filter %d of layer %llx key %d (%#x): type %#x bytes", name, (unsigned long long)g_flayer, key, key, r->b[r->p]); for (int q = 1; q < 14 && r->p + q < r->n; q++) fprintf(stderr, " %02x", r->b[r->p + q]); if (r->b[r->p] == 0x3e) { double dv; memcpy(&dv, r->b + r->p + 5, 8); fprintf(stderr, " = %g", dv); } fprintf(stderr, "\n"); }
+						if ((name == 283 || name == 280 || name == 627 || name == 741) && getenv("CA_DEBUG_GLASS") && r->p + 12 <= r->n) { fprintf(stderr, "ca_scene: filter %d of layer %llx key %d (%#x): type %#x bytes", name, (unsigned long long)g_flayer, key, key, r->b[r->p]); for (int q = 1; q < 14 && r->p + q < r->n; q++) fprintf(stderr, " %02x", r->b[r->p + q]); if (r->b[r->p] == 0x3e) { double dv; memcpy(&dv, r->b + r->p + 5, 8); fprintf(stderr, " = %g", dv); } fprintf(stderr, "\n"); }
 						skip_obj(r, depth + 1, NULL);
 					}
 				} else skip_obj(r, depth + 1, NULL);
@@ -865,10 +865,23 @@ static void glass_walk(uint64_t id, double ox, double oy, double pbx, double pby
 	if (l->cls == 'E' && l->w > 3 && l->h > 3 && *n < max) { out[*n].x = (int)(x + 0.5); out[*n].y = (int)(H - (y + l->h) + 0.5); out[*n].w = (int)(l->w + 0.5); out[*n].h = (int)(l->h + 0.5); out[*n].radius = (int)(l->cr + 0.5); out[*n].mode = (l->w < 160 || l->h < 160) ? 10 : 9;
 		out[*n].p = gl ? (const float (*)[4])gl->gp : NULL; out[*n].set = gl ? gl->gset : NULL; out[*n].src_blur = gb > 0 && x >= glass_gbr[0] - 1 && y >= glass_gbr[1] - 1 && x + l->w <= glass_gbr[0] + glass_gbr[2] + 1 && y + l->h <= glass_gbr[1] + glass_gbr[3] + 1 ? gb : 0;
 		out[*n].nel = 0; out[*n].sdf = glass_sdf_id; out[*n].smooth = glass_sdf_k;
-		out[*n].under_m = NULL; out[*n].backdrop_id = gl && gl->bid && gl->tracks_luma ? gl->bid : 0;	/* only a backdrop that tracks its luma is reported (the Now Playing module's does not: its glass keeps the light style over a dark backdrop on the Mac) */
-		{ int best = -1; for (int q = 0; q < glass_nvq; q++) { layer_t *v = glass_vq[q].l; if (glass_vq[q].used || fabs(v->w - l->w) >= 1 || fabs(v->h - l->h) >= 1) continue; if (fabs(glass_vq[q].x - x) < 1.5 && fabs(glass_vq[q].y - y) < 1.5) { best = q; break; } if (best < 0 || glass_vq[q].l == glass_vcm) best = q; }
-		  if (best >= 0) { layer_t *v = glass_vq[best].l; glass_vq[best].used = 1; out[*n].under_m = v->vcmM; v->under_glass = 1; if (v == glass_vcm) glass_vcm = NULL; if (getenv("CA_DEBUG_VCM")) fprintf(stderr, "ca_scene: vibrant layer under glass %gx%g: colour %g %g %g %g (set %d) opacity %g\n", v->w, v->h, v->col[0], v->col[1], v->col[2], v->col[3], v->any_col, (v->unk[0] & 0xff) / 255.0); } }	/* the tile's vibrant fill lies under its glass (same size and place, drawn before) */
+		out[*n].nfill = 0; out[*n].backdrop_id = gl && gl->bid && gl->tracks_luma ? gl->bid : 0;	/* only a backdrop that tracks its luma is reported (the Now Playing module's does not: its glass keeps the light style over a dark backdrop on the Mac) */
+		{	/* the vibrant fills of the shape: every vibrantColorMatrix layer of its size at its place, in the order of the tree (a Control Center tile has two: a grey one with alpha 0 and a
+			 * saturating one; SwiftUI's regular glass one white one per element); with none at the place, the one of the same size met last (the older matching) */
+			int pick[4], np = 0, best = -1;
+			for (int q = 0; q < glass_nvq && np < 4; q++) { layer_t *v = glass_vq[q].l; if (glass_vq[q].used || fabs(v->w - l->w) >= 1 || fabs(v->h - l->h) >= 1) continue; if (fabs(glass_vq[q].x - x) < 1.5 && fabs(glass_vq[q].y - y) < 1.5) pick[np++] = q; else if (best < 0 || glass_vq[q].l == glass_vcm) best = q; }
+			if (np == 0 && best >= 0) pick[np++] = best;
+			for (int k = 0; k < np; k++) {
+				layer_t *v = glass_vq[pick[k]].l; float *fl = out[*n].fill[out[*n].nfill++];
+				glass_vq[pick[k]].used = 1; v->under_glass = 1; if (v == glass_vcm) glass_vcm = NULL;
+				memcpy(fl, v->vcmM, 20 * sizeof(float));
+				for (int c = 0; c < 4; c++) fl[20 + c] = v->any_col ? v->col[c] : 1.0f;
+				fl[23] *= (v->unk[0] & 0xff) / 255.0f;	/* the layer's opacity */
+				if (getenv("CA_DEBUG_VCM")) fprintf(stderr, "ca_scene: vibrant fill %d of glass %gx%g: colour %g %g %g %g (set %d) opacity %g\n", k, v->w, v->h, v->col[0], v->col[1], v->col[2], v->col[3], v->any_col, (v->unk[0] & 0xff) / 255.0);
+			}
+		}
 		(*n)++; }
+	if (l->vcm && getenv("CA_DEBUG_VCM") && getenv("CA_DEBUG_VCM")[0] == '2') fprintf(stderr, "ca_scene: vibrant layer %llx %gx%g at %g,%g m0 %g alpha row %g %g %g %g %g colour %g %g %g %g (set %d)\n", (unsigned long long)id, l->w, l->h, x, y, l->vcmM[0], l->vcmM[15], l->vcmM[16], l->vcmM[17], l->vcmM[18], l->vcmM[19], l->col[0], l->col[1], l->col[2], l->col[3], l->any_col);
 	if (l->vcm) { glass_vcm = l; if (glass_nvq < 32) { glass_vq[glass_nvq].l = l; glass_vq[glass_nvq].x = x; glass_vq[glass_nvq].y = y; glass_vq[glass_nvq].used = 0; glass_nvq++; } }
 	if (l->gp) gl = l;
 	uint64_t sv_id = glass_sdf_id; float sv_k = glass_sdf_k;
