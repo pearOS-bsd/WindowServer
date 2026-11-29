@@ -349,7 +349,7 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 		texture_tail(r, flags_i);
 		if (ct) { ct->kind = 1; ct->w = (int)w; ct->h = (int)h; ct->bpp = !w ? 4 : (row0 < 2ull * w ? 1 : (row0 < 6ull * w ? 4 : 8)); ct->has_tint = tt_has_tint; memcpy(ct->tint, tt_tint, 16); ct->has_shape = tt_has_shape; memcpy(ct->shape, tt_shape, 16); ct->stride = (int)row0;	/* the rows are padded (128 bytes for 33 BGRA pixels, 64 for 34 A8): the pixel size is told by how many row bytes a pixel has at least */ }
 		break; }
-	case 0x1f: { u32(r); uint32_t hc = u32(r); u8(r); if (ct) { ct->cls = 'H'; ct->hostctx = hc; } break; }		/* LayerHost (CALayerHost): Object flags, the port of the message (no bytes), i32 the context id it shows, i8 */
+	case 0x1f: { uint32_t hf = u32(r); uint32_t hc = u32(r); uint8_t hb = u8(r); if (getenv("CA_HOST_DEBUG")) fprintf(stderr, "ca_scene: LayerHost flags %#x context %u byte %u\n", hf, hc, hb); if (ct) { ct->cls = 'H'; ct->hostctx = hc; } break; }		/* LayerHost (CALayerHost): Object flags, the port of the message (no bytes), i32 the context id it shows, i8 */
 	/* the formats below come from the decompilation of QuartzCore (CA::Render::<Class>::<Class>(Decoder*), REA/Ghidra) */
 	case 3: {		/* BackdropLayer: Object flags, vm_size_t, String, 4 x i32, 0x20 bytes, i32, 0x20 bytes, i8 enum */
 		if (ct) ct->cls = 'B';
@@ -960,6 +960,7 @@ int ca_scene_root_geom(int scene, int i, double *x, double *y, double *w, double
 	return 1;
 }
 int ca_scene_nroots(int scene) { return scene >= 0 && scene < nscenes ? scenes[scene]->nroots : 0; }
+int ca_scene_hosts(int scene) { if (scene < 0 || scene >= nscenes) return 0; for (int i = 0; i < scenes[scene]->nlayers; i++) if (scenes[scene]->layers[i].used && scenes[scene]->layers[i].hostctx) return 1; return 0; }
 int ca_ctx_hosted(uint32_t ctx) { if (!ctx) return 0; for (int k = 0; k < nscenes; k++) for (int i = 0; i < scenes[k]->nlayers; i++) if (scenes[k]->layers[i].used && scenes[k]->layers[i].hostctx == ctx) return 1; return 0; }
 uint32_t ca_scene_root_ctx(int scene, int i) { return scene >= 0 && scene < nscenes && i >= 0 && i < scenes[scene]->nroots ? scenes[scene]->rootctx[i] : 0; }
 /* the tree of one context (its root layer) on a transparent canvas: the content of the window of that context */

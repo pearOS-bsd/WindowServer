@@ -23,7 +23,8 @@ int ca_nscenes(void);
 int ca_scene_root_geom(int scene, int root, double *x, double *y, double *w, double *h);	/* position / size of the root layer */
 int ca_scene_nroots(int scene);			/* the render contexts of a scene that have a root layer */
 uint32_t ca_scene_root_ctx(int scene, int i);
-int ca_ctx_hosted(uint32_t ctx);	/* 1 when a CALayerHost of some scene shows the context: it is drawn there, not in a window of its own */	/* the context id of the i-th root */
+int ca_ctx_hosted(uint32_t ctx);
+int ca_scene_hosts(int scene);	/* 1 when a layer of the scene is a CALayerHost: it is painted again whenever another scene changes */	/* 1 when a CALayerHost of some scene shows the context: it is drawn there, not in a window of its own */	/* the context id of the i-th root */
 void ca_paint_root(int scene, int i, uint8_t *bgra, int w, int h, int stride);
 int ca_paint_root_split(int scene, int i, uint8_t *bgra, int w, int h, int stride, uint8_t *under, int ustride);	/* the same, and what is painted before the first glass backdrop (a glassBackground CABackdropLayer) goes to under instead: 1 when there was one */	/* the tree of one context on a transparent canvas */
 uint32_t ca_scene_ctx(int scene);
