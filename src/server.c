@@ -20,7 +20,6 @@ typedef struct {
 	float brightness;       /* SetWindowListBrightness: the colour is multiplied by it (1 = unchanged); software compositor */
 	float sys_alpha;        /* SetWindowListSystemAlpha: multiplies the alpha (fades done by the system); 1 by default */
 	int syslevel;           /* SetWindowListSystemLevel class, kept */
-	int menu_hidden;        /* an application's menu bar (level 20) while another application is the active one: not drawn, not hit */
 	int on_screen;
 	uint64_t order;         /* higher = in front within its level */
 	ws_surface *backing;
@@ -56,7 +55,7 @@ typedef struct {
 	int nshape;
 	ws_rect *evshape; int nev;   /* SetWindowEventShape: where the window takes events, when different from where it is drawn */
 } window;
-#define EFFA(w) ((w)->menu_hidden ? 0.0f : (w)->alpha * (w)->sys_alpha)
+#define EFFA(w) ((w)->alpha * (w)->sys_alpha)
 typedef struct { ws_wid id; ws_rect f; uint64_t h; } dsnap;   /* what a window looked like in the last frame composed on the tracked surface: footprint (frame + shadow + effect margin) and a hash of everything that changes its pixels */
 
 struct ws_server {
@@ -766,23 +765,20 @@ int ws_next_event(ws_server *s, ws_wid id, ws_event *out)
 	return 1;
 }
 
-/* the menu bars: every application draws its own at level 20; only the bar of the application that has key focus (the owner of the key window, or the last one that had it) is shown, as there is one menu bar on the Mac */
-static int is_menubar(const window *w, ws_server *s) { return w->level == 20 && w->frame.y <= 0 && w->frame.h <= 40 && w->frame.w * 2 >= s->w; }       /* an application's menu bar: level 20, at the top edge, a strip as wide as the screen (the Dock is at that level too) */
-uint32_t sls_menubar_window(void);
-__attribute__((weak)) uint32_t sls_menubar_window(void) { return 0; }	/* SkyLight/server/sls_menubar.c: the window "Menubar" */
+/* the menu bar: the window server shows the bar of the active application (SkyLight/server/sls_menubar.c, as on macOS 26: the applications hand their bars over with
+ * SetMenuBars and draw none on the screen).  The active application is the owner of the key window, or the last one that had it; when it has no bar (it quit), the
+ * desktop's application (the Finder) takes over. */
 int sls_menubar_owner_has_bar(uint32_t owner);
 __attribute__((weak)) int sls_menubar_owner_has_bar(uint32_t owner) { (void)owner; return 0; }	/* SkyLight/server/sls_menubar.c: the application gave its bar to the window server (SLSTransactionSetMenuBars) */
+uint32_t sls_menubar_window(void);
+__attribute__((weak)) uint32_t sls_menubar_window(void) { return 0; }	/* SkyLight/server/sls_menubar.c: the window "Menubar" */
 uint32_t ws_active_owner(ws_server *s) { return s->active_owner; }
 static void refresh_menubars(ws_server *s)
 {
 	window *k = s->key_win ? get(s, s->key_win) : NULL; if (k) { uint32_t o = key_owner(s, s->key_win); if (o) s->active_owner = o; }
-	int any_active = s->active_owner && sls_menubar_owner_has_bar(s->active_owner); for (size_t i = 0; i < s->n; i++) if (is_menubar(&s->win[i], s) && s->win[i].owner == s->active_owner) any_active = 1;
-	if (!any_active && s->active_owner) {        /* the active application has no menu bar (it quit): the desktop's application (the Finder) takes over, else the first bar there is */
-		uint32_t pick = 0; for (size_t i = 0; i < s->n && !pick; i++) if (s->win[i].level == -2147483603) for (size_t j = 0; j < s->n; j++) if (is_menubar(&s->win[j], s) && s->win[j].owner == s->win[i].owner) { pick = s->win[i].owner; break; }
-		for (size_t j = 0; j < s->n && !pick; j++) if (is_menubar(&s->win[j], s)) pick = s->win[j].owner;
-		if (pick) { s->active_owner = pick; any_active = 1; } }
-	for (size_t i = 0; i < s->n; i++) { window *w = &s->win[i]; if (!is_menubar(w, s)) { if (w->menu_hidden) { w->menu_hidden = 0; bump(s); } continue; }
-		int hide = s->active_owner && any_active && w->owner != s->active_owner; if (hide != w->menu_hidden) { w->menu_hidden = hide; bump(s); } }
+	if (s->active_owner && !sls_menubar_owner_has_bar(s->active_owner)) {
+		for (size_t i = 0; i < s->n; i++) if (s->win[i].level == -2147483603 && sls_menubar_owner_has_bar(s->win[i].owner)) { s->active_owner = s->win[i].owner; break; }
+	}
 }
 static uint32_t g_key_requester;
 static void set_key_window(ws_server *s, ws_wid id)
@@ -1139,11 +1135,11 @@ static int dm_off(void) { static int off = -1; if (off < 0) off = getenv("WSD_FU
 /* a hash of everything that decides how a window looks on the screen except the pixels of its content (their changes arrive as damage) */
 static uint64_t win_hash(const window *w, size_t idx, int is_act)
 {
-	struct { ws_rect fr; int level, filter, has_xf, ngclip, nglass, shadow_on, shadow_cr, corner_radius, appearance, blur_radius, blur_flag, menu_hidden, committed, nshape, idx, is_act, has_mesh;
+	struct { ws_rect fr; int level, filter, has_xf, ngclip, nglass, shadow_on, shadow_cr, corner_radius, appearance, blur_radius, blur_flag, committed, nshape, idx, is_act, has_mesh;
 	         float alpha, sys_alpha, brightness, resolution, blur_amount, xf[6]; uint32_t content_id; const void *content, *front, *backing; } k;
 	memset(&k, 0, sizeof k);
 	k.fr = w->frame; k.level = w->level; k.filter = w->filter; k.has_xf = w->has_xf; k.ngclip = w->ngclip; k.nglass = w->nglass; k.shadow_on = w->shadow_on; k.shadow_cr = w->shadow_cr;
-	k.corner_radius = w->corner_radius; k.appearance = w->appearance; k.blur_radius = w->blur_radius; k.blur_flag = w->blur_flag; k.menu_hidden = w->menu_hidden; k.committed = w->committed;
+	k.corner_radius = w->corner_radius; k.appearance = w->appearance; k.blur_radius = w->blur_radius; k.blur_flag = w->blur_flag; k.committed = w->committed;
 	k.nshape = w->nshape; k.idx = (int)idx; k.is_act = is_act; k.has_mesh = w->mesh != NULL; k.alpha = w->alpha; k.sys_alpha = w->sys_alpha; k.brightness = w->brightness; k.resolution = w->resolution;
 	k.blur_amount = w->blur_amount; memcpy(k.xf, w->xf, sizeof k.xf); k.content_id = w->content_id; k.content = w->content; k.front = w->front; k.backing = w->backing;
 	uint64_t h = fnv(1469598103934665603ULL, &k, sizeof k);
