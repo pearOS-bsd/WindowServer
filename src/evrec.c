@@ -121,3 +121,20 @@ size_t ws_evrec_make_scroll(uint8_t *out, size_t cap, float x, float y, uint32_t
 	w32(&w, 0x0001c000u | 0xb1); w32(&w, 0); w32(&w, 0x0001c000u | 0xb2); w32(&w, 0);
 	return w.bad ? 0 : w.n;
 }
+
+/* an AppKit-defined event (type 13): field for field as CGEventCreateData gives the NSEvent of NSEventTypeAppKitDefined on a Mac (research/menubar-wire/README.md, "window moved"):
+ * the head without the 0xa9 field, the window (0x33), the subtype (0x53) and the 15 data words (0x54; data1, data2, ...).  Subtype 4 (NSEventSubtypeWindowMoved) tells AppKit that the window
+ * server moved a window: -[NSWindow _internalHandleAppKitDefinedEvent:] calls -_windowMoved:, which asks the server for the frame (NSCGSWindow -frame). */
+size_t ws_evrec_make_appkit(uint8_t *out, size_t cap, int subtype, uint32_t wid, float x, float y, int32_t data1, int32_t data2)
+{
+	wbuf w = { out, cap, 0, 0 };
+	w32(&w, 2);
+	i32f(&w, 0x35, 0); i32f(&w, 0x36, 0); i32f(&w, 0x37, 13);
+	f2f(&w, 0x38, x, y); f2f(&w, 0x39, x, y);
+	i64f(&w, 0x3a, 0); i32f(&w, 0x3b, 0);
+	i32f(&w, 0x33, wid); i32f(&w, 0x34, 0);
+	i32f(&w, 0x6a, 0); i32f(&w, 0x6b, 0);
+	i32f(&w, 0x53, (uint32_t)subtype);
+	w32(&w, 0x000f4000u | 0x54); w32(&w, (uint32_t)data1); w32(&w, (uint32_t)data2); for (int i = 2; i < 15; i++) w32(&w, 0);
+	return w.bad ? 0 : w.n;
+}

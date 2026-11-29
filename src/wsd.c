@@ -30,6 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <sys/event.h>
 #include <sys/socket.h>
@@ -289,7 +290,10 @@ static size_t evrec_to_datagram(const uint8_t *r, size_t n, uint8_t *o, size_t c
 		uint32_t t = (uint32_t)r[i] << 24 | (uint32_t)r[i + 1] << 16 | (uint32_t)r[i + 2] << 8 | r[i + 3];
 		unsigned kind = t >> 16, top = (t >> 14) & 3, id = t & 0x3fff; i += 4;
 		memcpy(o + w, &t, 4); w += 4;				/* the tag, little-endian */
-		if (top == 1 || (top == 3 && kind == 1)) {
+		if (top == 1 && kind > 1) {				/* an array of 32-bit integers (the 15 data words of an AppKit-defined event, field 0x54): each word little-endian */
+			if (i + 4 * kind > n || w + 4 * kind > cap) return 0;
+			for (unsigned k = 0; k < kind; k++) { uint32_t v = (uint32_t)r[i] << 24 | (uint32_t)r[i + 1] << 16 | (uint32_t)r[i + 2] << 8 | r[i + 3]; i += 4; memcpy(o + w, &v, 4); w += 4; }
+		} else if (top == 1 || (top == 3 && kind == 1)) {
 			uint32_t v; if (i + 4 > n) return 0; v = (uint32_t)r[i] << 24 | (uint32_t)r[i + 1] << 16 | (uint32_t)r[i + 2] << 8 | r[i + 3]; i += 4;
 			if (id == 0x33) v = wid; else if (id == 0x34) v = evno;
 			memcpy(o + w, &v, 4); w += 4;
@@ -308,6 +312,23 @@ static size_t evrec_to_datagram(const uint8_t *r, size_t n, uint8_t *o, size_t c
 		}
 	}
 	return w;
+}
+/* the window server moved a window of a Mac client itself (the status bar layout): its AppKit is told with an AppKit-defined event, subtype 4 (NSEventSubtypeWindowMoved), for that
+ * window, as on the Mac (decompiled: -[NSWindow _internalHandleAppKitDefinedEvent:] -> -_windowMoved: -> NSCGSWindow -frame); without it NSStatusBarWindow keeps the frame it had. */
+void wsd_tell_window_moved(uint32_t wid)
+{
+	conn *c = wsd_conn_by_id(ws_window_owner(srv, wid));
+	ws_rect f = { 0, 0, 0, 0 };
+	uint8_t rec[256], dg[384];
+	static uint32_t evno = 0x7a000;
+	if (!c || !c->mach || c->efd < 0) return;
+	ws_window_frame(srv, wid, &f);
+	wsd_window_state_moved(wid);					/* the origin SkyLight reads (before the event: AppKit asks for the frame when it handles it) */
+	size_t n = ws_evrec_make_appkit(rec, sizeof rec, 4, wid, (float)f.x, (float)f.y, 0, 0);
+	struct timespec tsp; clock_gettime(CLOCK_MONOTONIC, &tsp);			/* a time of now: NSCGSWindow keeps the time of the last frame change and an older event would not count */
+	size_t dn = n ? evrec_to_datagram(rec, n, dg, sizeof dg, wid, ++evno, (float)f.x, (float)f.y, (uint64_t)tsp.tv_sec * 1000000000ull + (uint64_t)tsp.tv_nsec) : 0;
+	if (dn) wsd_datagram_push(c, 0, dg, (uint32_t)dn);
+	if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer: window %u moved to %d,%d: AppKit-defined event (window moved) to conn %u\n", wid, f.x, f.y, c->id);
 }
 void wsd_datagram_push(conn *c, uint32_t kind, const void *payload, uint32_t n);
 /* events queued for a window are also pushed to its owner's event channel, if the connection opened one */
@@ -527,7 +548,7 @@ static int do_create_window(conn *c, const uint8_t *buf, size_t len)
 	int pfd = -1;
 	ws_wid wid = ws_create_window_fd(srv, bounds, c->id, &pfd);
 	if (!wid) { free(rects); return reply_simple(c->fd, h, CGS_ERROR_FAILURE); }
-	if (c->mach) { int sfd = wsd_window_state_shm(); if (sfd >= 0) { close(pfd); pfd = sfd; } }   /* a client of the Mac maps the memory of a window as its state, not as pixels */
+	if (c->mach) { int sfd = wsd_window_state_shm(wid); if (sfd >= 0) { close(pfd); pfd = sfd; } }   /* a client of the Mac maps the memory of a window as its state, not as pixels */
 	ws_set_window_shape(srv, wid, rects, n);
 	free(rects);
 	if (rq.ca_context_id) wsd_bind_layer_ctx(wid, rq.ca_context_id);
@@ -549,13 +570,39 @@ static int do_create_window(conn *c, const uint8_t *buf, size_t len)
  *   01 00 00 00  02 00 00 00  02 00 00 00  0 0  then 1.0f 0 0 1.0f 0 0 1.0f (a 3x3 identity at 0x14), 0 0 0 0, 1.0f 0 0 0 0 1.0f 0 0 0 0 1.0f (from 0x40), then -1 at 0x6c.
  * SLSWindowIsOnCurrentSpace (decompiled) reads the int at 0x6c: below 0 it asks the server (CopySpacesForWindows with mask 0x30007), else it is the answer.  -1 here: the client
  * always asks.  The rest is copied as read; what those numbers mean is not known. */
-int wsd_window_state_shm(void)
+/* One state per window, kept mapped here: the window server writes it.  window_update_origin of the Mac's SkyLight (decompiled, macOS 26.7.2) reads it: the int at 0x8 is a seed and the two
+ * floats at 0xc and 0x10 the origin of the window (global, top left); when the seed differs from the one the client saw last, it takes that origin (GetWindowBounds -> CGSWindowGetShapeBounds;
+ * AppKit's NSCGSWindow -frame).  So a window that the server moves (the status bar layout) gets its new origin written here and the seed bumped (wsd_window_state_moved). */
+#define WSTATE_MAX 512
+static struct { uint32_t wid; int fd; uint8_t *map; } wstate[WSTATE_MAX];
+int wsd_window_state_shm(uint32_t wid)
 {
 	static const uint32_t st[] = { 1, 2, 2, 0, 0, 0x3f800000, 0, 0, 0x3f800000, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000, 0xffffffffu };
+	int slot = -1;
+	for (int i = 0; i < WSTATE_MAX; i++) {
+		if (wstate[i].map && wstate[i].wid == wid && ws_window_exists(srv, wid)) return dup(wstate[i].fd);	/* the same memory for every connection that maps the window */
+		if (slot < 0 && (!wstate[i].map || !ws_window_exists(srv, wstate[i].wid))) slot = i;
+	}
 	int fd = ws_shm_create_anon();
 	if (fd < 0) return -1;
 	if (ftruncate(fd, 4096) != 0 || pwrite(fd, st, sizeof st, 0) != (ssize_t)sizeof st) { close(fd); return -1; }
-	return fd;
+	if (slot < 0) return fd;							/* no room to keep it: the state stays as it began */
+	if (wstate[slot].map) { munmap(wstate[slot].map, 4096); close(wstate[slot].fd); wstate[slot].map = NULL; }
+	void *m = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (m == MAP_FAILED) return fd;
+	wstate[slot].wid = wid; wstate[slot].fd = fd; wstate[slot].map = m;
+	wsd_window_state_moved(wid);
+	return dup(fd);
+}
+void wsd_window_state_moved(uint32_t wid)
+{
+	for (int i = 0; i < WSTATE_MAX; i++) if (wstate[i].map && wstate[i].wid == wid) {
+		ws_rect f = { 0, 0, 0, 0 }; ws_window_frame(srv, wid, &f);
+		float x = (float)f.x, y = (float)f.y; uint32_t seed;
+		memcpy(wstate[i].map + 0xc, &x, 4); memcpy(wstate[i].map + 0x10, &y, 4);
+		memcpy(&seed, wstate[i].map + 8, 4); seed++; __atomic_store_n((uint32_t *)(void *)(wstate[i].map + 8), seed, __ATOMIC_RELEASE);
+		return;
+	}
 }
 
 /* surface operations shared by the direct requests and the transaction ops: return the retcode */
