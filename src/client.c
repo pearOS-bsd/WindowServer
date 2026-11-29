@@ -1,3 +1,4 @@
+#include <stdio.h>
 /* Client library: builds the SkyLight-layout messages and exchanges them over the wsbsd transport. */
 #include "ws_client.h"
 #include <fcntl.h>
@@ -213,6 +214,7 @@ int ws_win_create(ws_conn *c, ws_rect f, int level, ws_win *out)
 	int fds[WS_IPC_MAX_FDS], nfds = 0;
 	ssize_t got = call(c, v, 2, &r, sizeof r, fds, &nfds);
 	if (got != (ssize_t)sizeof r || !(r.h.msgh_bits & MACH_MSGH_BITS_COMPLEX) || r.h.msgh_id != SLS_MSG_CreateWindow + 100 || r.body.msgh_descriptor_count != 1) {
+		if (getenv("WS_CLIENT_DEBUG")) fprintf(stderr, "ws_win_create: reply of %zd bytes (want %zu), bits %#x, id %d, %d fds\n", got, sizeof r, got > 0 ? r.h.msgh_bits : 0, got > 0 ? r.h.msgh_id : 0, nfds);
 		for (int i = 0; i < nfds; i++) close(fds[i]);
 		return -1;
 	}
@@ -221,6 +223,7 @@ int ws_win_create(ws_conn *c, ws_rect f, int level, ws_win *out)
 	for (int i = 0; i < nfds; i++) if (i != (int)r.shmem.name - 1) close(fds[i]);
 	out->id = r.window_id;
 	out->px = ws_surface_from_fd(pfd, f.w, f.h);
+	if (getenv("WS_CLIENT_DEBUG")) fprintf(stderr, "ws_win_create: window %u %dx%d fd %d -> surface %p px %p\n", out->id, f.w, f.h, pfd, (void *)out->px, out->px ? (void *)out->px->px : NULL);
 	close(pfd);
 	if (!out->px) { ws_win_release(c, out); return -1; }
 	if (level) {
