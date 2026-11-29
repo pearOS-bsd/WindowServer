@@ -157,6 +157,28 @@ static void skip_cf(rd *r, int depth)
 	}
 }
 static void do_layer(rd *r, int depth, uint64_t id);
+static ca_payload_fn payload_handler;
+void ca_set_payload_handler(ca_payload_fn fn) { payload_handler = fn; }
+/* command 8 (the payload of the context): a CF dictionary; the data under SLSTxn goes to the payload handler.  Strings are type 2: an encoding byte, a u64 length
+ * (with the NUL), the bytes; data is type 5: a u64 length and the bytes (the bytes of a commit captured on pearOS, research/menubar-wire/README.md) */
+static void payload_cf(rd *r, uint32_t key, uint32_t ctx)
+{
+	if (r->p >= r->n || r->b[r->p] != 7) { skip_cf(r, 0); return; }
+	r->p++;
+	uint64_t cnt = u64(r);
+	for (uint64_t i = 0; i < cnt && !r->err; i++) {
+		int is_txn = 0;
+		if (r->p < r->n && r->b[r->p] == 2) {
+			r->p++;
+			if (u8(r)) { uint64_t n = u64(r); const uint8_t *k = raw(r, n); is_txn = k && n >= 6 && memcmp(k, "SLSTxn", 6) == 0 && (n == 6 || k[6] == 0); }
+		} else skip_cf(r, 1);
+		if (is_txn && r->p < r->n && r->b[r->p] == 5) {
+			r->p++;
+			uint64_t n = u64(r); const uint8_t *d = n != 0xffffffffULL && n != ~0ULL ? raw(r, n) : NULL;
+			if (d && payload_handler) payload_handler(key, ctx, d, n);
+		} else skip_cf(r, 1);
+	}
+}
 /* CA::Render::Texture::decode (the end of an Image): colorspace, i32, 4 x i16, shape, i32, i32, and 0x14 bytes when the Image flags say so (decompilation of QuartzCore) */
 static int32_t tt_shape[4]; static int tt_has_shape;	/* the bounds of the valid part of an Image (the shape of texture_tail, n == -2) */
 static float tt_tint[4]; static int tt_has_tint;	/* the 5 floats at the end of an Image with flag 0x1000: (r, g, b, a, 0), the colour of an alpha-only image (white in the dark appearance, black in the light one) */
@@ -537,7 +559,8 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 		}
 		else if (op == 3 || op == 0x1a || op == 0x1c || op == 0x1d || op == 0x1e || op == 0xb || op == 0xc) u64(&r);
 		else if (op == 9) { u8(&r); u8(&r); }
-		else if (op == 8 || op == 10) skip_cf(&r, 0);
+		else if (op == 8) payload_cf(&r, S ? S->ctx : 0, msg_ctx);
+		else if (op == 10) skip_cf(&r, 0);
 		else if (op == 0xd) u32(&r);
 		else if (op == 0x20) { u32(&r); u8(&r); }
 		else if (op == 0x25) ;
