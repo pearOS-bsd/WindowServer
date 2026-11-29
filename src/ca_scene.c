@@ -59,6 +59,8 @@ typedef struct {
 	float (*gp)[4]; unsigned char *gset;
 	float gblur;	/* the inputRadius of the layer's gaussianBlur filter (atom 280, key 400), 0 none */	/* the layer's glassBackground filter (a CABackdropLayer of Liquid Glass): key 0x14d + i -> up to 4 numbers (malloc'd) */
 	int vcm; float vcmM[20];
+	double anc[2]; int has_anc;	/* the anchor point of a layer with an extension block (ext + 0xc0: two doubles, the second 16-byte record; CA::Render::Layer::compute_frame_offset and set_anchor_point, disassembled) */
+	uint32_t hostctx;	/* a CALayerHost ('H'): the render context whose root layer it shows (the status items that ControlCenter hosts, the wallpaper) */
 	int under_glass;	/* a vibrantColorMatrix layer drawn before the glass of its shape: the glass applies it to its backdrop, the painter leaves it out */	/* the layer's vibrantColorMatrix filter (inputColorMatrix, 4 x 5 row-major): what AppKit's glass without the SDF renderer uses (NSGlassEffectView on pearOS) */
 } layer_t;
 typedef struct { uint64_t id; img_t im; } imgent_t;
@@ -121,7 +123,7 @@ static img_t *getimg(uint64_t id) { for (int i = 0; i < nIM; i++) if (IM[i].id =
 
 /* ---- decoder ---- */
 struct shape { int nt, np; uint8_t *types; double *pts; float fill[5]; float stroke[5]; double lw; int rule, cap, join; int has_path; };	/* a CAShapeLayer (CA::Render::ShapeLayer 0x33 with a CA::Render::Path 0x26): the path elements (0 move 1 line 2 quad 3 cubic 4 close) and their points, the fill and stroke colours (5 floats like a layer's), the fill rule */
-typedef struct { int kind; uint64_t id; int attached; const uint8_t *inl; size_t inl_n; shape_t *pshape; grad_t *grad; int w, h, bpp, stride; uint64_t imgid; char cls; double vec[4]; int nvec; float tint[4]; int has_tint; int32_t shape[4]; int has_shape; int qcap; uint64_t bid; uint32_t bflags; int32_t bint[4]; int sdf_kind, sdf_merge; float sdf_smooth, sdf_gauss, sdf_off; uint8_t el_mode, el_op; } contents_t;	/* kind: 0 none, 1 image, 2 reference */
+typedef struct { int kind; uint64_t id; int attached; const uint8_t *inl; size_t inl_n; shape_t *pshape; grad_t *grad; int w, h, bpp, stride; uint64_t imgid; char cls; double vec[4]; int nvec; float tint[4]; int has_tint; int32_t shape[4]; int has_shape; int qcap; uint64_t bid; uint32_t bflags; int32_t bint[4]; int sdf_kind, sdf_merge; float sdf_smooth, sdf_gauss, sdf_off; uint8_t el_mode, el_op; uint32_t hostctx; } contents_t;	/* kind: 0 none, 1 image, 2 reference */
 static int cur_ool_msg;			/* the file number of the message being read, or -1 */
 static int ool_desc[256], n_ool;		/* descriptor indexes of its out-of-line data */
 static int ool_taken;
@@ -347,7 +349,7 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 		texture_tail(r, flags_i);
 		if (ct) { ct->kind = 1; ct->w = (int)w; ct->h = (int)h; ct->bpp = !w ? 4 : (row0 < 2ull * w ? 1 : (row0 < 6ull * w ? 4 : 8)); ct->has_tint = tt_has_tint; memcpy(ct->tint, tt_tint, 16); ct->has_shape = tt_has_shape; memcpy(ct->shape, tt_shape, 16); ct->stride = (int)row0;	/* the rows are padded (128 bytes for 33 BGRA pixels, 64 for 34 A8): the pixel size is told by how many row bytes a pixel has at least */ }
 		break; }
-	case 0x1f: u32(r); u32(r); u8(r); break;
+	case 0x1f: { u32(r); uint32_t hc = u32(r); u8(r); if (ct) { ct->cls = 'H'; ct->hostctx = hc; } break; }		/* LayerHost (CALayerHost): Object flags, the port of the message (no bytes), i32 the context id it shows, i8 */
 	/* the formats below come from the decompilation of QuartzCore (CA::Render::<Class>::<Class>(Decoder*), REA/Ghidra) */
 	case 3: {		/* BackdropLayer: Object flags, vm_size_t, String, 4 x i32, 0x20 bytes, i32, 0x20 bytes, i8 enum */
 		if (ct) ct->cls = 'B';
@@ -494,10 +496,11 @@ static void do_layer(rd *r, int depth, uint64_t id)
 		skip_arr(r, depth, NULL, NULL);
 		skip_obj(r, depth + 1, NULL); skip_obj(r, depth + 1, NULL);
 		skip_arr(r, depth, NULL, NULL);
-		{ const uint8_t *ra = raw(r, 16), *rb = raw(r, 16); if (ra && rb && id && !r->err) { layer_t *lr = get(id); if (lr) { memcpy(lr->rectA, ra, 16); memcpy(lr->rectB, rb, 16); lr->has_rects = 1; } } }
-		u64(r); u64(r); raw(r, 0x14); const uint8_t *sof = raw(r, 8);
+		{ const uint8_t *ra = raw(r, 16), *rb = raw(r, 16); if (ra && rb && id && !r->err) { layer_t *lr = get(id); if (lr) { memcpy(lr->rectA, ra, 16); memcpy(lr->rectB, rb, 16); lr->has_rects = 1; memcpy(lr->anc, rb, 16); lr->has_anc = lr->anc[0] == lr->anc[0] && lr->anc[1] == lr->anc[1]; } } }
+		{ uint64_t e0 = u64(r), e1 = u64(r); const uint8_t *e2 = raw(r, 0x14); if (getenv("CA_DEBUG_EXT") && e2) { double d0, d1; float f[5]; memcpy(&d0, &e0, 8); memcpy(&d1, &e1, 8); memcpy(f, e2, 20); fprintf(stderr, "ca_scene: ext tail of layer %llx: %g %g | %g %g %g %g %g\n", (unsigned long long)id, d0, d1, f[0], f[1], f[2], f[3], f[4]); } }
+		const uint8_t *sof = raw(r, 8);
 		uint32_t srb = u32(r); if (id && !r->err && sof) { layer_t *ls = get(id); if (ls) { memcpy(ls->shoff, sof, 8); memcpy(&ls->shrad, &srb, 4); ls->has_sh = 1; } }	/* shadowOffset (two floats) and shadowRadius, measured: 4 6 / 8 for .shadow(radius: 8, x: 4, y: 6); the shadow opacity is the byte at pod + 0x15 (0xff = 1.0) */
-		{ uint32_t crb = u32(r); float crf; memcpy(&crf, &crb, 4); if (id && !r->err) { layer_t *lc = get(id); if (lc) { lc->cr = crf; lc->cls = cls0.cls; if (cls0.cls == 'S') { lc->sdf_kind = cls0.sdf_kind; lc->sdf_merge = cls0.sdf_merge; lc->sdf_smooth = cls0.sdf_smooth; lc->sdf_gauss = cls0.sdf_gauss; lc->sdf_off = cls0.sdf_off; if (getenv("CA_DEBUG_SDF")) fprintf(stderr, "ca_scene: SDF layer %llx %gx%g kind %d merge %d smoothness %g gaussianRadius %g effectOffset %g\n", (unsigned long long)id, lc->w, lc->h, lc->sdf_kind, lc->sdf_merge, lc->sdf_smooth, lc->sdf_gauss, lc->sdf_off); } if (cls0.cls == 'E') { lc->el_mode = cls0.el_mode; lc->el_op = cls0.el_op; if (getenv("CA_DEBUG_SDF")) fprintf(stderr, "ca_scene: SDF element %llx mode %d operation %d\n", (unsigned long long)id, lc->el_mode, lc->el_op); } if (cls0.bid) { lc->bid = cls0.bid; lc->tracks_luma = (cls0.bflags & 4) != 0; if (getenv("CA_DEBUG_BFLAGS")) fprintf(stderr, "ca_scene: backdrop %llx flags %#x ints %d %d %d %d\n", (unsigned long long)cls0.bid, cls0.bflags, cls0.bint[0], cls0.bint[1], cls0.bint[2], cls0.bint[3]); } if (cls0.grad) { if (lc->grad) { free(lc->grad->v); free(lc->grad->loc); free(lc->grad); } lc->grad = cls0.grad; } if (cls0.pshape) { if (lc->pshape) { free(lc->pshape->types); free(lc->pshape->pts); free(lc->pshape); } lc->pshape = cls0.pshape; } } } } u32(r); uint32_t bwb = u32(r);
+		{ uint32_t crb = u32(r); float crf; memcpy(&crf, &crb, 4); if (id && !r->err) { layer_t *lc = get(id); if (lc) { lc->cr = crf; lc->cls = cls0.cls; lc->hostctx = cls0.cls == 'H' ? cls0.hostctx : 0; if (cls0.cls == 'S') { lc->sdf_kind = cls0.sdf_kind; lc->sdf_merge = cls0.sdf_merge; lc->sdf_smooth = cls0.sdf_smooth; lc->sdf_gauss = cls0.sdf_gauss; lc->sdf_off = cls0.sdf_off; if (getenv("CA_DEBUG_SDF")) fprintf(stderr, "ca_scene: SDF layer %llx %gx%g kind %d merge %d smoothness %g gaussianRadius %g effectOffset %g\n", (unsigned long long)id, lc->w, lc->h, lc->sdf_kind, lc->sdf_merge, lc->sdf_smooth, lc->sdf_gauss, lc->sdf_off); } if (cls0.cls == 'E') { lc->el_mode = cls0.el_mode; lc->el_op = cls0.el_op; if (getenv("CA_DEBUG_SDF")) fprintf(stderr, "ca_scene: SDF element %llx mode %d operation %d\n", (unsigned long long)id, lc->el_mode, lc->el_op); } if (cls0.bid) { lc->bid = cls0.bid; lc->tracks_luma = (cls0.bflags & 4) != 0; if (getenv("CA_DEBUG_BFLAGS")) fprintf(stderr, "ca_scene: backdrop %llx flags %#x ints %d %d %d %d\n", (unsigned long long)cls0.bid, cls0.bflags, cls0.bint[0], cls0.bint[1], cls0.bint[2], cls0.bint[3]); } if (cls0.grad) { if (lc->grad) { free(lc->grad->v); free(lc->grad->loc); free(lc->grad); } lc->grad = cls0.grad; } if (cls0.pshape) { if (lc->pshape) { free(lc->pshape->types); free(lc->pshape->pts); free(lc->pshape); } lc->pshape = cls0.pshape; } } } } u32(r); uint32_t bwb = u32(r);
 		{ const uint8_t *bc = raw(r, 0x14); if (id && !r->err && bc) { layer_t *lb = get(id); if (lb) { memcpy(&lb->bw, &bwb, 4); memcpy(lb->bcol, bc, 20); } } }	/* borderWidth (the second word after the corner radius) and the border colour (5 floats), measured against the stream of a SwiftUI stroke: 4.0 and green */
 		for (int i = 0; i < 5; i++) u32(r);
 		raw(r, 0x14); for (int i = 0; i < 5; i++) u32(r);
@@ -750,7 +753,7 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 	}
 	if (getenv("CA_PAINT_DEBUG") && l->nsubs >= 0)	fprintf(stderr, "ca_scene: tree depth %d layer %llx d=%g %g %g %g %g %g unk=%08x %08x %08x %08x %08x nsubs %d cls %c col %g %g %g %g %g any %d cr %g img %d\n", depth, (unsigned long long)id, l->dd[0], l->dd[1], l->dd[2], l->dd[3], l->dd[4], l->dd[5], l->unk[0], l->unk[1], l->unk[2], l->unk[3], l->unk[4], l->nsubs, l->cls ? l->cls : '-', l->col[0], l->col[1], l->col[2], l->col[3], l->col[4], l->any_col, l->cr, l->img != 0);
 	if (getenv("CA_PAINT_DEBUG") && depth <= 1) fprintf(stderr, "ca_scene: paint depth %d id %llx at %.1f,%.1f size %.1fx%.1f parent origin %.1f,%.1f nsubs %d\n", depth, (unsigned long long)id, l->px_, l->py_, l->w, l->h, ox, oy, l->nsubs);
-	double ax = (l->unk[3] >> 24) & 1 ? 0.0 : 0.5, fx = l->dd[0] - ax * l->w, fy = l->dd[1] - ax * l->h;	/* the frame of the layer in its parent: position - anchor * size (its own bounds origin moves its sublayers, not itself) */
+	double ax = (l->unk[3] >> 24) & 1 ? 0.0 : 0.5, ay = ax; if (l->has_anc) { ax = l->anc[0]; ay = l->anc[1]; } double fx = l->dd[0] - ax * l->w, fy = l->dd[1] - ay * l->h;	/* the frame of the layer in its parent: position - anchor * size (its own bounds origin moves its sublayers, not itself) */
 	if (pflip && depth > 0) fy = ph - (fy + l->h);
 	double x = depth == 0 ? 0 : ox + fx - pbx, y = depth == 0 ? 0 : oy + fy - pby, o = (l->unk[0] & 0xff) / 255.0, a = l->any_col ? l->col[3] : 0.0;	/* measured against the layer tree of the same window on the Mac (SwiftUI/tests/hello, TREE lines): the opacity is the byte at pod + 0x14 (0xff = 1.0; 0x1a = the CAChameleonLayer's 0.1), the colour floats are the background colour PREMULTIPLIED (white at alpha 0.098 is 0.098 0.098 0.098 0.098) and the fifth float is not the opacity (it is 0 for translucent fills, 1 for opaque ones) */
 	double op2 = op * (o > 0 ? (o > 1 ? 1 : o) : 0);
@@ -857,6 +860,14 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 				blend(win, bx + i, by + j, r, g, b, (int)(al * op2));
 			}
 	}
+	if (l->hostctx && op2 > 0) {		/* a CALayerHost: the root layer of the hosted context, at this layer's origin */
+		struct scene *sv = S; uint32_t hc = l->hostctx;
+		for (int k = 0; k < nscenes; k++) for (int j = 0; j < scenes[k]->nroots; j++) if (scenes[k]->rootctx[j] == hc && !(scenes[k] == sv && scenes[k]->rootid[j] == id)) {
+			S = scenes[k]; if (getenv("CA_HOST_DEBUG")) { layer_t *hr = find(S->rootid[j]); if (hr) fprintf(stderr, "ca_scene: host %u at %g,%g (layer %gx%g, canvas %dx%d): root %gx%g dd %g %g %g %g unk2 %#x nsubs %d\n", hc, x, y, l->w, l->h, win->w, win->h, hr->w, hr->h, hr->dd[0], hr->dd[1], hr->dd[2], hr->dd[3], hr->unk[2], hr->nsubs); for (int q = 0; q < hr->nsubs && q < 2; q++) { layer_t *hc2 = find(hr->subs[q]); if (hc2) fprintf(stderr, "ca_scene:   sub %gx%g dd %g %g %g %g unk %#x %#x %#x %#x nsubs %d\n", hc2->w, hc2->h, hc2->dd[0], hc2->dd[1], hc2->dd[2], hc2->dd[3], hc2->unk[0], hc2->unk[1], hc2->unk[2], hc2->unk[3], hc2->nsubs); } } paint_layer_f(win, S->rootid[j], x, y, 0, 0, op2, depth + 1, 0, 0); S = sv;
+		}
+		l = find(id);
+		if (!l) return;
+	}
 	for (int i = 0; i < l->nsubs; i++) paint_layer_f(win, l->subs[i], x, y, l->dd[2], l->dd[3], op2 > 0 ? op2 : op, depth + 1, (l->unk[2] & 0x800) != 0, l->h);
 }
 static void paint_scene(ca_canvas *win)
@@ -884,7 +895,7 @@ static void glass_walk(uint64_t id, double ox, double oy, double pbx, double pby
 {
 	layer_t *l = find(id); if (!l || depth > 64) return;
 	/* the frame of the layer as paint_layer_f has it (CA::Render::Layer::compute_frame_offset): position - (anchor * size + bounds origin), in the parent's bounds space, flipped in a flipped parent */
-	double ax = (l->unk[3] >> 24) & 1 ? 0.0 : 0.5, fx = l->dd[0] - ax * l->w, fy = l->dd[1] - ax * l->h;	/* the frame of the layer in its parent: position - anchor * size (its own bounds origin moves its sublayers, not itself) */
+	double ax = (l->unk[3] >> 24) & 1 ? 0.0 : 0.5, ay = ax; if (l->has_anc) { ax = l->anc[0]; ay = l->anc[1]; } double fx = l->dd[0] - ax * l->w, fy = l->dd[1] - ay * l->h;	/* the frame of the layer in its parent: position - anchor * size (its own bounds origin moves its sublayers, not itself) */
 	if (pflip && depth > 0) fy = ph - (fy + l->h);
 	double x = depth == 0 ? 0 : ox + fx - pbx, y = depth == 0 ? 0 : oy + fy - pby;
 	if (l->cls == 'E' && l->w > 3 && l->h > 3 && *n < max) { out[*n].x = (int)(x + 0.5); out[*n].y = (int)(H - (y + l->h) + 0.5); out[*n].w = (int)(l->w + 0.5); out[*n].h = (int)(l->h + 0.5); out[*n].radius = (int)(l->cr + 0.5); out[*n].mode = (l->w < 160 || l->h < 160) ? 10 : 9;
@@ -949,6 +960,7 @@ int ca_scene_root_geom(int scene, int i, double *x, double *y, double *w, double
 	return 1;
 }
 int ca_scene_nroots(int scene) { return scene >= 0 && scene < nscenes ? scenes[scene]->nroots : 0; }
+int ca_ctx_hosted(uint32_t ctx) { if (!ctx) return 0; for (int k = 0; k < nscenes; k++) for (int i = 0; i < scenes[k]->nlayers; i++) if (scenes[k]->layers[i].used && scenes[k]->layers[i].hostctx == ctx) return 1; return 0; }
 uint32_t ca_scene_root_ctx(int scene, int i) { return scene >= 0 && scene < nscenes && i >= 0 && i < scenes[scene]->nroots ? scenes[scene]->rootctx[i] : 0; }
 /* the tree of one context (its root layer) on a transparent canvas: the content of the window of that context */
 int ca_paint_root_split(int scene, int i, uint8_t *bgra, int w_, int h_, int stride, uint8_t *under, int ustride)
