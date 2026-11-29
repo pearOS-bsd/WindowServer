@@ -42,6 +42,7 @@ int main(int argc, char **argv)
 		if (id == 32035 || id == 32037) continue;                                /* event tap list / timeout: served on the server port (dedicated handlers); the record is the connection port's -303 */
 		if (id == 32003) continue;                                               /* GetDebugOptions is served on the server port (dedicated handler); the record is the connection port's -303 */
 		if (id == 32006 || id == 34006) continue;                                /* served now (two / three shared memory descriptors); the record is the unprivileged error reply */
+		if (id == 32007) continue;                                               /* GetRealtimeDisplayInfoShmem: served (the page, one port); the record was made outside the GUI session (-303); in the GUI session the real server gives the page (SkyLight/tools/rdinfo.c, SwiftUI/docs/EVIDENCE.md) */
 		mach_msg_header_t req; memset(&req, 0, sizeof req);
 		req.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE); req.msgh_size = sizeof req; req.msgh_remote_port = 1; req.msgh_local_port = 1; req.msgh_id = id;
 		struct iovec v = { &req, sizeof req };
@@ -89,7 +90,7 @@ int main(int argc, char **argv)
 		for (size_t i = 0; i < blen && i < sizeof want; i++) want[i] = (uint8_t)(hexval(hex[2 * i]) * 16 + hexval(hex[2 * i + 1]));
 		/* the NDR record of simple replies is only written by some routines: compare from the return code on */
 		size_t from = (bits & 0x80000000u) ? 4 : 8;
-		if (!bad && !is_state(id)) for (size_t i = from; i < blen; i++) if (rep[0x18 + i] != want[i]) { bad = 1; break; }
+		if (!bad && !is_state(id)) for (size_t i = from; i < blen; i++) { if ((bits & 0x80000000u) && i >= 4 && i < 12) continue; if (rep[0x18 + i] != want[i]) { bad = 1; break; } }	/* complex: port names differ (as in the check above) */
 		if (bad) { printf("FAIL h%d (zero arguments): size %zd/%d id %d/%d bits %08x/%08x\n", id, n, size, r->msgh_id, rid, r->msgh_bits, bits); hfails++; }
 	}
 	if (hf) fclose(hf);

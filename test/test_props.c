@@ -722,6 +722,7 @@ int main(void)
 		memset(m, 0, sizeof m); hdr(m, 0x28, 30442, 0); memcpy(m + 0x20, &sid, 8); got = call(fd, m, 0x28, rep, sizeof rep); { float f; memcpy(&f, rep + 0x24, 4); CHECK(got == 0x28 && f == 1.0f); }
 		uint64_t bad = 0xdead; memcpy(m + 0x20, &bad, 8); CHECK(rc(fd, m, 0x28) == 0x3f2);
 		/* AddWindowsToSpaces: one window, one space */
+		CHECK(ws_win_order(c, &sw, WS_ABOVE, 0) == 0);	/* only a window that is ordered in is on a space (the Mac answers CopySpacesForWindows with an empty array for a window just created) */
 		uint8_t am[0x4c + 12]; memset(am, 0, sizeof am); hdr(am, 0x4c, 30319, 1); w32(am, 0x18, 2); am[0x25] = 1; am[0x27] = 1; w32(am, 0x28, 4); am[0x35] = 1; am[0x37] = 1; w32(am, 0x38, 8); memcpy(am + 0x3c, &WS_NDR, 8); w32(am, 0x44, 1); w32(am, 0x48, 1);
 		w32(am, 0x4c, sw.id); memcpy(am + 0x50, &sid, 8);
 		CHECK(rc(fd, am, 0x4c + 12) == 0);
