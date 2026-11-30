@@ -1468,6 +1468,7 @@ static int dispatch2(conn *c, uint8_t *buf, size_t len, int *fds, int nfds)
 	h->msgh_local_port = c->id;                                         /* the connection the request arrived on */
 	static int trace = -1; if (trace < 0) trace = getenv("WSD_TRACE") != NULL;
 	if (trace) fprintf(stderr, "WindowServer: request id %u (conn %u, pid %d, %u bytes)\n", h->msgh_id, c->id, c->pid, h->msgh_size);
+	if (getenv("WSD_HEX_ID") && (uint32_t)atoi(getenv("WSD_HEX_ID")) == h->msgh_id) { fprintf(stderr, "WindowServer: request %u bytes:", h->msgh_id); for (size_t q = 0; q < len && q < 640; q++) fprintf(stderr, "%s%02x", q % 4 ? "" : " ", ((const uint8_t *)h)[q]); fprintf(stderr, "\n"); }	/* a debugging aid: the bytes of one request id */
 	if (h->msgh_id >= WSX_FLUSH && h->msgh_id <= WSX_SET_NIGHT_SHIFT) { dirty = 1; return do_private(c, buf, len); }
 	if (h->msgh_id == SLS_MSG_CreateWindow) { dirty = 1; return do_create_window(c, buf, len); }
 	if (h->msgh_id == SLS_MSG_GetPortStreamOutofline) return do_get_stream(c, buf, len);
@@ -1490,6 +1491,7 @@ static int dispatch2(conn *c, uint8_t *buf, size_t len, int *fds, int nfds)
 conn *wsd_conn_by_psn(uint32_t hi, uint32_t lo) { for (int i = 0; i < MAXCONN; i++) if (conns[i].fd >= 0 && conns[i].registered && conns[i].psn_hi == hi && conns[i].psn_lo == lo) return &conns[i]; return NULL; }
 int wsd_conns_for_pid(int pid, uint32_t *ids, int max) { int n = 0; for (int i = 0; i < MAXCONN && n < max; i++) if (conns[i].fd >= 0 && conns[i].pid == pid) ids[n++] = conns[i].id; return n; }
 conn *wsd_conn_by_id(uint32_t id) { for (int i = 0; i < MAXCONN; i++) if (conns[i].fd >= 0 && conns[i].id == id) return &conns[i]; return NULL; }
+int wsd_conn_ids_of_pid(int pid, uint32_t *ids, int max) { int n = 0; for (int i = 0; i < MAXCONN && n < max; i++) if (conns[i].fd >= 0 && (conns[i].cpid ? conns[i].cpid : conns[i].pid) == pid && pid > 0) ids[n++] = conns[i].id; return n; }	/* every connection of a process (an AppKit program has several; a Mac program's connections come through wsbridge: cpid is the program) */
 static conn *conn_by_fd(int fd) { for (int i = 0; i < MAXCONN; i++) if (conns[i].fd == fd) return &conns[i]; return NULL; }
 
 

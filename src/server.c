@@ -69,7 +69,7 @@ struct ws_server {
 	ws_compositor *comp;
 	int cx, cy, buttons, cursor_visible;
 	uint32_t active_space; int reveal_top, reveal_bottom;       /* the space on the screen (0: the desktop); in a full-screen space the menu bar and the Dock come back while the pointer rests at the top / bottom edge */
-	ws_wid grab, key_win; uint32_t active_owner;       /* the application that had key focus last: its menu bar is the one on the screen */
+	ws_wid grab, key_win; uint32_t active_owner; uint32_t key_pending[8]; int nkey_pending;	/* key_pending: the connections of an application that was activated with no window on the screen yet: its next window ordered in takes the keyboard */       /* the application that had key focus last: its menu bar is the one on the screen */
 	ws_event_sink sink; void *sink_ctx;
 	uint64_t gen;
 	ws_surface *cursor_img; int cursor_hx, cursor_hy; uint32_t cursor_serial; int cursor_shape; ws_wid cursor_win;       /* cursor_win: the window under the pointer when a non-arrow shape was set */
@@ -462,6 +462,7 @@ static uint32_t key_owner(ws_server *s, ws_wid id)
 static void set_key_window(ws_server *s, ws_wid id);
 /* a window that takes the keyboard when it appears: an ordinary application window (not the menu bar, the Dock, an icon or a tooltip) */
 static int takes_key(const window *w) { return w->level == 0 && w->frame.w >= 100 && w->frame.h >= 60 && EFFA(w) > 0; }
+static int pending_key_owner(const ws_server *s, uint32_t o) { for (int k = 0; k < s->nkey_pending; k++) if (s->key_pending[k] == o) return 1; return 0; }
 static int order_group(ws_server *s, ws_wid id, int mode, ws_wid rel, int depth)
 {
 	window *w = get(s, id);
@@ -476,7 +477,8 @@ static int order_group(ws_server *s, ws_wid id, int mode, ws_wid rel, int depth)
 	} else {
 		int was_on = w->on_screen;
 		place(s, w, mode == WS_BELOW ? WS_BELOW : WS_ABOVE, rel ? get(s, rel) : NULL);
-		if (depth == 0 && !was_on && mode != WS_BELOW && takes_key(w) && !(w->owner != 0 && s->key_win != id && get(s, s->key_win) && get(s, s->key_win)->on_screen && key_owner(s, s->key_win) == w->owner)) set_key_window(s, id);      /* (a second window of a program that has the keyboard does not take it: AppKit asks for the key window itself; SwiftUI's text field opens a helper window) */      /* a window that appears becomes the key window, the one the keys go to */
+		if (depth == 0 && !was_on && mode != WS_BELOW && w->owner && pending_key_owner(s, w->owner) && w->level >= 0 && w->level < 24) { s->nkey_pending = 0; set_key_window(s, id); }	/* the activated application's first window ordered in (Spotlight's panel, level 8; no size test: a window of AppKit is 1 x 1 until its root layer gives the size) */
+		else if (depth == 0 && !was_on && mode != WS_BELOW && takes_key(w) && !(w->owner != 0 && s->key_win != id && get(s, s->key_win) && get(s, s->key_win)->on_screen && key_owner(s, s->key_win) == w->owner)) set_key_window(s, id);      /* (a second window of a program that has the keyboard does not take it: AppKit asks for the key window itself; SwiftUI's text field opens a helper window) */      /* a window that appears becomes the key window, the one the keys go to */
 	}
 	if (depth < 8)                                                      /* the windows grouped with this one for ordering follow it: out with it, else above / below it */
 		for (size_t i = 0; i < s->n; i++) {
@@ -866,6 +868,17 @@ int ws_window_event_mask(ws_server *s, ws_wid id, int *m) { window *w = get(s, i
 
 void ws_cursor_pos(ws_server *s, int *x, int *y) { *x = s->cx; *y = s->cy; }
 ws_wid ws_key_window(ws_server *s) { return s->key_win; }
+/* an application is made the active one (SLSSetFrontProcessWithInfo: NSApp activate): the keyboard goes to its frontmost window on the screen (any level below the menu bar, at least 100 x 30: not a status
+ * item or a helper), as on the Mac, where key events go to the key window of the active application; with none on the screen yet, its next window ordered in takes it */
+int ws_activate_owners(ws_server *s, const uint32_t *owners, int nown)
+{
+	window *best = NULL;
+	if (nown <= 0) return -1;
+	for (size_t i = 0; i < s->n; i++) { window *c = &s->win[i]; int mine = 0; for (int k = 0; k < nown; k++) if (c->owner && c->owner == owners[k]) mine = 1; if (mine && c->on_screen && space_shown(s, c) && c->level >= 0 && c->level < 24 && c->frame.w >= 100 && c->frame.h >= 30 && EFFA(c) > 0 && (!best || c->level > best->level || (c->level == best->level && c->order > best->order))) best = c; }
+	if (!best) for (size_t i = 0; i < s->n; i++) { window *c = &s->win[i]; int mine = 0; for (int k = 0; k < nown; k++) if (c->owner && c->owner == owners[k]) mine = 1; if (mine && c->on_screen && space_shown(s, c) && c->level >= 0 && c->level < 24 && EFFA(c) > 0 && (!best || c->level > best->level || (c->level == best->level && c->order > best->order))) best = c; }	/* a window of AppKit is 1 x 1 until its root layer gives the size: ordered in before the activation, it is still the one */
+	if (best) { s->nkey_pending = 0; set_key_window(s, best->id); return 0; }
+	s->nkey_pending = nown > 8 ? 8 : nown; for (int k = 0; k < s->nkey_pending; k++) s->key_pending[k] = owners[k]; return 1;
+}
 int ws_set_key_window(ws_server *s, ws_wid id) { window *w = get(s, id); if (!w || !w->on_screen) return -1; set_key_window(s, id); return 0; }
 int ws_set_key_window_by(ws_server *s, ws_wid id, uint32_t requester) { g_key_requester = requester; int r = ws_set_key_window(s, id); g_key_requester = 0; return r; }
 void ws_cursor_show(ws_server *s, int v) { if ((v != 0) != s->cursor_visible) s->cursor_serial++; s->cursor_visible = v != 0; }

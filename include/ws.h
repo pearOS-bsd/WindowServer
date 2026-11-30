@@ -119,6 +119,7 @@ int ws_window_movement_group(ws_server *, ws_wid, ws_wid *out, int max);
 int ws_window_set_ordering_parent(ws_server *, ws_wid child, int rel, ws_wid parent);
 void ws_window_clear_ordering_group(ws_server *, ws_wid);
 int ws_window_ordering_group(ws_server *, ws_wid, ws_wid *out, int max);
+int ws_activate_owners(ws_server *, const uint32_t *owners, int n); /* the keyboard to the frontmost window of an activated application, given by its connections (or to its next window ordered in) */
 int ws_order_window(ws_server *, ws_wid, int mode, ws_wid relative); /* WS_ABOVE/WS_BELOW/WS_OUT */
 int ws_set_window_level(ws_server *, ws_wid, int level);
 int ws_set_window_alpha(ws_server *, ws_wid, float alpha);

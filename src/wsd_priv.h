@@ -39,6 +39,7 @@ int sls_transaction_apply(conn *c, const uint8_t *ops, size_t n);              /
 int sls_updates_hold(uint32_t owner, uint32_t wid, const ws_rect *r);       /* UI updates disabled for the connection: 1 = the flush was kept until they are enabled again */
 int sls_updates_disabled(uint32_t owner);
 int wsd_conns_for_pid(int pid, uint32_t *ids, int max);                           /* the live connections of a process */
+int wsd_conn_ids_of_pid(int pid, uint32_t *ids, int max);                          /* the ids of every connection of a process */
 conn *wsd_conn_by_psn(uint32_t hi, uint32_t lo);                                    /* the connection that registered this process (CreateApplication), NULL if none */
 
 /* replies: 0x24 simple, 0x28 with one value, MIG error, header for custom layouts */
