@@ -7,7 +7,7 @@
 #include "ws_gl.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
-#include <GLES2/gl2.h>
+#include <GLES3/gl3.h>
 #include <GLES2/gl2ext.h>
 #ifdef WS_GBM
 #include <gbm.h>
@@ -50,6 +50,11 @@ struct gl_compositor {
 	GLint u_bright, u_usedst;
 	GLint u_invert, u_xf, u_xt, u_rect, u_screen, u_tex, u_size, u_uvscale, u_alpha, u_radius, u_border, u_swap;
 	wtex wt[MAX_TEX]; stex st[MAX_TEX]; itex it[MAX_TEX];
+	int es3;                                                                    /* an OpenGL ES 3 context: QuartzCore's glass shader (translated) can run */
+	GLuint sdf_prog, gblur_prog, fill_prog, g_fbo, g_tex[3], under_tex; int g_w[3], g_h[3], under_w, under_h;	/* Liquid Glass through QuartzCore's glass_background_sdf (see sdf_glass) */
+	GLint su_rect, su_screen, su_center, su_U, su_EDR, su_src;
+	GLint bb_rect, bb_screen, bb_center, bb_t, bb_step, bb_sigma, bb_rad;
+	GLint fu_rect, fu_screen, fu_center, fu_t, fu_org, fu_size, fu_ne, fu_er, fu_rad, fu_nf, fu_fm;
 	uint8_t *stage; size_t stage_cap;
 	char desc[320];
 };
@@ -225,6 +230,7 @@ static GLuint compile(GLenum type, const char *src)
 	return s;
 }
 
+static void sdf_init(gl_compositor *c);
 static int build_program(gl_compositor *c)
 {
 	GLuint vs = compile(GL_VERTEX_SHADER, VS), fs = compile(GL_FRAGMENT_SHADER, FS);
@@ -290,6 +296,7 @@ static int build_program(gl_compositor *c)
 		if (gvs) glDeleteShader(gvs);
 		if (gfs) glDeleteShader(gfs);
 	}
+	sdf_init(c);
 	return 0;
 }
 
@@ -384,8 +391,10 @@ gl_compositor *glc_create(const char *node, int width, int height)
 	EGLint cattr[] = { EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_SURFACE_TYPE, surfaceless ? EGL_DONT_CARE : EGL_PBUFFER_BIT,
 	                   EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE };
 	if (!eglChooseConfig(c->dpy, cattr, &cfg, 1, &ncfg) || ncfg < 1) GLFAIL("eglChooseConfig: no OpenGL ES 2 config");
-	EGLint xattr[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
-	c->ctx = eglCreateContext(c->dpy, cfg, EGL_NO_CONTEXT, xattr);
+	EGLint xattr3[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE }, xattr[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+	c->ctx = getenv("WS_GL_ES2") ? EGL_NO_CONTEXT : eglCreateContext(c->dpy, cfg, EGL_NO_CONTEXT, xattr3);	/* ES 3 when there is one (the glass shader needs it; the ES 2 shaders run in it unchanged) */
+	if (c->ctx != EGL_NO_CONTEXT) c->es3 = 1;
+	else c->ctx = eglCreateContext(c->dpy, cfg, EGL_NO_CONTEXT, xattr);
 	if (c->ctx == EGL_NO_CONTEXT) GLFAIL("eglCreateContext (OpenGL ES 2) failed");
 	if (!surfaceless) {
 		EGLint pb[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
@@ -597,7 +606,7 @@ static void glass_pass(gl_compositor *c, const ws_visit *v)
 	float rect[16 * 4], rm[16 * 2]; int n = 0, mat = 0; float bx0 = 1e9f, by0 = 1e9f, bx1 = -1e9f, by1 = -1e9f;
 	for (int i = 0; i < v->nglass && i < 16; i++) {
 		const ws_glass *g = &v->glass[i]; rect[4 * i] = (float)(v->frame.x + g->rect.x); rect[4 * i + 1] = (float)(v->frame.y + g->rect.y); rect[4 * i + 2] = (float)g->rect.w; rect[4 * i + 3] = (float)g->rect.h;
-		rm[2 * i] = (float)g->radius; rm[2 * i + 1] = g->rect.w > 3 && g->rect.h > 3 ? (float)g->mode : 0.0f; n = i + 1;
+		rm[2 * i] = (float)g->radius; rm[2 * i + 1] = g->rect.w > 3 && g->rect.h > 3 && !(c->sdf_prog && g->has_params && g->nel < 2) ? (float)g->mode : 0.0f; n = i + 1;	/* a shape QuartzCore's shader draws (sdf_glass) is not drawn again here */
 		if (rm[2 * i + 1] <= 0) continue;
 		if (g->mode >= 3) mat |= g->mode >= 5 && g->mode <= 8 ? 2 : 1;
 		if (rect[4 * i] < bx0) bx0 = rect[4 * i]; if (rect[4 * i + 1] < by0) by0 = rect[4 * i + 1];
@@ -633,6 +642,224 @@ static void glass_pass(gl_compositor *c, const ws_visit *v)
 	glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, c->scene_tex);
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 	glUseProgram(c->prog); glEnable(GL_BLEND);
+}
+
+/* ---------------------------------------------------------------- Liquid Glass through QuartzCore's own shader
+ * The glass of a shape is drawn by glass_background_sdf (QuartzCore's default.metallib, the function the Mac's render server runs for the glassBackground filter of an SDF
+ * element), as the Metal path (glass_gpu.c) does it: the backdrop region with its mipmaps, the 320-byte constant block of GlassBackgroundFilter::render (ws_glass_block),
+ * a quad over the region with sdf_uv = points from the shape's centre and src_uv in the backdrop.  Without Metal the shader comes as GLSL ES 3.00 made on the owner's machine
+ * from the owner's Mac's library (macdeps/glass-shaders.sh: metal2vulkan, SPIRV-Cross, macdeps/tools/msl2gles.py), on the cache disk: Apple's code never is in this repository.
+ * WS_GLASS_GLSL = another file; without the file the compositor keeps its own material (glass_pass). */
+#define GLASS_GLSL_PATH "/System/Library/Frameworks/QuartzCore.framework/Versions/A/Resources/glass_background_sdf_lpf.gles.frag"
+
+static const char *SDF_VS =
+	"#version 300 es\n"
+	"in vec2 a_pos;\n"
+	"uniform vec4 u_rect;\n"                                   /* the quad in pixels (origin top-left), as VS */
+	"uniform vec2 u_screen;\n"
+	"uniform vec2 u_center;\n"                                 /* the shape's centre, in pixels from the quad's corner */
+	"out vec2 v_sdf;\n"
+	"out vec2 v_src;\n"
+	"void main() {\n"
+	"    vec2 px = u_rect.xy + a_pos * u_rect.zw;\n"
+	"    gl_Position = vec4(px.x / u_screen.x * 2.0 - 1.0, px.y / u_screen.y * 2.0 - 1.0, 0.0, 1.0);\n"
+	"    v_sdf = a_pos * u_rect.zw - u_center;\n"
+	"    v_src = a_pos;\n"
+	"}\n";
+
+/* the gaussian blur of the backdrop that a shape inside a gaussianBlur backdrop reads (Control Center's panel): sigma = inputRadius / 2, like glass_gpu.c (ws_blur_region) */
+static const char *GBLUR_FS =
+	"#version 300 es\n"
+	"precision highp float;\n"
+	"in vec2 v_sdf; in vec2 v_src;\n"
+	"uniform sampler2D u_t; uniform vec2 u_step; uniform float u_sigma; uniform int u_rad;\n"
+	"out vec4 o;\n"
+	"void main() {\n"
+	"    vec4 acc = vec4(0.0); float ws = 0.0;\n"
+	"    for (int i = -u_rad; i <= u_rad; i++) { float w = exp(-0.5 * float(i * i) / (u_sigma * u_sigma)); acc += w * textureLod(u_t, v_src + float(i) * u_step, 0.0); ws += w; }\n"
+	"    o = acc / ws;\n"
+	"}\n";
+
+/* the vibrantColorMatrix fills of a shape over the glass's result (glass_gpu.c vibrant_fill: the same formula, per pixel): each fill's matrix works on the unpremultiplied
+ * destination, scaled by its layer's colour, and goes over it with the element shape's coverage */
+static const char *FILL_FS =
+	"#version 300 es\n"
+	"precision highp float;\n"
+	"in vec2 v_sdf; in vec2 v_src;\n"
+	"uniform sampler2D u_t; uniform vec2 u_org; uniform vec2 u_size;\n"
+	"uniform int u_ne; uniform vec4 u_er[8]; uniform float u_rad[8];\n"
+	"uniform int u_nf; uniform float u_fm[96];\n"
+	"out vec4 o;\n"
+	"void main() {\n"
+	"    vec4 dst = textureLod(u_t, v_src, 0.0);\n"
+	"    vec2 p = u_org + v_src * u_size;\n"
+	"    float cov = 0.0;\n"
+	"    for (int e = 0; e < u_ne; e++) {\n"
+	"        vec2 q = p - u_er[e].xy; vec2 sz = u_er[e].zw; float r = clamp(u_rad[e], 0.0, min(sz.x, sz.y) * 0.5);\n"
+	"        if (q.x < 0.0 || q.y < 0.0 || q.x > sz.x || q.y > sz.y) continue;\n"
+	"        vec2 cc = clamp(q, vec2(r), sz - vec2(r)); float d = length(q - cc) - r + 0.5;\n"
+	"        cov = max(cov, d <= 0.0 ? 1.0 : (d >= 1.0 ? 0.0 : 1.0 - d));\n"
+	"    }\n"
+	"    if (cov <= 0.0) { o = dst; return; }\n"
+	"    for (int f = 0; f < u_nf; f++) {\n"
+	"        int b = f * 24; float da = dst.a; vec3 c = da > 0.0 ? dst.rgb / da : vec3(0.0); vec4 cin = vec4(c, da), oo;\n"
+	"        for (int k = 0; k < 4; k++) oo[k] = clamp(u_fm[b + 20 + k] * (u_fm[b + 5 * k] * cin.r + u_fm[b + 5 * k + 1] * cin.g + u_fm[b + 5 * k + 2] * cin.b + u_fm[b + 5 * k + 3] * cin.a + u_fm[b + 5 * k + 4]), 0.0, 1.0);\n"
+	"        float a2 = oo.a * cov;\n"
+	"        dst = clamp(vec4(oo.rgb * a2 + c * da * (1.0 - a2), a2 + da * (1.0 - a2)), 0.0, 1.0);\n"
+	"    }\n"
+	"    o = dst;\n"
+	"}\n";
+
+static char *read_file(const char *path)
+{
+	FILE *f = fopen(path, "rb"); if (!f) return NULL;
+	fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+	char *b = n > 0 ? malloc((size_t)n + 1) : NULL;
+	if (b && fread(b, 1, (size_t)n, f) != (size_t)n) { free(b); b = NULL; }
+	if (b) b[n] = 0;
+	fclose(f); return b;
+}
+static GLuint link2(const char *vs_src, const char *fs_src, const char *what)
+{
+	GLuint vs = compile(GL_VERTEX_SHADER, vs_src), fs = compile(GL_FRAGMENT_SHADER, fs_src), p = 0;
+	if (vs && fs) {
+		p = glCreateProgram(); glAttachShader(p, vs); glAttachShader(p, fs); glBindAttribLocation(p, 0, "a_pos"); glLinkProgram(p);
+		GLint ok = 0; glGetProgramiv(p, GL_LINK_STATUS, &ok);
+		if (!ok) { char log[512]; GLsizei n = 0; glGetProgramInfoLog(p, sizeof log - 1, &n, log); log[n] = 0; fprintf(stderr, "WindowServer: %s: link failed: %s\n", what, log); glDeleteProgram(p); p = 0; }
+	} else fprintf(stderr, "WindowServer: %s: shader did not compile\n", what);
+	if (vs) glDeleteShader(vs);
+	if (fs) glDeleteShader(fs);
+	return p;
+}
+static void sdf_init(gl_compositor *c)
+{
+	if (!c->es3 || getenv("WS_GLASS_FITTED")) return;
+	const char *path = getenv("WS_GLASS_GLSL") ? getenv("WS_GLASS_GLSL") : GLASS_GLSL_PATH;
+	char *fs = read_file(path);
+	if (!fs) { fprintf(stderr, "WindowServer: no glass shader at %s: the compositor's own glass material (macdeps/glass-shaders.sh makes the file)\n", path); return; }
+	c->sdf_prog = link2(SDF_VS, fs, "glass_background_sdf");
+	free(fs);
+	if (!c->sdf_prog) return;
+	c->gblur_prog = link2(SDF_VS, GBLUR_FS, "glass source blur");
+	c->fill_prog = link2(SDF_VS, FILL_FS, "glass vibrant fill");
+	GLuint p = c->sdf_prog;
+	c->su_rect = glGetUniformLocation(p, "u_rect"); c->su_screen = glGetUniformLocation(p, "u_screen"); c->su_center = glGetUniformLocation(p, "u_center");
+	c->su_U = glGetUniformLocation(p, "U"); c->su_EDR = glGetUniformLocation(p, "EDR"); c->su_src = glGetUniformLocation(p, "u_src");
+	if ((p = c->gblur_prog)) { c->bb_rect = glGetUniformLocation(p, "u_rect"); c->bb_screen = glGetUniformLocation(p, "u_screen"); c->bb_center = glGetUniformLocation(p, "u_center");
+		c->bb_t = glGetUniformLocation(p, "u_t"); c->bb_step = glGetUniformLocation(p, "u_step"); c->bb_sigma = glGetUniformLocation(p, "u_sigma"); c->bb_rad = glGetUniformLocation(p, "u_rad"); }
+	if ((p = c->fill_prog)) { c->fu_rect = glGetUniformLocation(p, "u_rect"); c->fu_screen = glGetUniformLocation(p, "u_screen"); c->fu_center = glGetUniformLocation(p, "u_center");
+		c->fu_t = glGetUniformLocation(p, "u_t"); c->fu_org = glGetUniformLocation(p, "u_org"); c->fu_size = glGetUniformLocation(p, "u_size"); c->fu_ne = glGetUniformLocation(p, "u_ne");
+		c->fu_er = glGetUniformLocation(p, "u_er"); c->fu_rad = glGetUniformLocation(p, "u_rad"); c->fu_nf = glGetUniformLocation(p, "u_nf"); c->fu_fm = glGetUniformLocation(p, "u_fm"); }
+	glGenFramebuffers(1, &c->g_fbo);
+	fprintf(stderr, "WindowServer: Liquid Glass through QuartzCore's glass_background_sdf (GLSL ES from %s)\n", path);
+}
+/* a W x H RGBA8 texture of the pool, with mipmaps when asked */
+static GLuint pool_tex(gl_compositor *c, int i, int W, int H)
+{
+	if (!c->g_tex[i]) c->g_tex[i] = new_texture();
+	glBindTexture(GL_TEXTURE_2D, c->g_tex[i]);
+	if (c->g_w[i] != W || c->g_h[i] != H) {
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+		for (int l = 0, w = W, h = H; ; l++) { glTexImage2D(GL_TEXTURE_2D, l, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL); if (w == 1 && h == 1) break; w = w > 1 ? w / 2 : 1; h = h > 1 ? h / 2 : 1; }
+		c->g_w[i] = W; c->g_h[i] = H;
+	}
+	return c->g_tex[i];
+}
+/* draws texture src into texture dst (both W x H) with the blur program in direction (dx, dy) */
+static void blur_into(gl_compositor *c, GLuint src, GLuint dst, int W, int H, float dx, float dy, float sigma)
+{
+	glBindFramebuffer(GL_FRAMEBUFFER, c->g_fbo); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, dst, 0);
+	glViewport(0, 0, W, H); glDisable(GL_BLEND);
+	glUseProgram(c->gblur_prog);
+	glUniform4f(c->bb_rect, 0, 0, (float)W, (float)H); glUniform2f(c->bb_screen, (float)W, (float)H); glUniform2f(c->bb_center, 0, 0);
+	glUniform1i(c->bb_t, 0); glUniform2f(c->bb_step, dx / W, dy / H); glUniform1f(c->bb_sigma, sigma); int rad = (int)ceilf(3 * sigma); glUniform1i(c->bb_rad, rad > 60 ? 60 : rad);
+	glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, src);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+/* the glass of the window's shapes that carry QuartzCore's parameters (one element each; a group of melted elements keeps the compositor's own material); returns how many were drawn */
+static int sdf_glass(gl_compositor *c, const ws_visit *v)
+{
+	if (!c->sdf_prog || !v->glass || v->nglass <= 0) return 0;
+	int drawn = 0;
+	if (v->under && v->has_under && v->under->px) {		/* what lies below the glass first: the glass reads it */
+		if (!c->under_tex) c->under_tex = new_texture();
+		glBindTexture(GL_TEXTURE_2D, c->under_tex);
+		if (c->under_w != v->under->w || c->under_h != v->under->h) { glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, v->under->w, v->under->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL); c->under_w = v->under->w; c->under_h = v->under->h; }
+		upload_rect(c, c->under_tex, v->under, (ws_rect){ 0, 0, v->under->w, v->under->h });
+		glUseProgram(c->prog); glUniform2f(c->u_screen, (float)c->w, (float)c->h);
+		draw_quad(c, (float)v->frame.x, (float)v->frame.y, (float)v->under->w, (float)v->under->h, c->under_tex, 1, 1, v->alpha, 0, 0, 1);
+	}
+	for (int i = 0; i < v->nglass; i++) {
+		const ws_glass *g = &v->glass[i];
+		if (!g->has_params || g->nel >= 2 || g->rect.w <= 3 || g->rect.h <= 3) continue;
+		int sx = v->frame.x + g->rect.x, sy = v->frame.y + g->rect.y, sw = g->rect.w, sh = g->rect.h, M = getenv("WS_GLASS_MARGIN") ? atoi(getenv("WS_GLASS_MARGIN")) : 160;
+		int x0 = sx - M < 0 ? 0 : sx - M, y0 = sy - M < 0 ? 0 : sy - M, x1 = sx + sw + M > c->w ? c->w : sx + sw + M, y1 = sy + sh + M > c->h ? c->h : sy + sh + M;
+		int W = x1 - x0, H = y1 - y0;
+		if (W < 8 || H < 8) continue;
+		/* the backdrop: the frame drawn so far in the region (with the source blur of a gaussianBlur container), and its mipmaps */
+		GLuint src = pool_tex(c, 0, W, H);
+		glBindFramebuffer(GL_FRAMEBUFFER, c->fbo);
+		glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, x0, y0, W, H);
+		if (g->backdrop_id && ws_glass_luma) {		/* the average luma (Rec. 709) of the backdrop under the shape, quantised to 1/64 (update_backdrop_luma): from a small mip level */
+			glGenerateMipmap(GL_TEXTURE_2D);
+			int L = 0; while (L < 6 && (sw >> (L + 1)) >= 4 && (sh >> (L + 1)) >= 4) L++;
+			int lx = (sx - x0) >> L, ly = (sy - y0) >> L, lw = sw >> L, lh = sh >> L, mw = W >> L, mh = H >> L;
+			if (lw > 0 && lh > 0 && lx + lw <= mw && ly + lh <= mh) {
+				uint8_t *b = malloc((size_t)lw * lh * 4);
+				glBindFramebuffer(GL_FRAMEBUFFER, c->g_fbo); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, src, L);
+				glReadPixels(lx, ly, lw, lh, GL_RGBA, GL_UNSIGNED_BYTE, b);
+				double acc = 0; for (int k = 0; k < lw * lh; k++) acc += 0.2126 * b[4 * k] + 0.7152 * b[4 * k + 1] + 0.0722 * b[4 * k + 2];
+				free(b);
+				float luma = floorf((float)(acc / (lw * lh) / 255.0) * 64 + 0.5f) / 64;
+				if (getenv("WS_GLASS_LUMA_ALL")) { static int c3; if (c3++ < 200) fprintf(stderr, "gl glass_luma %d,%d %dx%d level %d %.4f backdrop %llx owner %d\n", sx, sy, sw, sh, L, luma, (unsigned long long)g->backdrop_id, g->owner); }
+				static struct { uint64_t id; float l; } seen[64]; int slot = -1;
+				for (int k = 0; k < 64; k++) if (seen[k].id == g->backdrop_id) { slot = k; break; }
+				if (slot < 0) for (int k = 0; k < 64; k++) if (!seen[k].id) { slot = k; seen[k].id = g->backdrop_id; seen[k].l = -1; break; }
+				if (slot >= 0 && seen[slot].l != luma) { seen[slot].l = luma; ws_glass_luma(g->owner, g->backdrop_id, luma); }	/* sent when it changes: the GL compositor draws every frame, the Mac only when the group was rendered again */
+			}
+			glBindTexture(GL_TEXTURE_2D, src);
+		}
+		if (g->src_blur > 0 && c->gblur_prog) {
+			GLuint tmp = pool_tex(c, 1, W, H); float sg = g->src_blur / 2.0f;
+			blur_into(c, src, tmp, W, H, 1, 0, sg); blur_into(c, tmp, src, W, H, 0, 1, sg);
+			glBindTexture(GL_TEXTURE_2D, src);
+		}
+		glGenerateMipmap(GL_TEXTURE_2D);
+		/* the glass over the region of the frame */
+		uint8_t u[336]; memset(u, 0, sizeof u); ws_glass_block(g, sw, sh, W, H, u);
+		uint32_t edr[8] = { 0 }; float one = 1.0f; memcpy(&edr[0], &one, 4);
+		glBindFramebuffer(GL_FRAMEBUFFER, c->fbo); glViewport(0, 0, c->w, c->h);
+		glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+		glUseProgram(c->sdf_prog);
+		glUniform4f(c->su_rect, (float)x0, (float)y0, (float)W, (float)H); glUniform2f(c->su_screen, (float)c->w, (float)c->h);
+		glUniform2f(c->su_center, (float)(sx - x0) + sw / 2.0f, (float)(sy - y0) + sh / 2.0f);
+		glUniform4uiv(c->su_U, 21, (const GLuint *)u); glUniform1uiv(c->su_EDR, 8, edr); glUniform1i(c->su_src, 0);
+		glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, src);
+		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+		if (g->has_under && g->nfill > 0 && c->fill_prog) {		/* the vibrant fills over the glass */
+			GLuint dst = pool_tex(c, 2, W, H);
+			glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, x0, y0, W, H);
+			glDisable(GL_BLEND);
+			glUseProgram(c->fill_prog);
+			glUniform4f(c->fu_rect, (float)x0, (float)y0, (float)W, (float)H); glUniform2f(c->fu_screen, (float)c->w, (float)c->h); glUniform2f(c->fu_center, 0, 0);
+			glUniform1i(c->fu_t, 0); glUniform2f(c->fu_org, (float)x0, (float)y0); glUniform2f(c->fu_size, (float)W, (float)H);
+			float er[4] = { (float)sx, (float)sy, (float)sw, (float)sh }, rad = (float)g->radius;
+			glUniform1i(c->fu_ne, 1); glUniform4fv(c->fu_er, 1, er); glUniform1fv(c->fu_rad, 1, &rad);
+			float fm[96]; int nf = g->nfill > 4 ? 4 : g->nfill; for (int f = 0; f < nf; f++) memcpy(fm + 24 * f, g->fill[f], 24 * sizeof(float));
+			glUniform1i(c->fu_nf, nf); glUniform1fv(c->fu_fm, 24 * nf, fm);
+			glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, dst);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+			glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+			glEnable(GL_BLEND);
+		}
+		drawn++;
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, c->fbo); glViewport(0, 0, c->w, c->h);
+	glUseProgram(c->prog); glUniform2f(c->u_screen, (float)c->w, (float)c->h);
+	glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); glActiveTexture(GL_TEXTURE0);
+	return drawn;
 }
 
 /* the warped window (SetWindowWarp): every cell of the mesh is split into 6 x 6 pieces whose corners are interpolated bilinearly (the software compositor solves the bilinear map per pixel; triangles of a coarse cell
@@ -678,6 +905,7 @@ static void visit(void *ctx, const ws_visit *v)
 {
 	gl_compositor *c = ctx;
 	if (v->blur_radius > 0) blur_backdrop(c, v);
+	sdf_glass(c, v);
 	glass_pass(c, v);
 	int swap = 1; float uvx = 1, uvy = 1;
 	GLuint tex = window_texture(c, v, &swap, &uvx, &uvy);

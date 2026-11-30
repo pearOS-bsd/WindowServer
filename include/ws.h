@@ -223,6 +223,7 @@ typedef struct {
 	int invert;                     /* CIColorInvert filter */
 	int has_xf; float xf[6];        /* SetWindowTransform: a b c d tx ty about the window centre */
 	const ws_glass *glass; int nglass;   /* the glass shapes of the window (window-relative), NULL / 0 = none */
+	const ws_surface *under; int has_under;   /* what of the window's content lies below its glass (drawn before the glass, which reads it) */
 	float brightness;               /* SetWindowListBrightness: colour channels are multiplied by it (1 = unchanged) */
 	const float *mesh; int mcols, mrows;   /* SetWindowWarp: srcX srcY dstX dstY per point in pixels, y up (NULL = none) */
 } ws_visit;
@@ -259,6 +260,7 @@ unsigned long ws_fps_total(void);
 void ws_draw_fps(ws_surface *img);
 int ws_draw_text_small(ws_surface *img, int x, int y, const char *s, int scale);   /* 5x7 font; returns the x after the text */
 void ws_glass_regions(ws_surface *img, const ws_glass *g, int n, int origin_x, int origin_y);
+void ws_glass_block(const ws_glass *g, int sw, int sh, int W, int H, uint8_t *u);	/* the 320-byte constant block of QuartzCore's glass_background_sdf for a shape of sw x sh in a W x H backdrop (glass_gpu.c) */
 /* the parameters of a glass slot's glassBackground filter (NULL: none) */
 int ws_set_window_glass_params(ws_server *s, ws_wid id, int slot, const float (*p)[4], const unsigned char *set, float src_blur, int nfill, const float (*fill)[24], uint64_t backdrop_id, int owner);
 ws_surface *ws_window_under(ws_server *s, ws_wid id, int w, int h);	/* the surface of what lies below the window's glass (made or resized on demand) */

@@ -298,9 +298,10 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 	case 0x3e: { uint32_t n = u32(r); const uint8_t *vp = raw(r, 8ULL * n); if (ct && vp && n >= 4) { memcpy(ct->vec, vp, 32); ct->nvec = 4; } break; }		/* CA::Render::Vector: u32 count, then count doubles */
 	case 0x34: { uint32_t fl = u32(r); if ((fl & 3) == 0) { uint64_t n = u64(r); if (n != 0xffffffffULL && n != ~0ULL) { const uint8_t *ip = raw(r, n); if (ct && ip) { ct->inl = ip; ct->inl_n = (size_t)n; } } else if (ct) ct->attached = 1; } else { uint64_t a0 = u64(r), a1 = u64(r); if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: object 0x34 flags %#x: %llx %llx\n", fl, (unsigned long long)a0, (unsigned long long)a1); if (ct) ct->attached = 2; } break; }
 	case 0x12: {		/* CA::Render::Filter::decode: flags; bit 8: the name atom alone; else a kind (0: a CF object), the name atom, an object and the array of its inputs (KeyValue 0x1d: atom, value) */
-		uint32_t fl = u32(r); if ((fl >> 8) & 1) { skip_atom(r); break; }
+		uint32_t fl = u32(r); if ((fl >> 8) & 1) { int nm = read_atom(r); if (nm == 283 && g_flayer) { layer_t *lg = get(g_flayer); if (lg && !lg->gp) { lg->gp = calloc(100, sizeof *lg->gp); lg->gset = calloc(100, 1); } } break; }	/* the name alone: a glassBackground with QuartzCore's defaults */
 		{ uint8_t kind = u8(r); if (kind == 0) { skip_cf(r, 0); break; } if (kind != 1) { r->err = 1; break; } }
 		int name = read_atom(r); skip_obj(r, depth + 1, NULL);
+		if (name == 283 && g_flayer) { layer_t *lg = get(g_flayer); if (lg && !lg->gp) { lg->gp = calloc(100, sizeof *lg->gp); lg->gset = calloc(100, 1); } }	/* a glassBackground filter with no inputs set (the Dock's bar) is QuartzCore's defaults: still a glass with parameters (none set) */
 		float m[20]; int have = 0;
 		if (u8(r)) {
 			uint32_t afl = u32(r), n = u32(r);

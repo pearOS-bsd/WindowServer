@@ -102,6 +102,43 @@ static uint64_t hash_bytes(uint64_t h, const void *p, size_t n)
 static struct { int sx, sy, W, H; uint64_t hin, hpar; uint8_t *out; unsigned age; } gc[GC_N];
 static unsigned gc_clock;
 
+/* the constant block of glass_background_sdf (Solarium docs/CONTROLCENTER-GLASS.md): SdfFragmentUniforms (48) + GlassBackgroundUniforms (272), as GlassBackgroundFilter::render
+ * writes it, for a shape of sw x sh in a backdrop region of W x H; scale 1 (a point is a pixel here).  Shared by the Metal path and the GL compositor (compositor_gl.c) */
+void ws_glass_block(const ws_glass *g, int sw, int sh, int W, int H, uint8_t *u)
+{
+	/* the uniforms (Solarium docs/CONTROLCENTER-GLASS.md): SdfFragmentUniforms (48) + GlassBackgroundUniforms (272); scale 1 (a point is a pixel here) */
+	memset(u, 0, 320);
+	float R = (float)(g->radius > 0 ? g->radius : 0.01f), hx = sw / 2.0f, hy = sh / 2.0f;
+	float ax = 2.8915570f - 1.4457785f * 2 * hx / (1.528665f * R), ay = 2.8915570f - 1.4457785f * 2 * hy / (1.528665f * R);
+	float sdf[12] = { hx, hy, 4, 0,  1, 0, 0, 1,  ax < 0 ? 0 : ax > 1 ? 1 : ax, ay < 0 ? 0 : ay > 1 ? 1 : ay, R, 0 };	/* arg2.z = R: supercircle_sdf scales it by 1.528665 itself (its IR) */
+	memcpy(u, sdf, sizeof sdf);
+	uint8_t *G = u + 48;
+	float dm[4] = { 1.0f / W, 0, 0, 1.0f / H }; memcpy(G, dm, 16);
+	float inner = K(g, 0x182, -150), outer = K(g, 0x18b, 100);
+	putf(G, 16, inner); putf(G, 20, 1 / K(g, 0x183, 60)); putf(G, 24, outer); putf(G, 28, 1 / K(g, 0x18c, 50));
+	putf(G, 32, K(g, 0x195, -11)); putf(G, 36, K(g, 0x196, -3));
+	putf(G, 40, 1.6f * K(g, 0x164, 30)); putf(G, 44, 1.6f * (K(g, 0x157, 1) > 0 ? K(g, 0x14e, 100) * 0.5f : 0));
+	putf(G, 48, K(g, 0x14d, 400)); putf(G, 52, 1 / K(g, 0x156, 500)); putf(G, 56, K(g, 0x1a1, 200)); putf(G, 60, 1 / K(g, 0x1aa, 250));
+	{ int i = 0x1ab - WS_GLASS_KEY0; float so[2] = { (g->set[i] ? g->p[i][0] : 0) / W, -(g->set[i] ? g->p[i][1] : 10) / H }; memcpy(G + 64, so, 8); }
+	putf(G, 72, 1.6f * (K(g, 0x1ac, 1) > 0 ? K(g, 0x1a2, 25) * 0.5f : 0)); putf(G, 76, 1 / K(g, 0x1ad, 25));
+	float tint[4], cm[4][5];
+	KC(g, 0x177, tint); ycc_composite(K(g, 0x179, 1), K(g, 0x176, 0), K(g, 0x178, 1), tint, cm); put_cm(G + 80, cm);
+	KC(g, 0x150, tint); ycc_composite(K(g, 0x152, 1), K(g, 0x14f, 0), K(g, 0x151, 1), tint, cm); put_cm(G + 104, cm);
+	KC(g, 0x1a6, tint); { float k19f = K(g, 0x19f, 0); if (k19f > 0) tint[3] += k19f; }	/* + key 0x19f * (1 - t), t = 0 for a display without EDR headroom */
+	ycc_composite(K(g, 0x1a8, 1), K(g, 0x1a5, 0), K(g, 0x1a7, 1), tint, cm); put_cm(G + 128, cm);
+	putf(G, 152, K(g, 0x1ae, 1)); putf(G, 156, tint[3]);
+	float a = K(g, 0x15f, 1), b = K(g, 0x160, 0.1f), c = K(g, 0x161, 0.1f), d = K(g, 0x162, 0.4f);
+	putf(G, 160, a); putf(G, 164, a - b); putf(G, 168, b - c); putf(G, 172, c - d);
+	putf(G, 176, K(g, 0x15a, -450)); putf(G, 180, K(g, 0x15b, -3)); putf(G, 184, K(g, 0x15c, -0.0f)); putf(G, 188, K(g, 0x15d, 0));
+	putf(G, 192, K(g, 0x154, -400)); putf(G, 196, K(g, 0x155, -42));
+	putf(G, 200, clamp01(K(g, 0x157, 0.2f))); putf(G, 204, clamp01(K(g, 0x17a, 1)));
+	{ float bd[2]; if (K(g, 0x153, 0) != 0) { bd[0] = 1; bd[1] = 0; } else { bd[0] = -1; bd[1] = 1; } memcpy(G + 208, bd, 8); }
+	putf(G, 216, K(g, 0x1a9, -50)); putf(G, 220, clamp01(K(g, 0x1ac, 1))); putf(G, 224, K(g, 0x199, 0.75f));
+	putf(G, 228, K(g, 0x19d, 0) != 0 ? 1.0f : 0.0f); putf(G, 232, K(g, 0x19b, -2.5f)); putf(G, 236, K(g, 0x19c, -1.5f));
+	putf(G, 240, 1.0f); putf(G, 244, K(g, 0x167, 0)); putf(G, 248, K(g, 0x19e, 0.97f)); putf(G, 252, 1.0f);
+	putf(G, 256, (a != b || b != c || c != d || inner != 0 || outer != 0) ? 1.0f : 0.0f);
+}
+
 /* The vibrantColorMatrix fill of a glass shape (SwiftUI's regular glass: one white fill layer per element, M = white with alpha 0.17).  On the Mac the fills are not in the backdrop the
  * glass reads: SwiftUI's SDFLayer holds them, and an SDFPortalLayer after the CABackdropLayer draws them, so they go over the glass's result.  QuartzCore (vibrancy_strength_reduction,
  * inlined in CA::OGL::prepare_layer_image, decompiled) swaps the fill's vibrantColorMatrix filter for the compositing filter vibrantColorMatrixSourceOver (0x2e6); the colour matrix
@@ -253,37 +290,7 @@ int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy)
 		pmwc_call(PMW_TEXTURE_REPLACE, q, (uint32_t)(hd + (size_t)lw * lh * 4), NULL, NULL); free(q);
 	}
 
-	/* the uniforms (Solarium docs/CONTROLCENTER-GLASS.md): SdfFragmentUniforms (48) + GlassBackgroundUniforms (272); scale 1 (a point is a pixel here) */
-	uint8_t u[320]; memset(u, 0, sizeof u);
-	float R = (float)(g->radius > 0 ? g->radius : 0.01f), hx = sw / 2.0f, hy = sh / 2.0f;
-	float ax = 2.8915570f - 1.4457785f * 2 * hx / (1.528665f * R), ay = 2.8915570f - 1.4457785f * 2 * hy / (1.528665f * R);
-	float sdf[12] = { hx, hy, 4, 0,  1, 0, 0, 1,  ax < 0 ? 0 : ax > 1 ? 1 : ax, ay < 0 ? 0 : ay > 1 ? 1 : ay, R, 0 };	/* arg2.z = R: supercircle_sdf scales it by 1.528665 itself (its IR) */
-	memcpy(u, sdf, sizeof sdf);
-	uint8_t *G = u + 48;
-	float dm[4] = { 1.0f / W, 0, 0, 1.0f / H }; memcpy(G, dm, 16);
-	float inner = K(g, 0x182, -150), outer = K(g, 0x18b, 100);
-	putf(G, 16, inner); putf(G, 20, 1 / K(g, 0x183, 60)); putf(G, 24, outer); putf(G, 28, 1 / K(g, 0x18c, 50));
-	putf(G, 32, K(g, 0x195, -11)); putf(G, 36, K(g, 0x196, -3));
-	putf(G, 40, 1.6f * K(g, 0x164, 30)); putf(G, 44, 1.6f * (K(g, 0x157, 1) > 0 ? K(g, 0x14e, 100) * 0.5f : 0));
-	putf(G, 48, K(g, 0x14d, 400)); putf(G, 52, 1 / K(g, 0x156, 500)); putf(G, 56, K(g, 0x1a1, 200)); putf(G, 60, 1 / K(g, 0x1aa, 250));
-	{ int i = 0x1ab - WS_GLASS_KEY0; float so[2] = { (g->set[i] ? g->p[i][0] : 0) / W, -(g->set[i] ? g->p[i][1] : 10) / H }; memcpy(G + 64, so, 8); }
-	putf(G, 72, 1.6f * (K(g, 0x1ac, 1) > 0 ? K(g, 0x1a2, 25) * 0.5f : 0)); putf(G, 76, 1 / K(g, 0x1ad, 25));
-	float tint[4], cm[4][5];
-	KC(g, 0x177, tint); ycc_composite(K(g, 0x179, 1), K(g, 0x176, 0), K(g, 0x178, 1), tint, cm); put_cm(G + 80, cm);
-	KC(g, 0x150, tint); ycc_composite(K(g, 0x152, 1), K(g, 0x14f, 0), K(g, 0x151, 1), tint, cm); put_cm(G + 104, cm);
-	KC(g, 0x1a6, tint); { float k19f = K(g, 0x19f, 0); if (k19f > 0) tint[3] += k19f; }	/* + key 0x19f * (1 - t), t = 0 for a display without EDR headroom */
-	ycc_composite(K(g, 0x1a8, 1), K(g, 0x1a5, 0), K(g, 0x1a7, 1), tint, cm); put_cm(G + 128, cm);
-	putf(G, 152, K(g, 0x1ae, 1)); putf(G, 156, tint[3]);
-	float a = K(g, 0x15f, 1), b = K(g, 0x160, 0.1f), c = K(g, 0x161, 0.1f), d = K(g, 0x162, 0.4f);
-	putf(G, 160, a); putf(G, 164, a - b); putf(G, 168, b - c); putf(G, 172, c - d);
-	putf(G, 176, K(g, 0x15a, -450)); putf(G, 180, K(g, 0x15b, -3)); putf(G, 184, K(g, 0x15c, -0.0f)); putf(G, 188, K(g, 0x15d, 0));
-	putf(G, 192, K(g, 0x154, -400)); putf(G, 196, K(g, 0x155, -42));
-	putf(G, 200, clamp01(K(g, 0x157, 0.2f))); putf(G, 204, clamp01(K(g, 0x17a, 1)));
-	{ float bd[2]; if (K(g, 0x153, 0) != 0) { bd[0] = 1; bd[1] = 0; } else { bd[0] = -1; bd[1] = 1; } memcpy(G + 208, bd, 8); }
-	putf(G, 216, K(g, 0x1a9, -50)); putf(G, 220, clamp01(K(g, 0x1ac, 1))); putf(G, 224, K(g, 0x199, 0.75f));
-	putf(G, 228, K(g, 0x19d, 0) != 0 ? 1.0f : 0.0f); putf(G, 232, K(g, 0x19b, -2.5f)); putf(G, 236, K(g, 0x19c, -1.5f));
-	putf(G, 240, 1.0f); putf(G, 244, K(g, 0x167, 0)); putf(G, 248, K(g, 0x19e, 0.97f)); putf(G, 252, 1.0f);
-	putf(G, 256, (a != b || b != c || c != d || inner != 0 || outer != 0) ? 1.0f : 0.0f);
+	uint8_t u[320]; ws_glass_block(g, sw, sh, W, H, u); uint8_t *G = u + 48; float hx = sw / 2.0f, hy = sh / 2.0f; (void)G;	/* the uniforms */
 	float edr = 1;
 	if (getenv("WS_GLASS_SHAPES") && *getenv("WS_GLASS_SHAPES")) { static float lastw[64]; static int cnt; int si = (sx * 7 + sy) & 63; if (lastw[si] != K(g, 0x179, 1) && cnt++ < 400) { lastw[si] = K(g, 0x179, 1); fprintf(stderr, "glass_shape %d,%d %dx%d under %d face w %g b %g s %g tint %g %g %g %g blur %g src %g\n", sx, sy, sw, sh, g->has_under, K(g, 0x179, 1), K(g, 0x176, 0), K(g, 0x178, 1), g->p[0x177 - WS_GLASS_KEY0][0], g->p[0x177 - WS_GLASS_KEY0][1], g->p[0x177 - WS_GLASS_KEY0][2], g->p[0x177 - WS_GLASS_KEY0][3], K(g, 0x164, 30), g->src_blur); } }
 	if (getenv("WS_GLASS_DEBUG")) {		/* the keys and what they became, once per shape size */
