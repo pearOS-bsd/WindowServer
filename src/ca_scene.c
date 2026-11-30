@@ -428,6 +428,12 @@ static void do_layer(rd *r, int depth, uint64_t id)
 		memcpy(l->col, col, sizeof col);
 		l->any_col = col[0] != 0 || col[1] != 0 || col[2] != 0 || col[3] != 0 || col[4] != 0;
 	}
+	else {	/* a record without geometry changes some properties only: bit 0x80000 of word 8 of the block says whether the layer has a background colour (on every record seen: set exactly when the
+		 * colour is not zero).  The Dock sets backgroundColor = nil when an icon arrives: without this its placeholder tile stayed under every icon */
+		uint32_t w8; memcpy(&w8, pod + 0x20, 4);
+		if (!(w8 & 0x80000)) { memset(l->col, 0, sizeof l->col); l->any_col = 0; }
+		else if (col[0] != 0 || col[1] != 0 || col[2] != 0 || col[3] != 0) { memcpy(l->col, col, sizeof col); l->any_col = 1; }
+	}
 	if (hassubs) { l->nsubs = ns; memcpy(l->subs, subs, sizeof(uint64_t) * ns); }
 	if (ct.kind) {
 		if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: layer %llx contents: kind %d image %llx attached %d %dx%d bpp %d stride %d (ool %d taken %d of %d)\n", (unsigned long long)id, ct.kind, (unsigned long long)ct.imgid, ct.attached, ct.w, ct.h, ct.bpp, ct.stride, cur_ool_msg, ool_taken, n_ool);
