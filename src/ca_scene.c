@@ -496,7 +496,7 @@ static void do_layer(rd *r, int depth, uint64_t id)
 		skip_arr(r, depth, NULL, NULL);
 		skip_obj(r, depth + 1, NULL); skip_obj(r, depth + 1, NULL);
 		skip_arr(r, depth, NULL, NULL);
-		{ const uint8_t *ra = raw(r, 16), *rb = raw(r, 16); if (ra && rb && id && !r->err) { layer_t *lr = get(id); if (lr) { memcpy(lr->rectA, ra, 16); memcpy(lr->rectB, rb, 16); lr->has_rects = 1; memcpy(lr->anc, rb, 16); lr->has_anc = lr->anc[0] == lr->anc[0] && lr->anc[1] == lr->anc[1]; } } }
+		{ const uint8_t *ra = raw(r, 16), *rb = raw(r, 16); if (ra && rb && id && !r->err) { layer_t *lr = get(id); if (lr) { memcpy(lr->rectA, ra, 16); memcpy(lr->rectB, rb, 16); lr->has_rects = 1; memcpy(lr->anc, rb, 16); lr->has_anc = lr->anc[0] == lr->anc[0] && lr->anc[1] == lr->anc[1]; if (getenv("CA_DEBUG_ANC")) { double a4[4]; memcpy(a4, ra, 16); fprintf(stderr, "ca_scene: ext rects of layer %llx: A %g %g B %g %g\n", (unsigned long long)id, a4[0], a4[1], lr->anc[0], lr->anc[1]); } } } }
 		{ uint64_t e0 = u64(r), e1 = u64(r); const uint8_t *e2 = raw(r, 0x14); if (getenv("CA_DEBUG_EXT") && e2) { double d0, d1; float f[5]; memcpy(&d0, &e0, 8); memcpy(&d1, &e1, 8); memcpy(f, e2, 20); fprintf(stderr, "ca_scene: ext tail of layer %llx: %g %g | %g %g %g %g %g\n", (unsigned long long)id, d0, d1, f[0], f[1], f[2], f[3], f[4]); } }
 		const uint8_t *sof = raw(r, 8);
 		uint32_t srb = u32(r); if (id && !r->err && sof) { layer_t *ls = get(id); if (ls) { memcpy(ls->shoff, sof, 8); memcpy(&ls->shrad, &srb, 4); ls->has_sh = 1; } }	/* shadowOffset (two floats) and shadowRadius, measured: 4 6 / 8 for .shadow(radius: 8, x: 4, y: 6); the shadow opacity is the byte at pod + 0x15 (0xff = 1.0) */
