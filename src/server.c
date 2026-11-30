@@ -668,7 +668,13 @@ void ws_capture_apply_exclusions(ws_server *s, ws_surface *out, int ox, int oy)
 }
 int ws_set_window_brightness(ws_server *s, ws_wid id, float b) { window *w = get(s, id); if (!w) return -1; w->brightness = b < 0 ? 0 : b > 8 ? 8 : b; bump(s); return 0; }
 int ws_window_brightness(ws_server *s, ws_wid id, float *b) { window *w = get(s, id); if (!w) return -1; *b = w->brightness; return 0; }
-int ws_set_window_alpha(ws_server *s, ws_wid id, float a) { window *w = get(s, id); if (!w) return -1; w->alpha = a < 0 ? 0 : a > 1 ? 1 : a; bump(s); return 0; }
+/* an application activated while none of its windows could take the keyboard (pending_key_owner): a window of it that becomes visible later takes it.  Spotlight's panel is on
+ * the screen already, transparent, when Spotlight activates itself; it shows by its alpha, never by being ordered in again, and kept the keyboard from it (keys went to the Finder) */
+static void key_pending_check(ws_server *s, window *w)
+{
+	if (s->nkey_pending && w->owner && pending_key_owner(s, w->owner) && w->on_screen && space_shown(s, w) && w->level >= 0 && w->level < 24 && w->frame.w >= 100 && w->frame.h >= 30 && EFFA(w) > 0) { s->nkey_pending = 0; set_key_window(s, w->id); }
+}
+int ws_set_window_alpha(ws_server *s, ws_wid id, float a) { window *w = get(s, id); if (!w) return -1; w->alpha = a < 0 ? 0 : a > 1 ? 1 : a; bump(s); key_pending_check(s, w); return 0; }
 
 static int back_to_front(const void *a, const void *b)
 {
@@ -1483,6 +1489,7 @@ int ws_resize_window(ws_server *s, ws_wid id, int w, int h)
 		if (win->shadow) { ws_surface_free(win->shadow); win->shadow = NULL; }          /* the shadow is rebuilt for the new size */
 		win->full_dmg = 1; win->has_dmg = 1;
 		bump(s);
+		key_pending_check(s, win);	/* a window of AppKit is 1 x 1 until its layer gives it a size */
 	}
 	return 0;
 }
