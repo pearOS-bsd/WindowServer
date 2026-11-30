@@ -1504,8 +1504,10 @@ static void restart_layout_clients(void)
 		/* the Finder and the menu bar lay themselves out again (NSApplicationDidChangeScreenParametersNotification).  The programs of the Mac's frameworks get 124 (the new seed: they fetch the display state
 		 * again), 100, 114 and 115, but SkyLight does not call their display reconfiguration callbacks yet (the Dock's CGDisplayRegisterReconfigurationCallback never fired on the ISO VM, 2026-11-30): until it
 		 * does they restart (launchd brings them back laid out on the new screen).  WSD_NO_RESTART_CLIENTS=1 tests the notifications alone */
-		static const char *const names[] = { "Dock", "ControlCenter", "Spotlight", "SystemUIServer" };	/* SystemUIServer (the GNUstep bar): one of its windows stayed over the status items after a resize (they showed again when it was killed) */
-		for (int i = 0; i < 4; i++) { pid_t p = fork(); if (p == 0) { execlp("pkill", "pkill", "-x", names[i], (char *)NULL); _exit(127); } }
+		/* iconservicesagent first: the clients restarted here die in the middle of their icon requests, which can leave the agent's listener wedged (IconServices README); a new agent
+		 * starts on the next request */
+		static const char *const names[] = { "iconservicesagent", "Dock", "ControlCenter", "Spotlight", "SystemUIServer" };	/* SystemUIServer (the GNUstep bar): one of its windows stayed over the status items after a resize (they showed again when it was killed) */
+		for (int i = 0; i < 5; i++) { pid_t p = fork(); if (p == 0) { execlp("pkill", "pkill", "-x", names[i], (char *)NULL); _exit(127); } }
 	}
 }
 /* Display hotplug: the connector's preferred mode changed (the host resized a virtual display, another monitor was plugged in). The screen gets a new size: new scan-out buffers,
