@@ -372,7 +372,17 @@ static void push_event(void *ctx, uint32_t owner, const ws_event *e0)
 	{ int rc = ws_ipc_send(c->efd, &v, 1, NULL, 0); if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer:   send on the event channel: %d (errno %d)\n", rc, rc ? errno : 0); }                     /* non-blocking: a full channel drops the event */
 }
 
-static int tap_key_filter(void *ctx, int key, int down) { (void)ctx; return sls_tap_filter_key(key, down); }
+static int tap_key_filter(void *ctx, int key, int down)
+{
+	(void)ctx;
+	if (!ws_key_window(srv)) {		/* no window has the keyboard: the event goes to no window, but a session tap sees every key on the Mac (Spotlight's Command-Space works on an empty desktop); listen-only taps get it here */
+		ws_event e = { 0 }; int cx = 0, cy = 0;
+		ws_cursor_pos(srv, &cx, &cy);
+		e.type = down ? WS_EV_KEY_DOWN : WS_EV_KEY_UP; e.key = key; e.flags = ws_server_modifier_flags(srv); e.x = cx; e.y = cy;
+		tap_deliver(&e);
+	}
+	return sls_tap_filter_key(key, down);
+}
 
 static float bits2f(uint32_t v) { float f; memcpy(&f, &v, sizeof f); return f; }
 
