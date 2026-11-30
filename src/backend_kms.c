@@ -34,6 +34,11 @@ static int pick_mode(const drmModeConnector *c)
 {
 	int best = 0, pref = -1;
 	for (int i = 0; i < c->count_modes; i++) if (c->modes[i].type & DRM_MODE_TYPE_PREFERRED) { pref = i; break; }
+	{	/* a test of display reconfiguration without a host window to resize: /var/run/WindowServer.mode holds WxH, a mode the connector lists (as if the host picked it) */
+		FILE *f = fopen("/var/run/WindowServer.mode", "r"); unsigned fw = 0, fh = 0;
+		if (f) { if (fscanf(f, "%ux%u", &fw, &fh) == 2) for (int i = 0; i < c->count_modes; i++) if (c->modes[i].hdisplay == fw && c->modes[i].vdisplay == fh) { fclose(f); return i; } fclose(f);
+		      static unsigned miss_w, miss_h; if (fw != miss_w || fh != miss_h) { miss_w = fw; miss_h = fh; fprintf(stderr, "WindowServer: %ux%u is not a mode of the display; it lists", fw, fh); for (int i = 0; i < c->count_modes; i++) fprintf(stderr, " %ux%u", c->modes[i].hdisplay, c->modes[i].vdisplay); fprintf(stderr, "\n"); } }
+	}
 	/* a virtual display (virtio-gpu, a VM's window): its "preferred" mode is the size of the host's window, which is 640 x 480 when the window opens; the screen would stay that
 	 * small (Control Center, the Dock and the menus are laid out in points: on 640 x 480 they fill the screen).  Below 1024 x 768 a virtual display takes 1920 x 1080 when it lists it,
 	 * else its largest mode up to 1920 x 1200; the host's window then grows to it and its preferred mode follows.  A real monitor keeps its preferred (native) mode, as on the Mac */

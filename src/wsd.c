@@ -1496,6 +1496,18 @@ static conn *conn_by_fd(int fd) { for (int i = 0; i < MAXCONN; i++) if (conns[i]
 
 
 #ifdef WS_KMS
+static uint64_t wsd_now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000; }
+static uint64_t restart_due;
+static void restart_layout_clients(void)
+{
+	if (!getenv("WSD_NO_RESTART_CLIENTS")) {
+		/* the Finder and the menu bar lay themselves out again (NSApplicationDidChangeScreenParametersNotification).  The programs of the Mac's frameworks get 124 (the new seed: they fetch the display state
+		 * again), 100, 114 and 115, but SkyLight does not call their display reconfiguration callbacks yet (the Dock's CGDisplayRegisterReconfigurationCallback never fired on the ISO VM, 2026-11-30): until it
+		 * does they restart (launchd brings them back laid out on the new screen).  WSD_NO_RESTART_CLIENTS=1 tests the notifications alone */
+		static const char *const names[] = { "Dock", "ControlCenter", "Spotlight", "SystemUIServer" };	/* SystemUIServer (the GNUstep bar): one of its windows stayed over the status items after a resize (they showed again when it was killed) */
+		for (int i = 0; i < 4; i++) { pid_t p = fork(); if (p == 0) { execlp("pkill", "pkill", "-x", names[i], (char *)NULL); _exit(127); } }
+	}
+}
 /* Display hotplug: the connector's preferred mode changed (the host resized a virtual display, another monitor was plugged in). The screen gets a new size: new scan-out buffers,
  * the server, the GL targets and the screen surface follow, and the clients that lay themselves out by the screen size (the Dock, the menu bar) are restarted (launchd brings them back). */
 static void display_changed(ws_kms *kms, int *hw_cursor, uint64_t *last_gen)
@@ -1514,18 +1526,23 @@ static void display_changed(ws_kms *kms, int *hw_cursor, uint64_t *last_gen)
 	 * display code registers for in every process (decompiled: initDisplays adds callbacks for 100 = display will reconfigure, 114 = display reconfigured, 115 = reconfiguration finalized; they read the
 	 * new geometry from the server by themselves and call the CGDisplayReconfigurationCallbacks of the process, which AppKit turns into NSApplicationDidChangeScreenParametersNotification) */
 	{
-		static const uint32_t types[3] = { 100, 114, 115 }; int told = 0;
-		for (int t = 0; t < 3; t++) for (int i = 0; i < MAXCONN; i++) {
+		static const uint32_t types[4] = { 124, 100, 114, 115 }; int told = 0;
+		extern uint64_t sls_display_seed; sls_display_seed++;	/* 124 first: the processes take the new seed and fetch the display system state again (else SkyLight keeps the old size and never calls the callbacks) */
+		for (int t = 0; t < 4; t++) for (int i = 0; i < MAXCONN; i++) {
 			conn *c = &conns[i]; if (c->fd < 0 || c->efd < 0) continue;
-			for (uint32_t k = 0; k < c->notify_n; k++) if (c->notify[k] == types[t]) { uint32_t rec[3] = { types[t], 0, 0 }; wsd_datagram_push(c, 1, rec, sizeof rec); told++; break; }
+			for (uint32_t k = 0; k < c->notify_n; k++) if (c->notify[k] == types[t]) {
+				/* 115 carries the CGDisplayChangeSummaryFlags as 4 bytes: SkyLight's displayConfigFinalizedProc takes its 0x7000 bits when the length is 4, HIToolbox's CGDisplayChangedCallback
+				 * (the 'dcf2' toolbox listener of type 0x73) reads them without checking (a notification without data crashed every HIToolbox client); 100 and 114 carry none */
+				uint32_t fl = 0x1000 /* kCGDisplayDesktopShapeChangedFlag */ | 0x8 /* kCGDisplaySetModeFlag */;
+				if (types[t] == 124) wsd_note_mach(c, 124, &sls_display_seed, 8); else wsd_note_mach(c, types[t], types[t] == 115 ? &fl : NULL, types[t] == 115 ? 4 : 0);
+				told++; break; }
 		}
 		for (int i = 0; i < MAXCONN; i++) { conn *c = &conns[i]; if (c->fd < 0) continue; fprintf(stderr, "WindowServer: conn %u pid %d mach %d efd %d interests %u:", c->id, c->cpid, c->mach, c->efd, c->notify_n); for (uint32_t k = 0; k < c->notify_n && k < 24; k++) fprintf(stderr, " %u", c->notify[k]); fprintf(stderr, "\n"); }
 		fprintf(stderr, "WindowServer: display reconfiguration announced %d times to the connections that asked for it\n", told);
 	}
-	if (!getenv("WSD_NO_RESTART_CLIENTS")) {       /* until the notifications above are verified to move every client: the ones that lay themselves out by the screen restart (launchd brings them back); WSD_NO_RESTART_CLIENTS=1 tests the real path alone */
-		static const char *const names[] = { "Dock", "SystemUIServer", "Finder" };
-		for (int i = 0; i < 3; i++) { pid_t p = fork(); if (p == 0) { execlp("pkill", "pkill", "-x", names[i], (char *)NULL); _exit(127); } }
-	}
+	restart_due = wsd_now_ms() + 1500;	/* the clients restart once the display has settled (a host window being resized sends several sizes in a row) */
+
+
 }
 #endif
 
@@ -1722,6 +1739,7 @@ int main(int argc, char **argv)
 #ifdef WS_KMS
 		if (kms && vt_active) {
 			{ static struct timespec lp; struct timespec nw; clock_gettime(CLOCK_MONOTONIC, &nw); int w2, h2;
+			  if (restart_due && wsd_now_ms() >= restart_due) { restart_due = 0; restart_layout_clients(); }
 			  if ((nw.tv_sec - lp.tv_sec) * 1000 + (nw.tv_nsec - lp.tv_nsec) / 1000000 >= 1000) { lp = nw; if (ws_kms_poll_mode(kms, &w2, &h2)) { w = w2; h = h2; display_changed(kms, &hw_cursor, &last_gen); if (vnc_ls >= 0 && vin.sw > 0 && vin.sh > 0) { vin.x = vin.x * w / vin.sw; vin.y = vin.y * h / vin.sh; vin.sw = w; vin.sh = h; } } } }
 			int hx = 0, hy = 0, cx, cy;
 			const ws_surface *cimg = ws_cursor_image(srv, &hx, &hy);
