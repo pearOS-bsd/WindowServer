@@ -509,6 +509,7 @@ int ws_set_window_transform(ws_server *s, ws_wid id, const float m[6])
 	window *w = get(s, id); if (!w) return -1;
 	for (int i = 0; i < 6; i++) if (!isfinite(m[i]) || fabsf(m[i]) > 1e4f) return -1;
 	int ident = m[0] == 1 && m[1] == 0 && m[2] == 0 && m[3] == 1 && m[4] == 0 && m[5] == 0;
+	if (getenv("WS_XF_DEBUG")) fprintf(stderr, "WindowServer: window %u transform %g %g %g %g %g %g (frame %d,%d)\n", (unsigned)id, m[0], m[1], m[2], m[3], m[4], m[5], (int)w->frame.x, (int)w->frame.y);
 	memcpy(w->xf, m, sizeof w->xf); w->has_xf = !ident; bump(s); return 0;
 }
 

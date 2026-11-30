@@ -889,6 +889,7 @@ static void paint_scene(ca_canvas *win)
 		layer_t *a = find(roots[i]), *b = find(roots[k]);
 		if (b->w * b->h > a->w * a->h) { uint64_t t = roots[i]; roots[i] = roots[k]; roots[k] = t; }
 	}
+	if (getenv("CA_SCENE_DEBUG")) for (int i = 0; i < nr; i++) { layer_t *a = find(roots[i]); int isroot = 0; for (int k = 0; k < S->nroots; k++) if (S->rootid[k] == roots[i]) isroot = 1; fprintf(stderr, "ca_scene: scene root %llx %gx%g at %g,%g nsubs %d cls %c ctxroot %d\n", (unsigned long long)roots[i], a->w, a->h, a->dd[0], a->dd[1], a->nsubs, a->cls ? a->cls : '-', isroot); }
 	for (int i = 0; i < nr; i++) paint_layer(win, roots[i], 0, 0, 0, 0, 1.0, 0);
 }
 /* The glass of a context: the rectangles of the CASDFElementLayers (the shapes of the Liquid Glass of macOS 26: NSGlassEffectView / SwiftUI glassEffect put them under a CABackdropLayer with the glassBackground filter), in the window of the context (origin at the top left), with their corner radius. */
