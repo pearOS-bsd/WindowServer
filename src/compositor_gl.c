@@ -603,6 +603,7 @@ static void glass_pass(gl_compositor *c, const ws_visit *v)
 		if (rect[4 * i] < bx0) bx0 = rect[4 * i]; if (rect[4 * i + 1] < by0) by0 = rect[4 * i + 1];
 		if (rect[4 * i] + rect[4 * i + 2] > bx1) bx1 = rect[4 * i] + rect[4 * i + 2]; if (rect[4 * i + 1] + rect[4 * i + 3] > by1) by1 = rect[4 * i + 1] + rect[4 * i + 3];
 	}
+	if (getenv("WS_GL_GLASS_DEBUG")) { static int dn; if (dn++ < 200) fprintf(stderr, "gl glass: window %u frame %d,%d %dx%d, %d shapes, first %g,%g %gx%g mode %g\n", (unsigned)v->id, (int)v->frame.x, (int)v->frame.y, (int)v->frame.w, (int)v->frame.h, n, rect[0], rect[1], rect[2], rect[3], rm[1]); }
 	if (bx1 <= bx0) return;
 	const float M = 32.0f;                                                          /* the lens looks this far beyond the edge */
 	float x0 = fmaxf(bx0 - M, 0), y0 = fmaxf(by0 - M, 0), x1 = fminf(bx1 + M, (float)c->w), y1 = fminf(by1 + M, (float)c->h);
