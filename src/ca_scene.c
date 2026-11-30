@@ -760,6 +760,8 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 	layer_t *l = find(id);
 	int H = win->h;
 	if (!l || depth > 64) return;
+	{ static const char *cw; static int cwi = -2; if (cwi == -2) { cw = getenv("CA_TREE_CANVAS"); cwi = cw ? atoi(cw) : -1; }	/* CA_TREE_CANVAS=W: the geometry of the trees painted on a canvas W wide */
+	  if (cwi > 0 && win->w == cwi) fprintf(stderr, "ca_tree: d%d %llx pos %g,%g bounds %g,%g %gx%g anchor %d flipbits %08x pflip %d ph %g canvas %dx%d nsubs %d img %d\n", depth, (unsigned long long)id, l->dd[0], l->dd[1], l->dd[2], l->dd[3], l->w, l->h, l->has_anc, l->unk[2], pflip, ph, win->w, win->h, l->nsubs, l->img != 0); }
 	if (split_under && !split_done && l->gp) {	/* the glass of this backdrop reads what was drawn before it (CABackdropLayer): that is below the glass, the rest above */
 		for (int y = 0; y < win->h; y++) { memcpy(split_under + (size_t)y * split_ustride, win->px + (size_t)y * win->stride, (size_t)win->w * 4); memset(win->px + (size_t)y * win->stride, 0, (size_t)win->w * 4); }
 		split_done = 1;
