@@ -103,11 +103,17 @@ uint32_t ca_scene_ctx(int i) { return i >= 0 && i < nscenes ? scenes[i]->ctx : 0
 static layer_t *find(uint64_t id) { for (int i = 0; i < nL; i++) if (L[i].used && L[i].id == id) return &L[i]; return NULL; }
 static layer_t *get(uint64_t id) { layer_t *l = find(id); if (l) return l; for (int i = 0; i < nL; i++) if (!L[i].used) { l = &L[i]; goto init; } if (nL >= MAXL) return NULL; l = &L[nL++]; init: free(l->gp); free(l->gset); memset(l, 0, sizeof *l); l->used = 1; l->id = id; return l; }
 
-/* CA_DUMP_IMG=dir: every image that arrives (A8 or BGRA) is written as <dir>/img-<id>-<n>.pgm (A8) or .ppm (BGRA): to see what the render server really got */
+/* CA_DUMP_IMG=dir: every image that arrives (A8 or BGRA) is written as <dir>/img-<id>-<n>.pgm (A8) or .ppm (BGRA), RGBAh raw as .rgbah: to see what the render server really got */
 static void dump_img(uint64_t id, const img_t *im)
 {
 	const char *dir = getenv("CA_DUMP_IMG"); static int n; char p[200];
 	if (!dir || !im->px || im->w <= 0 || im->h <= 0) return;
+	if (im->bpp == 8) {	/* RGBAh (four halves a pixel): the rows as they arrived, after a line "w h stride", to be decoded off line */
+		snprintf(p, sizeof p, "%s/img-%llx-%d.rgbah", dir, (unsigned long long)id, n++);
+		FILE *f = fopen(p, "wb"); if (!f) return;
+		fprintf(f, "%d %d %d\n", im->w, im->h, im->stride); fwrite(im->px, 1, (size_t)im->stride * (im->h - 1) + (size_t)im->w * 8, f); fclose(f);
+		return;
+	}
 	snprintf(p, sizeof p, "%s/img-%llx-%d.%s", dir, (unsigned long long)id, n++, im->bpp == 1 ? "pgm" : "ppm");
 	FILE *f = fopen(p, "wb"); if (!f) return;
 	fprintf(f, "%s\n%d %d\n255\n", im->bpp == 1 ? "P5" : "P6", im->w, im->h);
