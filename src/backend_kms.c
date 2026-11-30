@@ -32,8 +32,18 @@ struct ws_kms {
 /* the mode to use: the one the connector marks as preferred; the first in the list is not always it (FreeBSD's EDID mode order), then the largest */
 static int pick_mode(const drmModeConnector *c)
 {
-	int best = 0;
-	for (int i = 0; i < c->count_modes; i++) if (c->modes[i].type & DRM_MODE_TYPE_PREFERRED) return i;
+	int best = 0, pref = -1;
+	for (int i = 0; i < c->count_modes; i++) if (c->modes[i].type & DRM_MODE_TYPE_PREFERRED) { pref = i; break; }
+	/* a virtual display (virtio-gpu, a VM's window): its "preferred" mode is the size of the host's window, which is 640 x 480 when the window opens; the screen would stay that
+	 * small (Control Center, the Dock and the menus are laid out in points: on 640 x 480 they fill the screen).  Below 1024 x 768 a virtual display takes 1920 x 1080 when it lists it,
+	 * else its largest mode up to 1920 x 1200; the host's window then grows to it and its preferred mode follows.  A real monitor keeps its preferred (native) mode, as on the Mac */
+	if (pref >= 0 && c->connector_type == DRM_MODE_CONNECTOR_VIRTUAL && (c->modes[pref].hdisplay < 1024 || c->modes[pref].vdisplay < 768) && !getenv("WSD_KMS_PREFERRED")) {
+		int pick = -1;
+		for (int i = 0; i < c->count_modes; i++) if (c->modes[i].hdisplay == 1920 && c->modes[i].vdisplay == 1080) { pick = i; break; }
+		if (pick < 0) for (int i = 0; i < c->count_modes; i++) if (c->modes[i].hdisplay <= 1920 && c->modes[i].vdisplay <= 1200 && (pick < 0 || (long)c->modes[i].hdisplay * c->modes[i].vdisplay > (long)c->modes[pick].hdisplay * c->modes[pick].vdisplay)) pick = i;
+		if (pick >= 0) return pick;
+	}
+	if (pref >= 0) return pref;
 	for (int i = 1; i < c->count_modes; i++)
 		if ((long)c->modes[i].hdisplay * c->modes[i].vdisplay > (long)c->modes[best].hdisplay * c->modes[best].vdisplay) best = i;
 	return best;
