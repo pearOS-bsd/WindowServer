@@ -996,7 +996,7 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 		l = find(id);
 		if (!l) return;
 	}
-	for (int i = 0; i < l->nsubs; i++) paint_layer_f(win, l->subs[i], x, y, l->dd[2], l->dd[3], op2 > 0 ? op2 : op, depth + 1, (l->unk[2] & 0x800) != 0, l->h);
+	for (int i = 0; i < l->nsubs; i++) paint_layer_f(win, l->subs[i], x, y, l->dd[2], l->dd[3], op2 > 0 ? op2 : op, depth + 1, (depth > 0 && pflip) != ((l->unk[2] & 0x800) != 0), l->h);	/* the flip accumulates down the tree (each geometryFlipped toggles its sublayers' coordinate system relative to its parent's): the clip view and the document view of a scroll view have none of their own but sit in the flipped scroll view */
 }
 static void paint_scene(ca_canvas *win)
 {
@@ -1054,7 +1054,7 @@ static void glass_walk(uint64_t id, double ox, double oy, double pbx, double pby
 	uint64_t sv_id = glass_sdf_id; float sv_k = glass_sdf_k;
 	if (l->cls == 'S') { glass_sdf_id = id; glass_sdf_k = l->sdf_smooth; }
 	if (l->gblur > 0) { gb = l->gblur; glass_gbr[0] = x; glass_gbr[1] = y; glass_gbr[2] = l->w; glass_gbr[3] = l->h; }
-	for (int i = 0; i < l->nsubs; i++) { layer_t *c = find(l->subs[i]); glass_walk(l->subs[i], x, y, l->dd[2], l->dd[3], (l->unk[2] & 0x800) != 0, l->h, H, out, max, n, depth + 1, gl, gb); if (c && c->gp) gl = c; if (c && c->gblur > 0) gb = c->gblur; }
+	for (int i = 0; i < l->nsubs; i++) { layer_t *c = find(l->subs[i]); glass_walk(l->subs[i], x, y, l->dd[2], l->dd[3], (depth > 0 && pflip) != ((l->unk[2] & 0x800) != 0), l->h, H, out, max, n, depth + 1, gl, gb); if (c && c->gp) gl = c; if (c && c->gblur > 0) gb = c->gblur; }
 	glass_sdf_id = sv_id; glass_sdf_k = sv_k;
 }
 /* the elements of one CASDFLayer become one shape when there are two or more (LayerNode::prepare_sublayers_if_needed, decompiled: try_inline_sdf_element_layer inlines only a
