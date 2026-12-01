@@ -781,14 +781,15 @@ int sls_menubar_owner_has_bar(uint32_t owner);
 __attribute__((weak)) int sls_menubar_owner_has_bar(uint32_t owner) { (void)owner; return 0; }	/* SkyLight/server/sls_menubar.c: the application gave its bar to the window server (SLSTransactionSetMenuBars) */
 uint32_t sls_menubar_window(void);
 __attribute__((weak)) uint32_t sls_menubar_window(void) { return 0; }	/* SkyLight/server/sls_menubar.c: the window "Menubar" */
-uint32_t ws_active_owner(ws_server *s) { return s->active_owner; }
 static void refresh_menubars(ws_server *s)
 {
 	window *k = s->key_win ? get(s, s->key_win) : NULL; if (k) { uint32_t o = key_owner(s, s->key_win); if (o) s->active_owner = o; }
-	if (s->active_owner && !sls_menubar_owner_has_bar(s->active_owner)) {
+	if (!s->active_owner || !sls_menubar_owner_has_bar(s->active_owner)) {
 		for (size_t i = 0; i < s->n; i++) if (s->win[i].level == -2147483603 && sls_menubar_owner_has_bar(s->win[i].owner)) { s->active_owner = s->win[i].owner; break; }
 	}
 }
+/* chosen again while the active owner has no bar: at login the Finder hands its bar over after the last key change, and the left of the bar stayed empty until a click */
+uint32_t ws_active_owner(ws_server *s) { if (!s->active_owner || !sls_menubar_owner_has_bar(s->active_owner)) refresh_menubars(s); return s->active_owner; }
 static uint32_t g_key_requester;
 static void set_key_window(ws_server *s, ws_wid id)
 {
