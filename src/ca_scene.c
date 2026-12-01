@@ -124,12 +124,26 @@ static void dump_img(uint64_t id, const img_t *im)
 		if ((f = fopen(p, "wb")) != NULL) { fprintf(f, "P5\n%d %d\n255\n", im->w, im->h); for (int y = 0; y < im->h; y++) for (int x = 0; x < im->w; x++) fputc(im->px[(size_t)y * im->stride + (size_t)x * 4 + 3], f); fclose(f); }
 	}
 }
+/* the Image record's format byte says in what order a 4 byte pixel is (measured with test/mac/layerorder.m: a CGImage with the alpha last, as AppKit's window buttons: 11; premultiplied first in the
+ * default order: 0; 32 bit little endian, BGRA: 1).  The compositors work on BGRA, so the others are turned here, once, as they arrive. */
+static void to_bgra(img_t *im, int order)
+{
+	if (im->bpp != 4 || order == 0) return;
+	for (int y = 0; y < im->h; y++) {
+		uint8_t *q = im->px + (size_t)y * im->stride;
+		for (int x = 0; x < im->w; x++, q += 4) {
+			uint8_t a = q[0], b = q[1], c = q[2], d = q[3];
+			if (order == 1) { q[0] = c; q[2] = a; }				/* RGBA -> BGRA */
+			else { q[0] = d; q[1] = c; q[2] = b; q[3] = a; }		/* ARGB -> BGRA */
+		}
+	}
+}
 static void setimg(uint64_t id, img_t *im) { dump_img(id, im); for (int i = 0; i < nIM; i++) if (IM[i].id == id) { free(IM[i].im.px); IM[i].im = *im; return; } if (nIM < MAXL) { IM[nIM].id = id; IM[nIM].im = *im; nIM++; } }
 static img_t *getimg(uint64_t id) { for (int i = 0; i < nIM; i++) if (IM[i].id == id) return &IM[i].im; return NULL; }
 
 /* ---- decoder ---- */
 struct shape { int nt, np; uint8_t *types; double *pts; float fill[5]; float stroke[5]; double lw; int rule, cap, join; int has_path; };	/* a CAShapeLayer (CA::Render::ShapeLayer 0x33 with a CA::Render::Path 0x26): the path elements (0 move 1 line 2 quad 3 cubic 4 close) and their points, the fill and stroke colours (5 floats like a layer's), the fill rule */
-typedef struct { int kind; uint64_t id; int attached; const uint8_t *inl; size_t inl_n; shape_t *pshape; grad_t *grad; int w, h, bpp, stride; uint64_t imgid; char cls; double vec[4]; int nvec; float tint[4]; int has_tint; int32_t shape[4]; int has_shape; int qcap; uint64_t bid; uint32_t bflags; int32_t bint[4]; int sdf_kind, sdf_merge; float sdf_smooth, sdf_gauss, sdf_off; uint8_t el_mode, el_op; uint32_t hostctx; } contents_t;	/* kind: 0 none, 1 image, 2 reference */
+typedef struct { int kind; uint64_t id; int attached; const uint8_t *inl; size_t inl_n; shape_t *pshape; grad_t *grad; int w, h, bpp, stride; uint64_t imgid; char cls; double vec[4]; int nvec; float tint[4]; int has_tint; int32_t shape[4]; int has_shape; int order; int qcap; uint64_t bid; uint32_t bflags; int32_t bint[4]; int sdf_kind, sdf_merge; float sdf_smooth, sdf_gauss, sdf_off; uint8_t el_mode, el_op; uint32_t hostctx; } contents_t;	/* kind: 0 none, 1 image, 2 reference */
 static int cur_ool_msg;			/* the file number of the message being read, or -1 */
 static int ool_desc[256], n_ool;		/* descriptor indexes of its out-of-line data */
 static int ool_taken;
@@ -354,6 +368,7 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 		if (u8(r)) { contents_t in; memset(&in, 0, sizeof in); skip_obj(r, depth + 1, &in); if (ct) { ct->kind = 1; ct->attached = in.attached; ct->inl = in.inl; ct->inl_n = in.inl_n; } }
 		else { uint64_t n = u64(r); if (n != 0xffffffffULL && n != ~0ULL) { const uint8_t *ip = raw(r, n); if (ct && ip) { ct->inl = ip; ct->inl_n = (size_t)n; } } else if (ct) { ct->kind = 1; ct->attached = 1; } }
 		texture_tail(r, flags_i);
+		if (ct) ct->order = fmt == 11 ? 1 : fmt == 0 && w ? 2 : 0;
 		if (ct) { ct->kind = 1; ct->w = (int)w; ct->h = (int)h; ct->bpp = !w ? 4 : fmt == 1 ? 4 : fmt == 18 ? 2 : (row0 < 2ull * w ? 1 : row0 < 4ull * w ? 2 : row0 < 8ull * w ? 4 : 8);	/* the format byte when it is known (1: BGRA8, the status items' and the magnifier's images; 18: grey + alpha, two bytes a pixel: the text of an NSTextField, 225 pixels in 512 row bytes, read as BGRA it showed twice 128 pixels apart), else the row bytes */ ct->has_tint = tt_has_tint; memcpy(ct->tint, tt_tint, 16); ct->has_shape = tt_has_shape; memcpy(ct->shape, tt_shape, 16); ct->stride = (int)row0;	/* the rows are padded (128 bytes for 33 BGRA pixels, 64 for 34 A8): the pixel size is told by how many row bytes a pixel has at least */ }
 		break; }
 	case 0x1f: { uint32_t hf = u32(r); uint32_t hc = u32(r); uint8_t hb = u8(r); if (getenv("CA_HOST_DEBUG")) fprintf(stderr, "ca_scene: LayerHost flags %#x context %u byte %u\n", hf, hc, hb); if (ct) { ct->cls = 'H'; ct->hostctx = hc; } break; }		/* LayerHost (CALayerHost): Object flags, the port of the message (no bytes), i32 the context id it shows, i8 */
@@ -452,7 +467,7 @@ static void do_layer(rd *r, int depth, uint64_t id)
 						memmove(px, px + hd[2], sz - hd[2]); sz -= hd[2];
 					}
 				}
-				if (im.h > 0 && sz >= (size_t)im.stride * (im.h - 1) + (size_t)im.w * im.bpp) setimg(ct.imgid, &im); else free(px);
+				if (im.h > 0 && sz >= (size_t)im.stride * (im.h - 1) + (size_t)im.w * im.bpp) { to_bgra(&im, ct.order); setimg(ct.imgid, &im); } else free(px);
 			}
 		} else if (ct.kind == 1 && ct.attached == 3 && cur_ool_msg >= 0) {		/* an image queue: its memory is the next memory-entry port; the side that has it mapped is asked to watch it */
 			uint8_t *px = NULL; size_t sz = 0; int desc = -1;
@@ -478,7 +493,7 @@ static void do_layer(rd *r, int depth, uint64_t id)
 					size_t last = sz - (size_t)im.stride * (ct.h - 1);
 					if (last % (size_t)ct.w == 0 && (last / ct.w == 1 || last / ct.w == 2 || last / ct.w == 4 || last / ct.w == 8)) im.bpp = (int)(last / ct.w);
 				}
-				if (ct.h > 0 && sz >= (size_t)im.stride * (ct.h - 1) + (size_t)ct.w * im.bpp) setimg(ct.imgid, &im); else free(px);
+				if (ct.h > 0 && sz >= (size_t)im.stride * (ct.h - 1) + (size_t)ct.w * im.bpp) { to_bgra(&im, ct.order); setimg(ct.imgid, &im); } else free(px);
 			}
 		} else if (ct.kind == 1 && ct.attached && cur_ool_msg >= 0 && ool_taken < n_ool) {
 			size_t sz = 0;
@@ -490,7 +505,7 @@ static void do_layer(rd *r, int depth, uint64_t id)
 					size_t last = sz - (size_t)im.stride * (ct.h - 1);
 					if (last % (size_t)ct.w == 0 && (last / ct.w == 1 || last / ct.w == 2 || last / ct.w == 4 || last / ct.w == 8)) im.bpp = (int)(last / ct.w);
 				}
-				if (ct.h > 0 && sz >= (size_t)im.stride * (ct.h - 1) + (size_t)ct.w * im.bpp) setimg(ct.imgid, &im); else free(px);       /* the last row is not padded: 29 * 192 + 168 = 5736 bytes for 42 x 30 */
+				if (ct.h > 0 && sz >= (size_t)im.stride * (ct.h - 1) + (size_t)ct.w * im.bpp) { to_bgra(&im, ct.order); setimg(ct.imgid, &im); } else free(px);       /* the last row is not padded: 29 * 192 + 168 = 5736 bytes for 42 x 30 */
 			}
 		}
 	}
