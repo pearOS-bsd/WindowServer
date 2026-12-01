@@ -787,6 +787,45 @@ static void box_px(const img_t *im, int i, int j, int iw, int ih, double *r, dou
 	if (sw <= 0) { *r = *g = *b = *a = 0; return; }
 	*r = sr / sw / 255; *g = sg / sw / 255; *b = sb / sw / 255; *a = sa / sw / 255;
 }
+/* Trilinear filtering as the render server of the Mac does it for a layer whose minificationFilter is trilinear (the Dock's): a pyramid of 2 x 2 means of the premultiplied image, the level
+ * chosen by the ratio source : shown (log2, the two levels around it blended), each level sampled bilinearly.  A box filter of the exact area (box_px) is sharper than that and left the
+ * hard 1 pixel edges of the Dock's icons (Apple's art has no anti-aliasing at its edge) looking jagged.  Magnified, level 0 is sampled bilinearly. */
+typedef struct { int n, w[12], h[12]; float *p[12]; } mips_t;
+static void mips_build(const img_t *im, mips_t *m, int levels)
+{
+	memset(m, 0, sizeof *m); if (levels > 12) levels = 12;
+	m->w[0] = im->w; m->h[0] = im->h; m->p[0] = malloc((size_t)im->w * im->h * 4 * sizeof(float)); m->n = 1;
+	if (!m->p[0]) { m->n = 0; return; }
+	for (int y = 0; y < im->h; y++) for (int x = 0; x < im->w; x++) { const uint8_t *q = im->px + (size_t)y * im->stride + (size_t)x * 4; float *d = m->p[0] + ((size_t)y * im->w + x) * 4; d[0] = q[2] / 255.f; d[1] = q[1] / 255.f; d[2] = q[0] / 255.f; d[3] = q[3] / 255.f; }
+	for (int l = 1; l < levels; l++) {
+		int pw = m->w[l - 1], ph = m->h[l - 1], w = (pw + 1) / 2, h = (ph + 1) / 2; if (pw < 2 && ph < 2) break;
+		float *d = malloc((size_t)w * h * 4 * sizeof(float)); if (!d) break;
+		for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+			float acc[4] = { 0, 0, 0, 0 }; int c = 0;
+			for (int dy = 0; dy < 2; dy++) for (int dx = 0; dx < 2; dx++) { int sx = 2 * x + dx, sy = 2 * y + dy; if (sx >= pw || sy >= ph) continue; const float *q = m->p[l - 1] + ((size_t)sy * pw + sx) * 4; for (int k = 0; k < 4; k++) acc[k] += q[k]; c++; }
+			for (int k = 0; k < 4; k++) d[((size_t)y * w + x) * 4 + k] = acc[k] / c;
+		}
+		m->w[l] = w; m->h[l] = h; m->p[l] = d; m->n = l + 1;
+	}
+}
+static void mips_free(mips_t *m) { for (int l = 0; l < m->n; l++) free(m->p[l]); m->n = 0; }
+static void mip_bilinear(const mips_t *m, int l, double u, double v, double out[4])
+{
+	int w = m->w[l], h = m->h[l]; double x = u * w - 0.5, y = v * h - 0.5; int x0 = (int)floor(x), y0 = (int)floor(y); double fx = x - x0, fy = y - y0;
+	int xs[2] = { x0 < 0 ? 0 : x0 >= w ? w - 1 : x0, x0 + 1 < 0 ? 0 : x0 + 1 >= w ? w - 1 : x0 + 1 }, ys[2] = { y0 < 0 ? 0 : y0 >= h ? h - 1 : y0, y0 + 1 < 0 ? 0 : y0 + 1 >= h ? h - 1 : y0 + 1 };
+	for (int k = 0; k < 4; k++) {
+		const float *p = m->p[l]; double a = p[((size_t)ys[0] * w + xs[0]) * 4 + k] * (1 - fx) + p[((size_t)ys[0] * w + xs[1]) * 4 + k] * fx, b = p[((size_t)ys[1] * w + xs[0]) * 4 + k] * (1 - fx) + p[((size_t)ys[1] * w + xs[1]) * 4 + k] * fx;
+		out[k] = a * (1 - fy) + b * fy;
+	}
+}
+/* the pixel (i, j) of an image of w x h shown iw x ih, r g b a premultiplied, 0..1 */
+static void mip_px(const mips_t *m, int i, int j, int iw, int ih, double out[4])
+{
+	double ratio = fmax((double)m->w[0] / iw, (double)m->h[0] / ih), lod = ratio > 1 ? log2(ratio) : 0, u = (i + 0.5) / iw, v = (j + 0.5) / ih; int l = (int)floor(lod);
+	if (l > m->n - 2) l = m->n - 2; if (l < 0) l = 0; double t = lod - l; if (t > 1) t = 1;
+	mip_bilinear(m, l, u, v, out);
+	if (t > 0 && l + 1 < m->n) { double o2[4]; mip_bilinear(m, l + 1, u, v, o2); for (int k = 0; k < 4; k++) out[k] = out[k] * (1 - t) + o2[k] * t; }
+}
 static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth, int pflip, double ph);
 static void paint_layer(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth) { paint_layer_f(win, id, ox, oy, pbx, pby, op, depth, 0, 0); }
 static uint8_t *split_under; static int split_ustride, split_done;	/* ca_paint_root_split: the canvas so far moves there at the first glass backdrop */
@@ -880,10 +919,13 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 		if (im && im->bpp == 1 && getenv("CA_PAINT_DEBUG")) fprintf(stderr, "ca_scene: mask layer %llx %dx%d col %g %g %g %g %g any %d ext_cls %c\n", (unsigned long long)id, im->w, im->h, l->col[0], l->col[1], l->col[2], l->col[3], l->col[4], l->any_col, l->cls ? l->cls : '-');
 		if (im && l->has_ccenter && getenv("CA_PAINT_DEBUG")) fprintf(stderr, "ca_scene: contentsCenter of layer %llx img %dx%d: %g %g %g %g\n", (unsigned long long)id, im->w, im->h, l->ccenter[0], l->ccenter[1], l->ccenter[2], l->ccenter[3]);
 		if (im && l->has_rects && getenv("CA_PAINT_DEBUG")) fprintf(stderr, "ca_scene: rects of layer %llx img %dx%d: A %g %g %g %g  B %g %g %g %g\n", (unsigned long long)id, im->w, im->h, l->rectA[0], l->rectA[1], l->rectA[2], l->rectA[3], l->rectB[0], l->rectB[1], l->rectB[2], l->rectB[3]);
-		if (im && im->w > 0 && im->h > 0)
+		if (im && im->w > 0 && im->h > 0) {
+			mips_t mp; int use_mip = im->bpp == 4 && !l->has_ccenter && iw > 0 && ih > 0 && (im->w != iw || im->h != ih) && (long)im->w * im->h <= (1L << 20);
+			if (use_mip) { int lv = 2; for (double rr = fmax((double)im->w / iw, (double)im->h / ih); rr >= 2 && lv < 12; rr /= 2) lv++; mips_build(im, &mp, lv); if (mp.n == 0) use_mip = 0; }
 			for (int j = 0; j < ih; j++) for (int i = 0; i < iw; i++) {
 				int sx = (int)((i + 0.5) * im->w / iw), sy = (int)((j + 0.5) * im->h / ih), r, g, b, al;
-				if (im->bpp == 4 && !l->has_ccenter && (im->w > iw || im->h > ih)) {		/* shown smaller than it is: averaged, not sampled */
+				if (use_mip) { double o[4]; mip_px(&mp, i, j, iw, ih, o); blend_pm(win, bx + i, by + j, o[0] * op2, o[1] * op2, o[2] * op2, o[3] * op2); continue; }
+				if (im->bpp == 4 && !l->has_ccenter && (im->w > iw || im->h > ih)) {		/* a large image shown smaller: averaged, not sampled */
 					double fr, fg, fb, fa; box_px(im, i, j, iw, ih, &fr, &fg, &fb, &fa); blend_pm(win, bx + i, by + j, fr * op2, fg * op2, fb * op2, fa * op2); continue;
 				}
 				if (im->bpp == 1 && !l->has_ccenter && (im->w > iw || im->h > ih) && im->w <= iw + 40 && im->h <= ih + 40) { sx = i; sy = j; }	/* an alpha-only text image is larger than its layer (the buffer of CoreAnimation is padded: 64 wide for a 48 wide line): drawn at its own size from the top left, clipped to the layer, not squeezed into it */
@@ -915,6 +957,8 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 				}
 				blend(win, bx + i, by + j, r, g, b, (int)(al * op2));
 			}
+			if (use_mip) mips_free(&mp);
+		}
 	}
 	if (l->hostctx && op2 > 0) {		/* a CALayerHost: the root layer of the hosted context, at this layer's origin */
 		struct scene *sv = S; uint32_t hc = l->hostctx;
