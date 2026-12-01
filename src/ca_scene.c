@@ -790,13 +790,18 @@ static void box_px(const img_t *im, int i, int j, int iw, int ih, double *r, dou
 /* Trilinear filtering as the render server of the Mac does it for a layer whose minificationFilter is trilinear (the Dock's): a pyramid of 2 x 2 means of the premultiplied image, the level
  * chosen by the ratio source : shown (log2, the two levels around it blended), each level sampled bilinearly.  A box filter of the exact area (box_px) is sharper than that and left the
  * hard 1 pixel edges of the Dock's icons (Apple's art has no anti-aliasing at its edge) looking jagged.  Magnified, level 0 is sampled bilinearly. */
+static void px_f(const img_t *im, int x, int y, float d[4])
+{
+	if (im->bpp == 8) { const uint16_t *q = (const uint16_t *)(im->px + (size_t)y * im->stride) + (size_t)x * 4; for (int k = 0; k < 4; k++) { float v = half(q[k]); d[k] = v != v ? 0 : v < 0 ? 0 : v > 1 ? 1 : v; } }
+	else { const uint8_t *q = im->px + (size_t)y * im->stride + (size_t)x * 4; d[0] = q[2] / 255.f; d[1] = q[1] / 255.f; d[2] = q[0] / 255.f; d[3] = q[3] / 255.f; }
+}
 typedef struct { int n, w[12], h[12]; float *p[12]; } mips_t;
 static void mips_build(const img_t *im, mips_t *m, int levels)
 {
 	memset(m, 0, sizeof *m); if (levels > 12) levels = 12;
 	m->w[0] = im->w; m->h[0] = im->h; m->p[0] = malloc((size_t)im->w * im->h * 4 * sizeof(float)); m->n = 1;
 	if (!m->p[0]) { m->n = 0; return; }
-	for (int y = 0; y < im->h; y++) for (int x = 0; x < im->w; x++) { const uint8_t *q = im->px + (size_t)y * im->stride + (size_t)x * 4; float *d = m->p[0] + ((size_t)y * im->w + x) * 4; d[0] = q[2] / 255.f; d[1] = q[1] / 255.f; d[2] = q[0] / 255.f; d[3] = q[3] / 255.f; }
+	for (int y = 0; y < im->h; y++) for (int x = 0; x < im->w; x++) px_f(im, x, y, m->p[0] + ((size_t)y * im->w + x) * 4);
 	for (int l = 1; l < levels; l++) {
 		int pw = m->w[l - 1], ph = m->h[l - 1], w = (pw + 1) / 2, h = (ph + 1) / 2; if (pw < 2 && ph < 2) break;
 		float *d = malloc((size_t)w * h * 4 * sizeof(float)); if (!d) break;
@@ -825,6 +830,28 @@ static void mip_px(const mips_t *m, int i, int j, int iw, int ih, double out[4])
 	if (l > m->n - 2) l = m->n - 2; if (l < 0) l = 0; double t = lod - l; if (t > 1) t = 1;
 	mip_bilinear(m, l, u, v, out);
 	if (t > 0 && l + 1 < m->n) { double o2[4]; mip_bilinear(m, l + 1, u, v, o2); for (int k = 0; k < 4; k++) out[k] = out[k] * (1 - t) + o2[k] * t; }
+}
+/* Lanczos-3 minification, what the real Dock asks of the render server for its icon layers (read from the Mac VM with lldb: minificationFilter "lanczos", a 128 x 128 image shown 46 x 46):
+ * separable, on the premultiplied image, the kernel stretched by the ratio source : shown; returns dw x dh x 4 floats (r g b a premultiplied, clamped to 0 <= colour <= alpha <= 1), or NULL. */
+static double lz_kernel(double t) { t = fabs(t); if (t >= 3) return 0; if (t < 1e-9) return 1; double a = M_PI * t; return 3 * sin(a) * sin(a / 3) / (a * a); }
+static float *lanczos_resize(const img_t *im, int dw, int dh)
+{
+	int sw = im->w, sh = im->h; float *src = malloc((size_t)sw * sh * 4 * sizeof(float)), *tmp = malloc((size_t)dw * sh * 4 * sizeof(float)), *out = malloc((size_t)dw * dh * 4 * sizeof(float));
+	if (!src || !tmp || !out) { free(src); free(tmp); free(out); return NULL; }
+	for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) px_f(im, x, y, src + ((size_t)y * sw + x) * 4);
+	double rx = (double)sw / dw, sx = rx > 1 ? rx : 1, ry = (double)sh / dh, sy = ry > 1 ? ry : 1;
+	for (int y = 0; y < sh; y++) for (int i = 0; i < dw; i++) {
+		double c = (i + 0.5) * rx, acc[4] = { 0, 0, 0, 0 }, wt = 0; int x0 = (int)floor(c - 3 * sx), x1 = (int)ceil(c + 3 * sx);
+		for (int x = x0; x <= x1; x++) { double w = lz_kernel((x + 0.5 - c) / sx); if (w == 0) continue; int xx = x < 0 ? 0 : x >= sw ? sw - 1 : x; const float *q = src + ((size_t)y * sw + xx) * 4; for (int k = 0; k < 4; k++) acc[k] += w * q[k]; wt += w; }
+		for (int k = 0; k < 4; k++) tmp[((size_t)y * dw + i) * 4 + k] = (float)(acc[k] / wt);
+	}
+	for (int j = 0; j < dh; j++) for (int i = 0; i < dw; i++) {
+		double c = (j + 0.5) * ry, acc[4] = { 0, 0, 0, 0 }, wt = 0; int y0 = (int)floor(c - 3 * sy), y1 = (int)ceil(c + 3 * sy);
+		for (int y = y0; y <= y1; y++) { double w = lz_kernel((y + 0.5 - c) / sy); if (w == 0) continue; int yy = y < 0 ? 0 : y >= sh ? sh - 1 : y; const float *q = tmp + ((size_t)yy * dw + i) * 4; for (int k = 0; k < 4; k++) acc[k] += w * q[k]; wt += w; }
+		float *o = out + ((size_t)j * dw + i) * 4; double a = acc[3] / wt; a = a < 0 ? 0 : a > 1 ? 1 : a; o[3] = (float)a;
+		for (int k = 0; k < 3; k++) { double v = acc[k] / wt; o[k] = (float)(v < 0 ? 0 : v > a ? a : v); }
+	}
+	free(src); free(tmp); return out;
 }
 static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth, int pflip, double ph);
 static void paint_layer(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth) { paint_layer_f(win, id, ox, oy, pbx, pby, op, depth, 0, 0); }
@@ -920,11 +947,12 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 		if (im && l->has_ccenter && getenv("CA_PAINT_DEBUG")) fprintf(stderr, "ca_scene: contentsCenter of layer %llx img %dx%d: %g %g %g %g\n", (unsigned long long)id, im->w, im->h, l->ccenter[0], l->ccenter[1], l->ccenter[2], l->ccenter[3]);
 		if (im && l->has_rects && getenv("CA_PAINT_DEBUG")) fprintf(stderr, "ca_scene: rects of layer %llx img %dx%d: A %g %g %g %g  B %g %g %g %g\n", (unsigned long long)id, im->w, im->h, l->rectA[0], l->rectA[1], l->rectA[2], l->rectA[3], l->rectB[0], l->rectB[1], l->rectB[2], l->rectB[3]);
 		if (im && im->w > 0 && im->h > 0) {
-			mips_t mp; int use_mip = im->bpp == 4 && !l->has_ccenter && iw > 0 && ih > 0 && (im->w != iw || im->h != ih) && (long)im->w * im->h <= (1L << 20);
-			if (use_mip) { int lv = 2; for (double rr = fmax((double)im->w / iw, (double)im->h / ih); rr >= 2 && lv < 12; rr /= 2) lv++; mips_build(im, &mp, lv); if (mp.n == 0) use_mip = 0; }
+			mips_t mp; float *lz = NULL; int use_mip = (im->bpp == 4 || im->bpp == 8) && !l->has_ccenter && iw > 0 && ih > 0 && (im->w != iw || im->h != ih) && (long)im->w * im->h <= (1L << 20);
+			if (use_mip && (im->w > iw || im->h > ih)) { lz = lanczos_resize(im, iw, ih); if (!lz) use_mip = 0; }		/* shown smaller: Lanczos */
+			else if (use_mip) { mips_build(im, &mp, 2); if (mp.n == 0) use_mip = 0; }									/* shown larger: bilinear */
 			for (int j = 0; j < ih; j++) for (int i = 0; i < iw; i++) {
 				int sx = (int)((i + 0.5) * im->w / iw), sy = (int)((j + 0.5) * im->h / ih), r, g, b, al;
-				if (use_mip) { double o[4]; mip_px(&mp, i, j, iw, ih, o); blend_pm(win, bx + i, by + j, o[0] * op2, o[1] * op2, o[2] * op2, o[3] * op2); continue; }
+				if (use_mip) { double o[4]; if (lz) { const float *q = lz + ((size_t)j * iw + i) * 4; for (int k = 0; k < 4; k++) o[k] = q[k]; } else mip_px(&mp, i, j, iw, ih, o); blend_pm(win, bx + i, by + j, o[0] * op2, o[1] * op2, o[2] * op2, o[3] * op2); continue; }
 				if (im->bpp == 4 && !l->has_ccenter && (im->w > iw || im->h > ih)) {		/* a large image shown smaller: averaged, not sampled */
 					double fr, fg, fb, fa; box_px(im, i, j, iw, ih, &fr, &fg, &fb, &fa); blend_pm(win, bx + i, by + j, fr * op2, fg * op2, fb * op2, fa * op2); continue;
 				}
@@ -957,7 +985,7 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 				}
 				blend(win, bx + i, by + j, r, g, b, (int)(al * op2));
 			}
-			if (use_mip) mips_free(&mp);
+			if (lz) free(lz); else if (use_mip) mips_free(&mp);
 		}
 	}
 	if (l->hostctx && op2 > 0) {		/* a CALayerHost: the root layer of the hosted context, at this layer's origin */
