@@ -780,7 +780,6 @@ int main(void)
 		uint8_t q[0x40]; memset(q, 0, sizeof q);
 		w32(lm, 0x28, 0); w32(lm, 0x34, 0); CHECK(rc(fd, lm, 0x38) == 0);                                                                    /* an empty region releases */
 		memset(q, 0, sizeof q); hdr(q, 0x24, 30545, 0); w32(q, 0x20, 2); CHECK(rc(fd, q, 0x24) == 0);
-		memset(q, 0, sizeof q); hdr(q, 0x28, 30548, 0); w32(q, 0x20, 1); CHECK(rc(fd, q, 0x28) == 0);
 		memset(q, 0, sizeof q); hdr(q, 0x40, 30458, 0); CHECK(rc(fd, q, 0x40) == 0);
 		memset(q, 0, sizeof q); hdr(q, 0x28, 30476, 0); CHECK(rc(fd, q, 0x28) == 0);
 		memset(q, 0, sizeof q); hdr(q, 0x24, 30127, 0); CHECK(rc(fd, q, 0x24) == 0);
@@ -1207,7 +1206,9 @@ int main(void)
 		memset(m, 0, sizeof m); hdr(m, 0x24, 30452, 0); w32(m, 0x20, 0x7fffff); CHECK(rc(fd, m, 0x24) == 1000);
 		ws_win tw; CHECK(ws_win_create(c, (ws_rect){ 5, 5, 30, 30 }, 0, &tw) == 0); w32(m, 0x20, tw.id); CHECK(rc(fd, m, 0x24) == 0);
 		hdr(m, 0x24, 30638, 0); CHECK(rc(fd, m, 0x24) == 1000); hdr(m, 0x24, 30645, 0); w32(m, 0x20, tw.id); CHECK(rc(fd, m, 0x24) == 1002); w32(m, 0x20, 0x7fffff); CHECK(rc(fd, m, 0x24) == 1001);
-		for (int k = 0; k < 2; k++) { int id = k ? 30549 : 30489; uint32_t one = 1; memset(m, 0, sizeof m); hdr(m, 0x38, id, 1); memcpy(m + 0x18, &one, 4); m[0x27] = 1; CHECK(rc(fd, m, 0x38) == 1000); w32(m, 0x34, 4); CHECK(rc(fd, m, 0x38) == -300); }
+		for (int k = 0; k < 2; k++) { int id = k ? 30548 /* UpdateAssessmentMode */ : 30489 /* ScreenTimeSuppressWindows */; uint32_t one = 1; memset(m, 0, sizeof m); hdr(m, 0x38, id, 1); memcpy(m + 0x18, &one, 4); m[0x27] = 1; CHECK(rc(fd, m, 0x38) == 1000); w32(m, 0x34, 4); CHECK(rc(fd, m, 0x38) == -300); }
+		/* ResignActiveAppearanceWhileActive (30549): size 0x18; 1010 for a connection that is not in front, else success */
+		memset(m, 0, sizeof m); hdr(m, 0x18, 30549, 0); { int r = rc(fd, m, 0x18); CHECK(r == 0 || r == 0x3f2); } hdr(m, 0x24, 30549, 0); CHECK(rc(fd, m, 0x24) == -304);
 	}
 	{ /* second batch of small routines (decompiled): sls_batch2.c */
 		uint8_t m[0x200], rep[0x100]; uint32_t one = 1; int gn;
