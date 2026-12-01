@@ -766,6 +766,27 @@ stroke:
 		}
 	}
 }
+/* One pixel of a premultiplied BGRA8 image shown smaller than it is: the mean of the source pixels under it (exact area weights; a footprint beyond 4 pixels is cut to 4 around its centre, to keep
+ * the cost down), r, g, b, a in 0..1, colours premultiplied.  The compositor of the Mac minifies with mipmaps (trilinear): taking the nearest source pixel (what the loop below does) made the
+ * 128 px icons of the Dock look jagged at 46 to 58 px. */
+static void box_px(const img_t *im, int i, int j, int iw, int ih, double *r, double *g, double *b, double *a)
+{
+	double fx = (double)im->w / iw, fy = (double)im->h / ih, x0 = i * fx, x1 = x0 + fx, y0 = j * fy, y1 = y0 + fy, sr = 0, sg = 0, sb = 0, sa = 0, sw = 0;
+	if (fx > 4) { double c = (x0 + x1) / 2; x0 = c - 2; x1 = c + 2; }
+	if (fy > 4) { double c = (y0 + y1) / 2; y0 = c - 2; y1 = c + 2; }
+	for (int y = (int)floor(y0); y < y1; y++) {
+		double wy = fmin(y + 1, y1) - fmax(y, y0); if (wy <= 0) continue;
+		int yy = y < 0 ? 0 : y >= im->h ? im->h - 1 : y;
+		for (int x = (int)floor(x0); x < x1; x++) {
+			double w = wy * (fmin(x + 1, x1) - fmax(x, x0)); if (w <= 0) continue;
+			int xx = x < 0 ? 0 : x >= im->w ? im->w - 1 : x;
+			const uint8_t *p = im->px + (size_t)yy * im->stride + (size_t)xx * 4;
+			sb += w * p[0]; sg += w * p[1]; sr += w * p[2]; sa += w * p[3]; sw += w;
+		}
+	}
+	if (sw <= 0) { *r = *g = *b = *a = 0; return; }
+	*r = sr / sw / 255; *g = sg / sw / 255; *b = sb / sw / 255; *a = sa / sw / 255;
+}
 static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth, int pflip, double ph);
 static void paint_layer(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth) { paint_layer_f(win, id, ox, oy, pbx, pby, op, depth, 0, 0); }
 static uint8_t *split_under; static int split_ustride, split_done;	/* ca_paint_root_split: the canvas so far moves there at the first glass backdrop */
@@ -862,6 +883,9 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 		if (im && im->w > 0 && im->h > 0)
 			for (int j = 0; j < ih; j++) for (int i = 0; i < iw; i++) {
 				int sx = (int)((i + 0.5) * im->w / iw), sy = (int)((j + 0.5) * im->h / ih), r, g, b, al;
+				if (im->bpp == 4 && !l->has_ccenter && (im->w > iw || im->h > ih)) {		/* shown smaller than it is: averaged, not sampled */
+					double fr, fg, fb, fa; box_px(im, i, j, iw, ih, &fr, &fg, &fb, &fa); blend_pm(win, bx + i, by + j, fr * op2, fg * op2, fb * op2, fa * op2); continue;
+				}
 				if (im->bpp == 1 && !l->has_ccenter && (im->w > iw || im->h > ih) && im->w <= iw + 40 && im->h <= ih + 40) { sx = i; sy = j; }	/* an alpha-only text image is larger than its layer (the buffer of CoreAnimation is padded: 64 wide for a 48 wide line): drawn at its own size from the top left, clipped to the layer, not squeezed into it */
 				if (l->has_ccenter && (l->ccenter[0] > 0 || l->ccenter[1] > 0 || l->ccenter[2] < 1 || l->ccenter[3] < 1) && l->ccenter[2] > l->ccenter[0] && l->ccenter[3] > l->ccenter[1]) {		/* 9-slice: the corners keep their size, the centre of the image stretches */
 					double sc = im->h > ih ? (double)((im->h + ih - 1) / ih) : 1.0, cx0 = l->ccenter[0] * im->w, cw_ = (l->ccenter[2] - l->ccenter[0]) * im->w, cy0 = l->ccenter[1] * im->h, ch_ = (l->ccenter[3] - l->ccenter[1]) * im->h;	/* the vector of the 27 x 27 button image is 0.444 0.444 0.556 0.556: (x0, y0, x1, y1) */
