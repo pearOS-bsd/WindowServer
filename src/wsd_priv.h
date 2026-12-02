@@ -102,6 +102,7 @@ int wsd_ca_accept(int ls);                                                   /* 
 int wsd_ca_client(int fd);
 struct ws_server;
 int wsd_ca_read(int fd, ws_server *srv, int sw, int sh);                     /* -1: the client went away */
+int wsd_pid_gone(int pid);                                                     /* the process is gone, or killed and not waited for yet (a zombie passes kill(pid, 0)) */
 void wsd_ca_client_closed(ws_server *srv, int pid);                          /* the connection of a client closed: when its process is gone too, its render windows and layers go at once */
 int wsd_ca_reap(ws_server *srv);                                               /* drops the render windows of clients whose process is gone (about once a second) */
 void wsd_bind_layer_ctx(uint32_t wid, uint32_t ctx);                          /* src/sls_window.c: bind a CA context to a window (CreateWindow carries the context id) */

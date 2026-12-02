@@ -160,6 +160,30 @@ static cursor_entry *cursor_find(uint32_t owner, const char *name)
 }
 static void cursor_free(cursor_entry *e) { free(e->px); memset(e, 0, sizeof *e); }
 static void cursors_owner_cleanup(uint32_t owner) { for (int i = 0; i < MAXCURSORS; i++) if (cursors[i].used && !cursors[i].global && cursors[i].owner == owner) cursor_free(&cursors[i]); }
+/* a connection that closed, or whose process is gone: everything it owns goes (buffers, surfaces, windows, cursors, its render scene) */
+static void drop_conn(ws_server *srv_, conn *c, int cals_)
+{
+	int fd = c->fd;
+	owner_cleanup(c->id);                                   /* its buffers and surfaces go too */
+	ws_release_owner(srv_, c->id);                          /* a client going away takes its windows with it */
+	if (c->efd >= 0) close(c->efd);
+	if (fd >= 0) close(fd);
+	c->fd = -1; c->efd = -1;
+	if (cals_ >= 0 && c->mach) { int cp = c->cpid ? c->cpid : c->pid; if (cp > 0 && !wsd_conn_by_client_pid(cp)) wsd_ca_client_closed(srv_, cp); }	/* a client that was killed: its render windows and layers go now */
+}
+/* a client that was killed with SIGKILL and not waited for is a zombie: its socket (through wsbridge, a process of its own) stays open and kill(pid, 0) succeeds, so its windows stayed on the screen for as long as
+ * its parent did not wait (the ghost windows of the e2e tests).  Once a second the connections of processes that are gone or zombies are closed here. */
+static int reap_dead_conns(ws_server *srv_, int cals_)
+{
+	int any = 0;
+	for (int i = 0; i < MAXCONN; i++) {
+		conn *c = &conns[i];
+		if (c->fd < 0 || !c->mach || c->cpid <= 0 || !wsd_pid_gone(c->cpid)) continue;
+		fprintf(stderr, "WindowServer: the client %d (connection %u) is gone: its windows are released\n", c->cpid, c->id);
+		drop_conn(srv_, c, cals_); any = 1;
+	}
+	return any;
+}
 
 /* the cursor image the screen shows: the first frame, scaled to its size in points, hotspot converted from pixels to points */
 static void cursor_apply(const cursor_entry *e)
@@ -1701,6 +1725,7 @@ int main(int argc, char **argv)
 		{ static struct timespec one_s = { 1, 0 }; if (cals >= 0 && (!to || to->tv_sec >= 1)) to = &one_s; }	/* the render clients are looked at once a second */
 		int n = kevent(kq, NULL, 0, out, 16, to);
 		wsd_env_poll();
+		{ static time_t last_dead; time_t nowd = time(NULL); if (nowd != last_dead) { last_dead = nowd; if (reap_dead_conns(srv, cals)) dirty = 1; } }	/* connections of clients that were killed: their windows go (wsbridge sees only a process that no longer exists, not a zombie) */
 		if (cals >= 0) { static time_t last_reap; time_t nowr = time(NULL); if (nowr != last_reap) { last_reap = nowr; if (wsd_ca_reap(srv)) dirty = 1; } }	/* render clients that are gone lose their windows */
 		{ static uid_t seen = (uid_t)-2; sess_refresh(); uid_t now_c = fus_active ? console_uid : (uid_t)-3; if (now_c != seen) { seen = now_c; ws_server_invalidate(srv); dirty = 1; } }
 		if (n < 0) { if (errno == EINTR) continue; perror("WindowServer: kevent"); break; }
@@ -1755,14 +1780,7 @@ int main(int argc, char **argv)
 			if (!c) continue;
 			int fds[WS_IPC_MAX_FDS], nfds = 0;
 			ssize_t len = ws_ipc_recv(fd, rbuf, sizeof rbuf, fds, &nfds);
-			if (len <= 0 || dispatch(c, rbuf, (size_t)len, fds, nfds) < 0) {
-				owner_cleanup(c->id);                                   /* its buffers and surfaces go too */
-				ws_release_owner(srv, c->id);                           /* a client going away takes its windows with it */
-				dirty = 1;
-				if (c->efd >= 0) close(c->efd);
-				close(fd); c->fd = -1; c->efd = -1;
-				if (cals >= 0 && c->mach) { int cp = c->cpid ? c->cpid : c->pid; if (cp > 0 && !wsd_conn_by_client_pid(cp)) wsd_ca_client_closed(srv, cp); }	/* a client that was killed: its render windows and layers go now (a zombie still passes kill(pid, 0)) */
-			}
+			if (len <= 0 || dispatch(c, rbuf, (size_t)len, fds, nfds) < 0) { drop_conn(srv, c, cals); dirty = 1; }
 		}
 		{ int pcx, pcy; ws_cursor_pos(srv, &pcx, &pcy); sls_scoreboard_set_cursor(pcx, pcy); sls_scoreboard_set_input(ws_server_buttons(srv), ws_server_modifier_flags(srv)); }   /* the cursor, the buttons and the modifiers in the event scoreboard that SkyLight clients read */
 		sls_menubar_refresh(w, h);                                                 /* the bar of the active application (it may have changed with the key window) */
