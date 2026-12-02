@@ -1,0 +1,129 @@
+NSViewBackingLayer view=FCListContent viewFlipped=0 frame={{0, 28}, {720, 436}} bounds={{0, 0}, {720, 436}} position={0, 28} gf=0 mtb=0 hidden=0
+  NSViewBackingLayer view=NSScrollView viewFlipped=1 frame={{0, 0}, {720, 436}} bounds={{0, 0}, {720, 436}} position={0, 0} gf=1 mtb=0 hidden=0
+    NSViewBackingLayer view=NSVisualEffectView viewFlipped=0 frame={{0, 0}, {720, 436}} bounds={{0, 0}, {720, 436}} position={0, 0} gf=1 mtb=0 hidden=0
+      CALayer frame={{0, 0}, {720, 436}} bounds={{0, 0}, {720, 436}} position={0, 0} gf=0 mtb=1 hidden=0
+        CALayer frame={{0, 0}, {720, 436}} bounds={{0, 0}, {720, 436}} position={0, 0} gf=0 mtb=1 hidden=0
+    NSViewBackingLayer view=NSClipView viewFlipped=1 frame={{0, 0}, {705, 436}} bounds={{0, -28}, {705, 436}} position={0, 0} gf=0 mtb=1 hidden=0
+      NSViewBackingLayer view=NSTableView viewFlipped=1 frame={{0, 0}, {793, 408}} bounds={{0, 0}, {793, 408}} position={0, 0} gf=0 mtb=0 hidden=0
+        NSViewBackingLayer view=NSTableRowView viewFlipped=1 frame={{0, 5}, {793, 24}} bounds={{0, 0}, {793, 24}} position={0, 5} gf=0 mtb=1 hidden=0
+          CALayer frame={{0, 0}, {793, 24}} bounds={{0, 0}, {793, 24}} position={396.5, 12} gf=0 mtb=0 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{16, 0}, {280, 24}} bounds={{0, 0}, {280, 24}} position={16, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSImageView viewFlipped=0 frame={{6, 4}, {16, 16}} bounds={{0, 0}, {16, 16}} position={6, 4} gf=0 mtb=0 hidden=0
+              NSViewBackingLayer view=_NSImageViewSimpleImageView viewFlipped=0 frame={{0, 0}, {0, 0}} bounds={{0, 0}, {0, 0}} position={0, 0} gf=0 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{28, 3}, {248, 18}} bounds={{0, 0}, {248, 18}} position={28, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {248, 18}} bounds={{0, 0}, {248, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{-12, -3}, {115, 24}} bounds={{-12, -3}, {115, 24}} position={45.5, 9} gf=0 mtb=1 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{313, 0}, {180, 24}} bounds={{0, 0}, {180, 24}} position={313, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{2, 3}, {176, 18}} bounds={{0, 0}, {176, 18}} position={2, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {176, 18}} bounds={{0, 0}, {176, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{-12, -3}, {144, 24}} bounds={{-12, -3}, {144, 24}} position={60, 9} gf=0 mtb=1 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{510, 0}, {90, 24}} bounds={{0, 0}, {90, 24}} position={510, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{2, 3}, {86, 18}} bounds={{0, 0}, {86, 18}} position={2, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {86, 18}} bounds={{0, 0}, {86, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{25, -3}, {90, 24}} bounds={{25, -3}, {90, 24}} position={70, 9} gf=0 mtb=1 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{617, 0}, {160, 24}} bounds={{0, 0}, {160, 24}} position={617, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{2, 3}, {156, 18}} bounds={{0, 0}, {156, 18}} position={2, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {156, 18}} bounds={{0, 0}, {156, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{-12, -3}, {98, 24}} bounds={{-12, -3}, {98, 24}} position={37, 9} gf=0 mtb=1 hidden=0
+        NSViewBackingLayer view=NSTableRowView viewFlipped=1 frame={{0, 29}, {793, 24}} bounds={{0, 0}, {793, 24}} position={0, 29} gf=0 mtb=1 hidden=0
+          CALayer frame={{0, 0}, {793, 24}} bounds={{0, 0}, {793, 24}} position={396.5, 12} gf=0 mtb=0 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{16, 0}, {280, 24}} bounds={{0, 0}, {280, 24}} position={16, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSImageView viewFlipped=0 frame={{6, 4}, {16, 16}} bounds={{0, 0}, {16, 16}} position={6, 4} gf=0 mtb=0 hidden=0
+              NSViewBackingLayer view=_NSImageViewSimpleImageView viewFlipped=0 frame={{0, 0}, {0, 0}} bounds={{0, 0}, {0, 0}} position={0, 0} gf=0 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{28, 3}, {248, 18}} bounds={{0, 0}, {248, 18}} position={28, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {248, 18}} bounds={{0, 0}, {248, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{-12, -3}, {90, 24}} bounds={{-12, -3}, {90, 24}} position={33, 9} gf=0 mtb=1 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{313, 0}, {180, 24}} bounds={{0, 0}, {180, 24}} position={313, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{2, 3}, {176, 18}} bounds={{0, 0}, {176, 18}} position={2, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {176, 18}} bounds={{0, 0}, {176, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{-12, -3}, {144, 24}} bounds={{-12, -3}, {144, 24}} position={60, 9} gf=0 mtb=1 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{510, 0}, {90, 24}} bounds={{0, 0}, {90, 24}} position={510, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{2, 3}, {86, 18}} bounds={{0, 0}, {86, 18}} position={2, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {86, 18}} bounds={{0, 0}, {86, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{58, -3}, {57, 24}} bounds={{58, -3}, {57, 24}} position={86.5, 9} gf=0 mtb=1 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{617, 0}, {160, 24}} bounds={{0, 0}, {160, 24}} position={617, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{2, 3}, {156, 18}} bounds={{0, 0}, {156, 18}} position={2, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {156, 18}} bounds={{0, 0}, {156, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{-12, -3}, {85, 24}} bounds={{-12, -3}, {85, 24}} position={30.5, 9} gf=0 mtb=1 hidden=0
+        NSViewBackingLayer view=NSTableRowView viewFlipped=1 frame={{0, 53}, {793, 24}} bounds={{0, 0}, {793, 24}} position={0, 53} gf=0 mtb=1 hidden=0
+          CALayer frame={{0, 0}, {793, 24}} bounds={{0, 0}, {793, 24}} position={396.5, 12} gf=0 mtb=0 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{16, 0}, {280, 24}} bounds={{0, 0}, {280, 24}} position={16, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSImageView viewFlipped=0 frame={{6, 4}, {16, 16}} bounds={{0, 0}, {16, 16}} position={6, 4} gf=0 mtb=0 hidden=0
+              NSViewBackingLayer view=_NSImageViewSimpleImageView viewFlipped=0 frame={{0, 0}, {0, 0}} bounds={{0, 0}, {0, 0}} position={0, 0} gf=0 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{28, 3}, {248, 18}} bounds={{0, 0}, {248, 18}} position={28, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {248, 18}} bounds={{0, 0}, {248, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{-12, -3}, {90, 24}} bounds={{-12, -3}, {90, 24}} position={33, 9} gf=0 mtb=1 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{313, 0}, {180, 24}} bounds={{0, 0}, {180, 24}} position={313, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{2, 3}, {176, 18}} bounds={{0, 0}, {176, 18}} position={2, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {176, 18}} bounds={{0, 0}, {176, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{-12, -3}, {144, 24}} bounds={{-12, -3}, {144, 24}} position={60, 9} gf=0 mtb=1 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{510, 0}, {90, 24}} bounds={{0, 0}, {90, 24}} position={510, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{2, 3}, {86, 18}} bounds={{0, 0}, {86, 18}} position={2, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {86, 18}} bounds={{0, 0}, {86, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{58, -3}, {57, 24}} bounds={{58, -3}, {57, 24}} position={86.5, 9} gf=0 mtb=1 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{617, 0}, {160, 24}} bounds={{0, 0}, {160, 24}} position={617, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{2, 3}, {156, 18}} bounds={{0, 0}, {156, 18}} position={2, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {156, 18}} bounds={{0, 0}, {156, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{-12, -3}, {85, 24}} bounds={{-12, -3}, {85, 24}} position={30.5, 9} gf=0 mtb=1 hidden=0
+        NSViewBackingLayer view=NSTableRowView viewFlipped=1 frame={{0, 77}, {793, 24}} bounds={{0, 0}, {793, 24}} position={0, 77} gf=0 mtb=1 hidden=0
+          CALayer frame={{0, 0}, {793, 24}} bounds={{0, 0}, {793, 24}} position={396.5, 12} gf=0 mtb=0 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{16, 0}, {280, 24}} bounds={{0, 0}, {280, 24}} position={16, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSImageView viewFlipped=0 frame={{6, 4}, {16, 16}} bounds={{0, 0}, {16, 16}} position={6, 4} gf=0 mtb=0 hidden=0
+              NSViewBackingLayer view=_NSImageViewSimpleImageView viewFlipped=0 frame={{0, 0}, {0, 0}} bounds={{0, 0}, {0, 0}} position={0, 0} gf=0 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{28, 3}, {248, 18}} bounds={{0, 0}, {248, 18}} position={28, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {248, 18}} bounds={{0, 0}, {248, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{-12, -3}, {94, 24}} bounds={{-12, -3}, {94, 24}} position={35, 9} gf=0 mtb=1 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{313, 0}, {180, 24}} bounds={{0, 0}, {180, 24}} position={313, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{2, 3}, {176, 18}} bounds={{0, 0}, {176, 18}} position={2, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {176, 18}} bounds={{0, 0}, {176, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{-12, -3}, {144, 24}} bounds={{-12, -3}, {144, 24}} position={60, 9} gf=0 mtb=1 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{510, 0}, {90, 24}} bounds={{0, 0}, {90, 24}} position={510, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{2, 3}, {86, 18}} bounds={{0, 0}, {86, 18}} position={2, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {86, 18}} bounds={{0, 0}, {86, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{25, -3}, {90, 24}} bounds={{25, -3}, {90, 24}} position={70, 9} gf=0 mtb=1 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{617, 0}, {160, 24}} bounds={{0, 0}, {160, 24}} position={617, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{2, 3}, {156, 18}} bounds={{0, 0}, {156, 18}} position={2, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {156, 18}} bounds={{0, 0}, {156, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{-12, -3}, {98, 24}} bounds={{-12, -3}, {98, 24}} position={37, 9} gf=0 mtb=1 hidden=0
+        NSViewBackingLayer view=NSTableRowView viewFlipped=1 frame={{0, 101}, {793, 24}} bounds={{0, 0}, {793, 24}} position={0, 101} gf=0 mtb=1 hidden=0
+          CALayer frame={{0, 0}, {793, 24}} bounds={{0, 0}, {793, 24}} position={396.5, 12} gf=0 mtb=0 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{16, 0}, {280, 24}} bounds={{0, 0}, {280, 24}} position={16, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSImageView viewFlipped=0 frame={{6, 4}, {16, 16}} bounds={{0, 0}, {16, 16}} position={6, 4} gf=0 mtb=0 hidden=0
+              NSViewBackingLayer view=_NSImageViewSimpleImageView viewFlipped=0 frame={{0, 0}, {0, 0}} bounds={{0, 0}, {0, 0}} position={0, 0} gf=0 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{28, 3}, {248, 18}} bounds={{0, 0}, {248, 18}} position={28, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {248, 18}} bounds={{0, 0}, {248, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{-12, -3}, {101, 24}} bounds={{-12, -3}, {101, 24}} position={38.5, 9} gf=0 mtb=1 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{313, 0}, {180, 24}} bounds={{0, 0}, {180, 24}} position={313, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{2, 3}, {176, 18}} bounds={{0, 0}, {176, 18}} position={2, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {176, 18}} bounds={{0, 0}, {176, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{-12, -3}, {144, 24}} bounds={{-12, -3}, {144, 24}} position={60, 9} gf=0 mtb=1 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{510, 0}, {90, 24}} bounds={{0, 0}, {90, 24}} position={510, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{2, 3}, {86, 18}} bounds={{0, 0}, {86, 18}} position={2, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {86, 18}} bounds={{0, 0}, {86, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{25, -3}, {90, 24}} bounds={{25, -3}, {90, 24}} position={70, 9} gf=0 mtb=1 hidden=0
+          NSViewBackingLayer view=NSTableCellView viewFlipped=0 frame={{617, 0}, {160, 24}} bounds={{0, 0}, {160, 24}} position={617, 0} gf=1 mtb=0 hidden=0
+            NSViewBackingLayer view=NSTextField viewFlipped=1 frame={{2, 3}, {156, 18}} bounds={{0, 0}, {156, 18}} position={2, 3} gf=1 mtb=0 hidden=0
+              NSViewBackingLayer view=NSTextFieldSimpleLabel viewFlipped=1 frame={{0, 0}, {156, 18}} bounds={{0, 0}, {156, 18}} position={0, 0} gf=0 mtb=0 hidden=0
+                ContentLayer frame={{-12, -3}, {98, 24}} bounds={{-12, -3}, {98, 24}} position={37, 9} gf=0 mtb=1 hidden=0
+        NSViewBackingLayer view=NSTableBackgroundView viewFlipped=1 frame={{0, 125}, {793, 283}} bounds={{0, 0}, {793, 283}} position={0, 125} gf=0 mtb=1 hidden=0
+          ContentLayer frame={{0, 0}, {793, 283}} bounds={{0, 0}, {793, 283}} position={396.5, 141.5} gf=0 mtb=1 hidden=0
+    NSViewBackingLayer view=NSClipView viewFlipped=1 frame={{0, 0}, {705, 28}} bounds={{0, 0}, {705, 28}} position={0, 0} gf=0 mtb=1 hidden=0
+      NSViewBackingLayer view=NSBannerView viewFlipped=0 frame={{0, 0}, {793, 28}} bounds={{0, 0}, {793, 28}} position={0, 0} gf=1 mtb=0 hidden=0
+        NSViewBackingLayer view=NSVisualEffectView viewFlipped=0 frame={{0, 0}, {793, 28}} bounds={{0, 0}, {793, 28}} position={0, 0} gf=0 mtb=0 hidden=0
+          CALayer frame={{0, 0}, {793, 28}} bounds={{0, 0}, {793, 28}} position={0, 0} gf=0 mtb=1 hidden=0
+            CABackdropLayer frame={{0, 0}, {793, 28}} bounds={{0, 0}, {793, 28}} position={0, 0} gf=0 mtb=1 hidden=0
+            CALayer frame={{0, 0}, {793, 28}} bounds={{0, 0}, {793, 28}} position={396.5, 14} gf=0 mtb=0 hidden=0
+        NSViewBackingLayer view=_NSBannerDecorationView viewFlipped=0 frame={{0, 0}, {793, 28}} bounds={{0, 0}, {793, 28}} position={0, 0} gf=0 mtb=0 hidden=1
+      NSViewBackingLayer view=NSTableHeaderView viewFlipped=1 frame={{0, 0}, {793, 28}} bounds={{0, 0}, {793, 28}} position={0, 0} gf=0 mtb=0 hidden=0
+        ContentLayer frame={{0, 0}, {793, 28}} bounds={{0, 0}, {793, 28}} position={396.5, 14} gf=0 mtb=1 hidden=0
+    NSViewBackingLayer view=NSScroller viewFlipped=1 frame={{705, 28}, {15, 408}} bounds={{0, 0}, {15, 408}} position={705, 28} gf=0 mtb=1 hidden=0
+      CALayer view=NSRegularLegacyScrollerImp viewFlipped=-1 frame={{0, 0}, {15, 408}} bounds={{0, 0}, {15, 408}} position={0, 0} gf=1 mtb=0 hidden=0
+      CALayer view=NSRegularLegacyScrollerImp viewFlipped=-1 frame={{0, 2}, {15, 350}} bounds={{0, 0}, {15, 350}} position={0, 2} gf=1 mtb=0 hidden=1
+    NSViewBackingLayer view=_NSCornerView viewFlipped=1 frame={{705, 0}, {16, 28}} bounds={{0, 0}, {16, 28}} position={705, 0} gf=0 mtb=0 hidden=0
+      ContentLayer frame={{0, 0}, {16, 28}} bounds={{0, 0}, {16, 28}} position={8, 14} gf=0 mtb=1 hidden=0
+    NSViewBackingLayer view=NSBannerView viewFlipped=0 frame={{705, 0}, {16, 28}} bounds={{0, 0}, {16, 28}} position={705, 0} gf=1 mtb=0 hidden=0
+      NSViewBackingLayer view=NSVisualEffectView viewFlipped=0 frame={{0, 0}, {16, 28}} bounds={{0, 0}, {16, 28}} position={0, 0} gf=0 mtb=0 hidden=0
+        CALayer frame={{0, 0}, {16, 28}} bounds={{0, 0}, {16, 28}} position={0, 0} gf=0 mtb=1 hidden=0
+          CABackdropLayer frame={{0, 0}, {16, 28}} bounds={{0, 0}, {16, 28}} position={0, 0} gf=0 mtb=1 hidden=0
+          CALayer frame={{0, 0}, {16, 28}} bounds={{0, 0}, {16, 28}} position={8, 14} gf=0 mtb=0 hidden=0
+      NSViewBackingLayer view=_NSBannerDecorationView viewFlipped=0 frame={{0, 0}, {16, 28}} bounds={{0, 0}, {16, 28}} position={0, 0} gf=0 mtb=0 hidden=1

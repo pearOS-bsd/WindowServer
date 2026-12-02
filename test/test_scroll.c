@@ -131,6 +131,47 @@ int main(void)
 	flags(3, 0x100); flags(4, 0x400); paint();
 	CHECK(at(100, CH - 200 + 100) != GREEN, "hidden: the document is not drawn: %06x", at(100, CH - 200 + 100));
 
+
+	/* 8. the layer tree AppKit committed for the Cocoa Finder's list view (test/data/finder-list-layers.txt: the layers of FCListContent, dumped by the Finder with /tmp/finder-debug: class, frame, bounds, position and
+	 * the flags geometryFlipped / masksToBounds / hidden; the anchor point is 0 when the position is the frame's origin, else 0.5): the rows come out in order from the top, below the header, inside the clip view, the
+	 * scroll view's content does not run over the header, and the hidden layers do not show.  The rows and some views get a colour so that they can be told apart. */
+	{
+		FILE *f = fopen("test/data/finder-list-layers.txt", "r"); if (!f) f = fopen("data/finder-list-layers.txt", "r");
+		CHECK(f != NULL, "fixture missing");
+		if (f) {
+			ca_reset(); S = calloc(1, sizeof *S);
+			char line[1024]; uint64_t stack[64]; int nrow = 0, nid = 0; uint64_t table = 0, headerclip = 0, firstrow = 0; int rowtop[8];
+			static const int pal[6][3] = { { 255, 0, 0 }, { 0, 255, 0 }, { 0, 0, 255 }, { 255, 255, 0 }, { 0, 255, 255 }, { 255, 0, 255 } };
+			while (fgets(line, sizeof line, f)) {
+				int ind = 0; while (line[ind] == ' ') ind++;
+				double fx, fy, fw, fh, bx, by, bw, bh, px, py; int gf, mtb, hid; char *q = strstr(line, "frame={{");
+				if (!q || sscanf(q, "frame={{%lf, %lf}, {%lf, %lf}} bounds={{%lf, %lf}, {%lf, %lf}} position={%lf, %lf} gf=%d mtb=%d hidden=%d", &fx, &fy, &fw, &fh, &bx, &by, &bw, &bh, &px, &py, &gf, &mtb, &hid) != 13) continue;
+				int depth = ind / 2; uint64_t id = ++nid; layer_t *l = get(id);
+				double ax = fw > 0 ? (px - fx) / fw : 0;		/* anchor 0 or 0.5 */
+				l->w = fw; l->h = fh; l->dd[0] = px; l->dd[1] = py; l->dd[2] = bx; l->dd[3] = by; l->dd[4] = bw; l->dd[5] = bh;
+				l->unk[0] = 0xff; l->unk[2] = (gf ? CA_FLIPPED : 0) | (mtb ? CA_MASKS_TO_BOUNDS : 0) | (hid ? CA_HIDDEN : 0);
+				if (ax < 0.25) l->unk[3] = 1u << 24;		/* anchor point 0, 0 */
+				if (depth > 0) { layer_t *p = find(stack[depth - 1]); p->subs[p->nsubs++] = id; }
+				stack[depth] = id;
+				if (strstr(line, "view=NSTableRowView") && nrow < 6) { const int *c = pal[nrow]; l->any_col = 1; l->col[0] = c[0] / 255.0f; l->col[1] = c[1] / 255.0f; l->col[2] = c[2] / 255.0f; l->col[3] = l->col[4] = 1; if (nrow == 0) firstrow = id; rowtop[nrow < 8 ? nrow : 7] = (int)fy; nrow++; }
+				if (strstr(line, "view=NSTableView ")) { l->any_col = 1; l->col[0] = l->col[1] = l->col[2] = 0.8f; l->col[3] = l->col[4] = 1; table = id; }
+				if (strstr(line, "view=NSClipView") && fh < 40) { l->any_col = 1; l->col[0] = 0.5f; l->col[2] = 0.5f; l->col[3] = l->col[4] = 1; headerclip = id; }
+			}
+			fclose(f);
+			CHECK(nrow == 5 && table && headerclip && firstrow, "fixture: %d rows", nrow);
+			layer_t *root = find(1); root->unk[0] = 0xff; root->any_col = 1; root->col[0] = root->col[1] = root->col[2] = 1; root->col[3] = root->col[4] = 1;
+			paint();
+			/* the canvas is 720 x 436: the scroll view fills it.  The header clip view (705 x 28) is at the top; the table is 28 below it (bounds origin y -28) */
+			CHECK(at(300, 10) == 0x800080 || at(300, 10) == 0xff00ff || at(300, 10) == 0x7f007f || at(300, 10) == 0x800080, "list fixture: the header clip view is at the top: %06x", at(300, 10));
+			for (int i = 0; i < 5; i++) {
+				int y = 28 + rowtop[i] + 12; uint32_t want = ((uint32_t)pal[i][0] << 16) | (pal[i][1] << 8) | pal[i][2];
+				CHECK(at(300, y) == want, "list fixture: row %d (frame y %d) at screen y %d is %06x, want %06x", i, rowtop[i], y, at(300, y), want);
+			}
+			CHECK(at(300, 28 + 5 - 3) == 0xcccccc, "list fixture: the table above the first row: %06x", at(300, 30));
+			CHECK(at(300, 28 + rowtop[4] + 24 + 20) == 0xcccccc, "list fixture: the table background below the last row: %06x", at(300, 28 + rowtop[4] + 44));
+		}
+	}
+
 	if (!fail) printf("scroll: all checks passed\n");
 	return fail != 0;
 }
