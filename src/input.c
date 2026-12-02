@@ -33,8 +33,9 @@ void ws_input_set_abs_range(ws_input *in, int axis, int min, int max) { if (axis
 
 static void clampxy(ws_input *in) { if (in->x < 0) in->x = 0; if (in->y < 0) in->y = 0; if (in->x > in->sw - 1) in->x = in->sw - 1; if (in->y > in->sh - 1) in->y = in->sh - 1; }
 
-/* the pointer motion collected since the last report (relative deltas, absolute positions) reaches the server: a button that comes in the same report as a motion (a tablet, a touch screen or
- * VNC sends ABS_X, ABS_Y, BTN, SYN) is pressed where the pointer is going, not where it was (before this, the press hit the old place and the click on a menu bar title landed on the desktop) */
+/* One report of an input device ends with EV_SYN.  The motion collected in it (relative deltas, absolute positions) reaches the server first, then the button changes of the
+ * same report: a tablet, a touch screen or VNC sends the position and the button together, and FreeBSD's drivers put the button BEFORE the position in the report (BTN, ABS_X, ABS_Y,
+ * SYN).  A button handled when it came was pressed where the pointer had been: the click on a menu bar title that came with the pointer's move hit the desktop (docs/development/MENUS.md, 8) */
 static void flush_motion(ws_input *in, ws_server *srv)
 {
 	if (in->abs_dirty) {
@@ -67,13 +68,9 @@ void ws_input_feed(ws_input *in, ws_server *srv, int type, int code, int value)
 	case WSI_EV_KEY:
 		if (code >= 0x110 && code <= 0x114) {                              /* BTN_LEFT .. BTN_EXTRA */
 			int bit = btn_bit[code - 0x110];
-			flush_motion(in, srv);
-			in->buttons = value ? (in->buttons | bit) : (in->buttons & ~bit);
-			ws_server_mouse(srv, (int)in->x, (int)in->y, in->buttons);
+			in->btn_next = value ? (in->btn_next | bit) : (in->btn_next & ~bit); in->btn_dirty = 1;      /* applied at EV_SYN, after the motion of the report */
 		} else if (code == 0x14a || code == 0x14b) {                       /* BTN_TOUCH / BTN_STYLUS-like: a touch is a left click */
-			flush_motion(in, srv);
-			in->buttons = value ? (in->buttons | 1) : (in->buttons & ~1);
-			ws_server_mouse(srv, (int)in->x, (int)in->y, in->buttons);
+			in->btn_next = value ? (in->btn_next | 1) : (in->btn_next & ~1); in->btn_dirty = 1;
 		} else {
 			uint32_t m = modifier_bits(code);
 			if (m) {                                                       /* a modifier changes the flags, no key event */
@@ -89,6 +86,7 @@ void ws_input_feed(ws_input *in, ws_server *srv, int type, int code, int value)
 		break;
 	case WSI_EV_SYN:
 		flush_motion(in, srv);
+		if (in->btn_dirty) { in->btn_dirty = 0; in->buttons = in->btn_next; ws_server_mouse(srv, (int)in->x, (int)in->y, in->buttons); }
 		break;
 	}
 }

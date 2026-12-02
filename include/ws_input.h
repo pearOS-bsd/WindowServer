@@ -10,7 +10,8 @@ enum { WSI_EV_SYN = 0, WSI_EV_KEY = 1, WSI_EV_REL = 2, WSI_EV_ABS = 3 };
 typedef struct {
 	int sw, sh;                       /* screen size */
 	double x, y;                      /* pointer position */
-	int buttons;                      /* bit 0 left, 1 right, 2 middle, 3 side, 4 extra */
+	int buttons;                      /* bit 0 left, 1 right, 2 middle, 3 side, 4 extra: what the server has been told */
+	int btn_next, btn_dirty;          /* the buttons of the report in progress, told to the server at EV_SYN (after the motion of that report) */
 	uint32_t flags;                   /* modifier state (CGEventFlags + device bits) */
 	uint32_t moddown;                 /* which modifier keys are held, one bit each */
 	int motion, abs_dirty;

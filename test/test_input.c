@@ -34,11 +34,11 @@ int main(void)
 	CHECK(slow >= 1 && slow < 2 && fast > 40 && fast <= 120);
 
 	/* buttons */
-	ws_input_feed(&in, s, 1, 0x110, 1); CHECK(next_of(s, w, WS_EV_MOUSE_DOWN, &e) && (e.buttons & 1));
-	ws_input_feed(&in, s, 1, 0x110, 0); CHECK(next_of(s, w, WS_EV_MOUSE_UP, &e));
-	ws_input_feed(&in, s, 1, 0x111, 1); CHECK(next_of(s, w, WS_EV_MOUSE_DOWN, &e) && (e.buttons & 2)); ws_input_feed(&in, s, 1, 0x111, 0);
-	ws_input_feed(&in, s, 1, 0x112, 1); CHECK(next_of(s, w, WS_EV_MOUSE_DOWN, &e) && (e.buttons & 4)); ws_input_feed(&in, s, 1, 0x112, 0);
-	ws_input_feed(&in, s, 1, 0x113, 1); CHECK(next_of(s, w, WS_EV_MOUSE_DOWN, &e) && (e.buttons & 8)); ws_input_feed(&in, s, 1, 0x113, 0);
+	ws_input_feed(&in, s, 1, 0x110, 1); ws_input_feed(&in, s, WSI_EV_SYN, 0, 0); CHECK(next_of(s, w, WS_EV_MOUSE_DOWN, &e) && (e.buttons & 1));
+	ws_input_feed(&in, s, 1, 0x110, 0); ws_input_feed(&in, s, WSI_EV_SYN, 0, 0); CHECK(next_of(s, w, WS_EV_MOUSE_UP, &e));
+	ws_input_feed(&in, s, 1, 0x111, 1); ws_input_feed(&in, s, WSI_EV_SYN, 0, 0); CHECK(next_of(s, w, WS_EV_MOUSE_DOWN, &e) && (e.buttons & 2)); ws_input_feed(&in, s, 1, 0x111, 0); ws_input_feed(&in, s, WSI_EV_SYN, 0, 0);
+	ws_input_feed(&in, s, 1, 0x112, 1); ws_input_feed(&in, s, WSI_EV_SYN, 0, 0); CHECK(next_of(s, w, WS_EV_MOUSE_DOWN, &e) && (e.buttons & 4)); ws_input_feed(&in, s, 1, 0x112, 0); ws_input_feed(&in, s, WSI_EV_SYN, 0, 0);
+	ws_input_feed(&in, s, 1, 0x113, 1); ws_input_feed(&in, s, WSI_EV_SYN, 0, 0); CHECK(next_of(s, w, WS_EV_MOUSE_DOWN, &e) && (e.buttons & 8)); ws_input_feed(&in, s, 1, 0x113, 0); ws_input_feed(&in, s, WSI_EV_SYN, 0, 0);
 
 	/* wheel: notches up are positive dy, horizontal right is negative dx; hi-res reports 120 per notch */
 	ws_input_feed(&in, s, WSI_EV_REL, 8, 2); CHECK(next_of(s, w, WS_EV_SCROLL, &e) && e.dy > 0);
@@ -60,16 +60,16 @@ int main(void)
 		ws_order_window(s, bar, WS_ABOVE, 0); ws_set_window_event_mask(s, bar, -1);
 		ws_input_feed(&ab, s, WSI_EV_ABS, 0, 2048); ws_input_feed(&ab, s, WSI_EV_ABS, 1, 4095); ws_input_feed(&ab, s, WSI_EV_SYN, 0, 0);   /* pointer at the bottom: over w */
 		ws_event d; while (ws_next_event(s, w, &d)); while (ws_next_event(s, bar, &d));
-		ws_input_feed(&ab, s, WSI_EV_ABS, 0, 410); ws_input_feed(&ab, s, WSI_EV_ABS, 1, 20);       /* to the top left, over the bar ... */
-		ws_input_feed(&ab, s, WSI_EV_KEY, 0x110, 1);                                                 /* ... and the press in the same report */
+		ws_input_feed(&ab, s, WSI_EV_KEY, 0x110, 1);                                                 /* the button first, as the drivers of FreeBSD report it ... */
+		ws_input_feed(&ab, s, WSI_EV_ABS, 0, 410); ws_input_feed(&ab, s, WSI_EV_ABS, 1, 20);       /* ... then the position: to the top left, over the bar */
 		ws_input_feed(&ab, s, WSI_EV_SYN, 0, 0);
 		ws_cursor_pos(s, &cx, &cy); CHECK(cx < 100 && cy < 10);
 		CHECK(next_of(s, bar, WS_EV_MOUSE_DOWN, &e) && e.x == cx && e.y == cy);
 		CHECK(!next_of(s, w, WS_EV_MOUSE_DOWN, &e));                                                 /* not on the desktop under the old place */
-		ws_input_feed(&ab, s, WSI_EV_ABS, 0, 2048); ws_input_feed(&ab, s, WSI_EV_ABS, 1, 2048);     /* the release comes with a move too */
-		ws_input_feed(&ab, s, WSI_EV_KEY, 0x110, 0); ws_input_feed(&ab, s, WSI_EV_SYN, 0, 0);
+		ws_input_feed(&ab, s, WSI_EV_KEY, 0x110, 0);                                                 /* the release comes with a move too */
+		ws_input_feed(&ab, s, WSI_EV_ABS, 0, 2048); ws_input_feed(&ab, s, WSI_EV_ABS, 1, 2048); ws_input_feed(&ab, s, WSI_EV_SYN, 0, 0);
 		CHECK(next_of(s, bar, WS_EV_MOUSE_UP, &e));                                                  /* the grab: the release goes where the press went */
-		ws_input_feed(&ab, s, WSI_EV_KEY, 0x110, 1); ws_input_feed(&ab, s, WSI_EV_KEY, 0x110, 0);   /* a click on the desktop gives the keyboard back to it for the tests below */
+		ws_input_feed(&ab, s, WSI_EV_KEY, 0x110, 1); ws_input_feed(&ab, s, WSI_EV_SYN, 0, 0); ws_input_feed(&ab, s, WSI_EV_KEY, 0x110, 0); ws_input_feed(&ab, s, WSI_EV_SYN, 0, 0);   /* a click on the desktop gives the keyboard back to it for the tests below */
 	}
 
 	/* keys: evdev codes become macOS virtual key codes (A = 0, S = 1, Return = 0x24, Escape = 0x35, arrows 0x7b..0x7e) */
