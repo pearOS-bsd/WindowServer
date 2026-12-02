@@ -55,6 +55,9 @@ test_boxpx: test/test_boxpx.c src/ca_scene.c include/ca_scene.h
 test_scroll: test/test_scroll.c src/ca_scene.c include/ca_scene.h
 	$(CC) $(CFLAGS) -Iinclude -Isrc -o $@ test/test_scroll.c -lm
 
+test_roots: test/test_roots.c src/ca_scene.c include/ca_scene.h
+	$(CC) $(CFLAGS) -Iinclude -Isrc -o $@ test/test_roots.c -lm
+
 test_bplist: test/test_bplist.c src/bplist.c $(HDRS)
 	$(CC) $(CFLAGS) $(EXTRA_CFLAGS) -Isrc -o $@ test/test_bplist.c src/bplist.c
 
@@ -116,7 +119,7 @@ gl: clean
 full: clean
 	$(MAKE) WindowServer test_window EXTRA_SRC="src/backend_kms.c src/evdev.c src/touchpad.c src/vt_switch.c src/compositor_gl.c" EXTRA_CFLAGS="-DWS_KMS -DWS_GL -DWS_GBM -DWS_EGL `pkg-config --cflags libdrm egl gbm glesv2`" EXTRA_LIBS="`pkg-config --libs libdrm egl gbm glesv2`"
 
-check: test_boxpx test_scroll test_bplist test_input test_touchpad test_fxcache test_damage test_compose test_region test_evrec test_buffer test_diff WindowServer test_wire test_interactive test_robust test_golden test_generic test_props test_opset26 test_shim test_shim2 test_shim3 test_shim4 test_shim2
+check: test_boxpx test_scroll test_roots test_bplist test_input test_touchpad test_fxcache test_damage test_compose test_region test_evrec test_buffer test_diff WindowServer test_wire test_interactive test_robust test_golden test_generic test_props test_opset26 test_shim test_shim2 test_shim3 test_shim4 test_shim2
 	@if [ -d "$(COREUI)" ]; then $(MAKE) -C "$(COREUI)" check; else echo "(CoreUI not found: skipping its tests; COREUI=path of the CoreUI repository)"; fi
 	./test_input
 	./test_touchpad
@@ -135,6 +138,7 @@ check: test_boxpx test_scroll test_bplist test_input test_touchpad test_fxcache 
 	@if pkg-config --exists xkbcommon 2>/dev/null; then $(MAKE) test_xkb && ./test_xkb; else echo 'xkbcommon not found, skipping test_xkb'; fi
 	./test_boxpx
 	./test_scroll
+	./test_roots
 	./test_bplist
 	sh test/run_one.sh test_props
 	WSD_OPSET=26 sh test/run_one.sh test_opset26

@@ -21,6 +21,9 @@ typedef struct { int x, y, w, h, radius, mode; const float (*p)[4]; const unsign
 int ca_scene_glass(int scene, int root, int height, ca_glass *out, int max);	/* the CASDFElementLayers of a root, for the glass of its window */
 int ca_nscenes(void);
 int ca_scene_root_geom(int scene, int root, double *x, double *y, double *w, double *h);	/* position / size of the root layer */
+int ca_scene_root_take_dirty(int scene, int i);	/* 1 when the root's context committed since the last call (clears it) */
+void ca_scene_root_mark_dirty(int scene, int i);
+void ca_scene_dirty_all(int scene);		/* every root of the scene must be painted again */
 int ca_scene_nroots(int scene);			/* the render contexts of a scene that have a root layer */
 uint32_t ca_scene_root_ctx(int scene, int i);
 int ca_ctx_hosted(uint32_t ctx);

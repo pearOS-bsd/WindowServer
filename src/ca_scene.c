@@ -65,8 +65,9 @@ typedef struct {
 } layer_t;
 typedef struct { uint64_t id; img_t im; } imgent_t;
 #define MAXSCENES 16
-#define MAXROOTS 16
-struct scene { layer_t layers[MAXL]; int nlayers; imgent_t images[MAXL]; int nimages; int nskipped; uint32_t ctx; int nroots; uint32_t rootctx[MAXROOTS]; uint64_t rootid[MAXROOTS]; };		/* rootctx/rootid: the root layer of each render context (op 7 of its first commit) */
+#define MAXROOTS 96		/* AppKit keeps the window (and the render context) of every menu it ever opened, so the Finder has one root for each of its menus, sub-menus and pop-ups next to the five menu bar images: with 16 the 17th menu of a session
+				 * got no root and was an empty frame (docs/development/MENUS.md, 6) */
+struct scene { layer_t layers[MAXL]; int nlayers; imgent_t images[MAXL]; int nimages; int nskipped; uint32_t ctx; int nroots; uint32_t rootctx[MAXROOTS]; uint64_t rootid[MAXROOTS]; uint8_t rootdirty[MAXROOTS]; };		/* rootctx/rootid: the root layer of each render context (op 7 of its first commit) */
 static struct scene *S, *scenes[MAXSCENES]; static int nscenes;		/* S: the scene that is being fed or painted */
 #define L (S->layers)
 #define nL (S->nlayers)
@@ -616,6 +617,7 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 		else if (op == 0x1f) u8(&r);
 		else break;
 	}
+	for (int k = 0; S && k < S->nroots; k++) if (S->rootctx[k] == msg_ctx) S->rootdirty[k] = 1;	/* only the roots whose context committed are painted again (ca_scene_root_take_dirty) */
 	free(ool0);
 }
 
@@ -1120,6 +1122,11 @@ int ca_scene_root_geom(int scene, int i, double *x, double *y, double *w, double
 	*x = l->px_; *y = l->py_; *w = l->w; *h = l->h;
 	return 1;
 }
+/* the root of a context changed since it was last painted: set by its commit, cleared here.  A scene that has many roots (the Finder keeps one per menu it ever opened) repaints only the ones that changed */
+int ca_scene_root_take_dirty(int scene, int i) { if (scene < 0 || scene >= nscenes || i < 0 || i >= scenes[scene]->nroots) return 1; int d = scenes[scene]->rootdirty[i]; scenes[scene]->rootdirty[i] = 0; return d; }
+void ca_scene_root_mark_dirty(int scene, int i) { if (scene >= 0 && scene < nscenes && i >= 0 && i < scenes[scene]->nroots) scenes[scene]->rootdirty[i] = 1; }
+/* something that is not one context's commit changed the scene (an image queue frame, a hosted scene): every root is painted again */
+void ca_scene_dirty_all(int scene) { if (scene >= 0 && scene < nscenes) for (int i = 0; i < scenes[scene]->nroots; i++) scenes[scene]->rootdirty[i] = 1; }
 int ca_scene_nroots(int scene) { return scene >= 0 && scene < nscenes ? scenes[scene]->nroots : 0; }
 int ca_scene_hosts(int scene) { if (scene < 0 || scene >= nscenes) return 0; for (int i = 0; i < scenes[scene]->nlayers; i++) if (scenes[scene]->layers[i].used && scenes[scene]->layers[i].hostctx) return 1; return 0; }
 int ca_ctx_hosted(uint32_t ctx) { if (!ctx) return 0; for (int k = 0; k < nscenes; k++) for (int i = 0; i < scenes[k]->nlayers; i++) if (scenes[k]->layers[i].used && scenes[k]->layers[i].hostctx == ctx) return 1; return 0; }
