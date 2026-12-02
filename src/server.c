@@ -333,10 +333,13 @@ void ws_owner_usage(ws_server *s, uint32_t owner, int *windows, double *bytes)
 	*windows = n; *bytes = b;
 }
 
+/* WSD_WINLOG=1: every change of the place, level and order of a window is written to the log (a debugging aid: what a client really asked for, in the order it came) */
+#define WINLOG(...) do { if (getenv("WSD_WINLOG")) { fprintf(stderr, "WindowServer: winlog "); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
 int ws_move_window(ws_server *s, ws_wid id, int x, int y)
 {
 	window *w = get(s, id);
 	if (!w) return -1;
+	if (x != (int)w->frame.x || y != (int)w->frame.y) WINLOG("window %u move to %d,%d", (unsigned)id, x, y);
 	int dx = x - (int)w->frame.x, dy = y - (int)w->frame.y;
 	w->frame.x = x; w->frame.y = y;
 	move_group(s, id, dx, dy, 0);
@@ -489,7 +492,7 @@ static int order_group(ws_server *s, ws_wid id, int mode, ws_wid rel, int depth)
 		}
 	return 0;
 }
-int ws_order_window(ws_server *s, ws_wid id, int mode, ws_wid rel) { return order_group(s, id, mode, rel, 0); }
+int ws_order_window(ws_server *s, ws_wid id, int mode, ws_wid rel) { WINLOG("window %u order mode %d rel %u", (unsigned)id, mode, (unsigned)rel); return order_group(s, id, mode, rel, 0); }
 
 int ws_window_invalidate_shadow(ws_server *s, ws_wid id) { window *w = get(s, id); if (!w) return -1; ws_surface_free(w->shadow); w->shadow = NULL; bump(s); return 0; }
 
@@ -632,6 +635,7 @@ int ws_set_window_level(ws_server *s, ws_wid id, int level)
 {
 	window *w = get(s, id);
 	if (!w) return -1;
+	if (w->level != level) WINLOG("window %u level %d (was %d)", (unsigned)id, level, w->level);
 	if (w->level != level) { w->level = level; bump(s); refresh_menubars(s); if (w->on_screen) place(s, w, WS_ABOVE, NULL); }   /* the real server brings it to the front of the new level */
 	return 0;
 }
@@ -1633,6 +1637,7 @@ int ws_set_window_frame(ws_server *s, ws_wid id, int x, int y, int w, int h)
 {
 	window *win = get(s, id);
 	if (!win) return -1;
+	WINLOG("window %u frame %d,%d %dx%d", (unsigned)id, x, y, w, h);
 	if (win->frame.x != x || win->frame.y != y) { int dx = x - (int)win->frame.x, dy = y - (int)win->frame.y; win->frame.x = x; win->frame.y = y; move_group(s, id, dx, dy, 0); bump(s); }
 	return ws_resize_window(s, id, w, h);
 }

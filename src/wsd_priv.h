@@ -37,6 +37,7 @@ void sls_scoreboard_set_cursor(int x, int y);                                  /
 void sls_scoreboard_set_input(int buttons, uint32_t flags);                      /* the pointer buttons and the modifier flags in the event scoreboard (CGEventSourceButtonState / FlagsState of source 0) */
 ws_surface *sls_render_backing(uint32_t wid);                                  /* the pixels of a client window (the backing of its render window), NULL if none */
 void sls_window_set_title(uint32_t wid, const char *title);                    /* kCGSWindowTitle of a window of the window server (its kCGWindowName) */                                         /* the main connection of a client process, NULL if none */
+int sls_set_origin_relative(conn *c, uint32_t wid, uint32_t rel, double dx, double dy, int movement_parent);   /* SetWindowOriginRelativeToWindow (message 30186 and transaction operation 65): 0, or 1000 when a window is unknown or lacks rights */
 int sls_transaction_apply(conn *c, const uint8_t *ops, size_t n);              /* runs an encoded operation stream (a CA-fenced transaction) for the connection: 0, or 1001 */
 int sls_updates_hold(uint32_t owner, uint32_t wid, const ws_rect *r);       /* UI updates disabled for the connection: 1 = the flush was kept until they are enabled again */
 int sls_updates_disabled(uint32_t owner);

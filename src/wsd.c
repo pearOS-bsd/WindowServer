@@ -9,6 +9,7 @@
 #include <sys/un.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
+#include <sys/stat.h>
 #endif
 #include "ws.h"
 #include "ws_backend.h"
@@ -1548,6 +1549,33 @@ static void display_changed(ws_kms *kms, int *hw_cursor, uint64_t *last_gen)
 }
 #endif
 
+/* A debugging aid: once a second the file /var/run/wsbsd/wsd.env (WSD_ENV_FILE) is looked at; when it changed, the environment of the window server is set from its lines (NAME=value; a line NAME alone or
+ * NAME= removes the variable; # starts a comment).  The tracing switches of the server (WSD_TRACE, WSD_CA_DEBUG, WSD_GLASS_RECTS ...) are read with getenv at the place of use, so a trace is switched on and off
+ * without a restart of the window server (and of everything that is connected to it). */
+static void wsd_env_poll(void)
+{
+	static time_t last_check, last_mtime; static int seen_file;
+	time_t now = time(NULL);
+	struct stat st; FILE *f; char line[256];
+	const char *path = getenv("WSD_ENV_FILE");
+	if (now == last_check) return;
+	last_check = now;
+	if (stat(path ? path : "/var/run/wsbsd/wsd.env", &st) != 0) { seen_file = 0; return; }
+	if (seen_file && st.st_mtime == last_mtime) return;
+	seen_file = 1; last_mtime = st.st_mtime;
+	if (!(f = fopen(path ? path : "/var/run/wsbsd/wsd.env", "r"))) return;
+	while (fgets(line, sizeof line, f)) {
+		char *nl = strchr(line, '\n'), *eq;
+		if (nl) *nl = 0;
+		if (!*line || *line == '#') continue;
+		if ((eq = strchr(line, '='))) { *eq = 0; if (eq[1]) setenv(line, eq + 1, 1); else unsetenv(line); }
+		else unsetenv(line);
+		fprintf(stderr, "WindowServer: environment %s %s\n", line, eq && eq[1] ? eq + 1 : "(removed)");
+	}
+	fclose(f);
+}
+
+
 int main(int argc, char **argv)
 {
 	const char *path = getenv("WS_SOCKET") ? getenv("WS_SOCKET") : DEFAULT_SOCKET;
@@ -1658,6 +1686,7 @@ int main(int argc, char **argv)
 		if (fus_active) { static struct timespec q = { 0, 250 * 1000 * 1000 }; if (!to || to->tv_sec > 0 || to->tv_nsec > q.tv_nsec) to = &q; }       /* the console may change at any time: look at it four times a second */
 		{ static struct timespec one_s = { 1, 0 }; if (cals >= 0 && (!to || to->tv_sec >= 1)) to = &one_s; }	/* the render clients are looked at once a second */
 		int n = kevent(kq, NULL, 0, out, 16, to);
+		wsd_env_poll();
 		if (cals >= 0) { static time_t last_reap; time_t nowr = time(NULL); if (nowr != last_reap) { last_reap = nowr; if (wsd_ca_reap(srv)) dirty = 1; } }	/* render clients that are gone lose their windows */
 		{ static uid_t seen = (uid_t)-2; sess_refresh(); uid_t now_c = fus_active ? console_uid : (uid_t)-3; if (now_c != seen) { seen = now_c; ws_server_invalidate(srv); dirty = 1; } }
 		if (n < 0) { if (errno == EINTR) continue; perror("WindowServer: kevent"); break; }
