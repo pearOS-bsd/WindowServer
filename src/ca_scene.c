@@ -856,14 +856,19 @@ static float *lanczos_resize(const img_t *im, int dw, int dh)
 static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth, int pflip, double ph);
 static void paint_layer(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth) { paint_layer_f(win, id, ox, oy, pbx, pby, op, depth, 0, 0); }
 static uint8_t *split_under; static int split_ustride, split_done;	/* ca_paint_root_split: the canvas so far moves there at the first glass backdrop */
+/* The y (from the bottom of the parent, in the parent's frame) of a child whose frame is fy (measured from the top, down) in a parent of height ph whose bounds origin is pby: the child's top is fy - pby below the
+ * parent's top (a point of the parent's space is at the parent's frame origin + the point - the parent's bounds origin, here along y downwards: AppKit's scroll views put their clip view's bounds origin at
+ * -28 or so for the table header, and the document view then sits that far below the top of the clip view). */
+static double flipped_y(double ph, double fy, double pby, double h) { return ph - (fy - pby + h); }
 /* pflip, ph: the parent has geometryFlipped (bit 0x800 of the word at pod offset 8: NSHostingView's backing layer has it, its children measure y from the top) and this height */
 static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth, int pflip, double ph)
 {
 	layer_t *l = find(id);
 	int H = win->h;
 	if (!l || depth > 64) return;
-	{ static const char *cw; static int cwi = -2; if (cwi == -2) { cw = getenv("CA_TREE_CANVAS"); cwi = cw ? atoi(cw) : -1; }	/* CA_TREE_CANVAS=W: the geometry of the trees painted on a canvas W wide */
-	  if (cwi > 0 && win->w == cwi) fprintf(stderr, "ca_tree: d%d %llx pos %g,%g bounds %g,%g %gx%g anchor %d flipbits %08x pflip %d ph %g canvas %dx%d nsubs %d img %d\n", depth, (unsigned long long)id, l->dd[0], l->dd[1], l->dd[2], l->dd[3], l->w, l->h, l->has_anc, l->unk[2], pflip, ph, win->w, win->h, l->nsubs, l->img != 0); }
+	{ static const char *cw; static int cwi = -2; if (cwi == -2) { cw = getenv("CA_TREE_CANVAS"); cwi = cw ? atoi(cw) : -1; }	/* CA_TREE_CANVAS=W: the geometry of the trees painted on a canvas W wide; the file /tmp/ca-tree-canvas (a width, read again at every root) does the same without a restart of the window server */
+	  if (depth == 0 && !cw) { FILE *tf = fopen("/tmp/ca-tree-canvas", "r"); int v = 0; if (tf) { if (fscanf(tf, "%d", &v) != 1) v = 0; fclose(tf); } cwi = v > 0 ? v : -1; }
+	  if (cwi > 0 && win->w == cwi) fprintf(stderr, "ca_tree: d%d %llx pos %g,%g bounds %g,%g %gx%g anchor %d words %08x %08x %08x %08x %08x pflip %d ph %g canvas %dx%d nsubs %d img %d\n", depth, (unsigned long long)id, l->dd[0], l->dd[1], l->dd[2], l->dd[3], l->w, l->h, l->has_anc, l->unk[0], l->unk[1], l->unk[2], l->unk[3], l->unk[4], pflip, ph, win->w, win->h, l->nsubs, l->img != 0); }
 	if (split_under && !split_done && l->gp) {	/* the glass of this backdrop reads what was drawn before it (CABackdropLayer): that is below the glass, the rest above */
 		for (int y = 0; y < win->h; y++) { memcpy(split_under + (size_t)y * split_ustride, win->px + (size_t)y * win->stride, (size_t)win->w * 4); memset(win->px + (size_t)y * win->stride, 0, (size_t)win->w * 4); }
 		split_done = 1;
@@ -873,8 +878,8 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 	/* the bit 0x01000000 of the fourth flag word says the anchor point is zero; it wins over the extension block's anchor (Spotlight's glass backdrop and SDF layer keep the bit while a later commit
 	 * writes 0.5 0.5 into their extension: taken as the anchor, the capsule's glass went 640 x 56 up and left of its window) */
 	double ax = (l->unk[3] >> 24) & 1 ? 0.0 : 0.5, ay = ax; if (l->has_anc && !((l->unk[3] >> 24) & 1)) { ax = l->anc[0]; ay = l->anc[1]; } double fx = l->dd[0] - ax * l->w, fy = l->dd[1] - ay * l->h;	/* the frame of the layer in its parent: position - anchor * size (its own bounds origin moves its sublayers, not itself) */
-	if (pflip && depth > 0) fy = ph - (fy + l->h);
-	double x = depth == 0 ? 0 : ox + fx - pbx, y = depth == 0 ? 0 : oy + fy - pby, o = (l->unk[0] & 0xff) / 255.0, a = l->any_col ? l->col[3] : 0.0;	/* measured against the layer tree of the same window on the Mac (SwiftUI/tests/hello, TREE lines): the opacity is the byte at pod + 0x14 (0xff = 1.0; 0x1a = the CAChameleonLayer's 0.1), the colour floats are the background colour PREMULTIPLIED (white at alpha 0.098 is 0.098 0.098 0.098 0.098) and the fifth float is not the opacity (it is 0 for translucent fills, 1 for opaque ones) */
+	if (pflip && depth > 0) fy = flipped_y(ph, fy, pby, l->h);
+	double x = depth == 0 ? 0 : ox + fx - pbx, y = depth == 0 ? 0 : oy + fy - (pflip ? 0 : pby), o = (l->unk[0] & 0xff) / 255.0, a = l->any_col ? l->col[3] : 0.0;	/* measured against the layer tree of the same window on the Mac (SwiftUI/tests/hello, TREE lines): the opacity is the byte at pod + 0x14 (0xff = 1.0; 0x1a = the CAChameleonLayer's 0.1), the colour floats are the background colour PREMULTIPLIED (white at alpha 0.098 is 0.098 0.098 0.098 0.098) and the fifth float is not the opacity (it is 0 for translucent fills, 1 for opaque ones) */
 	double op2 = op * (o > 0 ? (o > 1 ? 1 : o) : 0);
 	if (l->w > 0 && l->h > 0 && op2 > 0) {
 		int bx = (int)x, by = (int)(H - (y + l->h)), iw = (int)l->w, ih = (int)l->h;
@@ -1025,8 +1030,8 @@ static void glass_walk(uint64_t id, double ox, double oy, double pbx, double pby
 	layer_t *l = find(id); if (!l || depth > 64) return;
 	/* the frame of the layer as paint_layer_f has it (CA::Render::Layer::compute_frame_offset): position - (anchor * size + bounds origin), in the parent's bounds space, flipped in a flipped parent */
 	double ax = (l->unk[3] >> 24) & 1 ? 0.0 : 0.5, ay = ax; if (l->has_anc && !((l->unk[3] >> 24) & 1)) { ax = l->anc[0]; ay = l->anc[1]; } double fx = l->dd[0] - ax * l->w, fy = l->dd[1] - ay * l->h;	/* the frame of the layer in its parent: position - anchor * size (its own bounds origin moves its sublayers, not itself) */
-	if (pflip && depth > 0) fy = ph - (fy + l->h);
-	double x = depth == 0 ? 0 : ox + fx - pbx, y = depth == 0 ? 0 : oy + fy - pby;
+	if (pflip && depth > 0) fy = flipped_y(ph, fy, pby, l->h);
+	double x = depth == 0 ? 0 : ox + fx - pbx, y = depth == 0 ? 0 : oy + fy - (pflip ? 0 : pby);
 	if (getenv("CA_DEBUG_GLASS") && getenv("CA_DEBUG_GLASS")[0] == '2' && H == 56) fprintf(stderr, "ca_scene: walk %llx depth %d cls %c pos %g,%g bounds %g,%g %gx%g anchor %d %g,%g unk3 %08x unk2 %08x -> %g,%g nsubs %d\n", (unsigned long long)id, depth, l->cls ? l->cls : '-', l->dd[0], l->dd[1], l->dd[2], l->dd[3], l->w, l->h, l->has_anc, ax, ay, l->unk[3], l->unk[2], x, y, l->nsubs);
 	if (l->cls == 'E' && getenv("CA_DEBUG_GLASS")) fprintf(stderr, "ca_scene: glass element %llx depth %d pos %g,%g bounds %g,%g %gx%g anchor %d %g,%g unk3 %08x parent origin %g,%g bounds origin %g,%g flip %d -> %g,%g\n", (unsigned long long)id, depth, l->dd[0], l->dd[1], l->dd[2], l->dd[3], l->w, l->h, l->has_anc, ax, ay, l->unk[3], ox, oy, pbx, pby, pflip, x, y);
 	if (l->cls == 'E' && l->w > 3 && l->h > 3 && *n < max) { out[*n].x = (int)(x + 0.5); out[*n].y = (int)(H - (y + l->h) + 0.5); out[*n].w = (int)(l->w + 0.5); out[*n].h = (int)(l->h + 0.5); out[*n].radius = (int)(l->cr + 0.5); out[*n].mode = (l->w < 160 || l->h < 160) ? 10 : 9;
