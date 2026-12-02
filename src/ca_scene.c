@@ -598,6 +598,7 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 			if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: context %u: root layer %llx\n", (unsigned)msg_ctx, (unsigned long long)rid);
 			for (k = 0; k < S->nroots; k++) if (S->rootctx[k] == msg_ctx) break;
 			if (k < MAXROOTS) { S->rootctx[k] = msg_ctx; S->rootid[k] = rid; if (k == S->nroots) S->nroots++; }
+			else { static int warned; if (warned++ < 8) fprintf(stderr, "ca_scene: the scene of client %u has %d roots: the root of context %u has no room (it is never painted)\n", (unsigned)S->ctx, MAXROOTS, (unsigned)msg_ctx); }
 		}
 		else if (op == 3 || op == 0x1a || op == 0x1c || op == 0x1d || op == 0x1e || op == 0xb || op == 0xc) u64(&r);
 		else if (op == 9) { u8(&r); u8(&r); }
