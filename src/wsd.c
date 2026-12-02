@@ -253,6 +253,20 @@ static int peer_pid(int fd)
 
 #define conn_by_id wsd_conn_by_id
 
+/* The click state of mouse events (CGEvent field 1, NSEvent clickCount): the Mac's HID system counts it, not the application: a press of the same button within the click
+ * time (kIOHIDClickTimeKey, 0.5 s, down to down) and the click space (a few points) of the last press of that window continues the series (2 = double click), anything
+ * else starts a new one; the release carries the count of its press.  Every mouse event used to say 1, so no double click ever reached AppKit. */
+static int g_click_state = 1;
+static void count_click(const ws_event *e)
+{
+	static struct { int64_t ms; int x, y, n, b; ws_wid wid; } last;
+	if (e->type != WS_EV_MOUSE_DOWN) return;
+	struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); int64_t ms = (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; int b = (e->buttons & 2) ? 2 : (e->buttons & 4) ? 4 : 1;
+	if (last.n && ms - last.ms < 30) return;						/* the same press offered a second time (another owner of the event) */
+	if (last.n && last.b == b && last.wid == e->wid && ms - last.ms <= 500 && abs(e->x - last.x) <= 4 && abs(e->y - last.y) <= 4) { last.n++; }
+	else { last.n = 1; last.b = b; last.wid = e->wid; last.x = e->x; last.y = e->y; }
+	last.ms = ms; g_click_state = last.n;
+}
 /* listen-only event taps: every event queued for a window is also serialized as a CGEvent record and offered to the taps (src/sls_tap.c) */
 static void tap_deliver(const ws_event *e)
 {
@@ -260,8 +274,8 @@ static void tap_deliver(const ws_event *e)
 	float gx = (float)(f.x + e->x), gy = (float)(f.y + e->y);
 	switch (e->type) {
 	case WS_EV_MOUSE_MOVE: cg = (e->buttons & 1) ? 6 : (e->buttons & 2) ? 7 : 5; n = ws_evrec_make_mouse(rec, sizeof rec, cg, gx, gy, e->flags, 0, 0, 0); break;      /* a move with a button down is a drag */
-	case WS_EV_MOUSE_DOWN: cg = (e->buttons & 2) ? 3 : 1; n = ws_evrec_make_mouse(rec, sizeof rec, cg, gx, gy, e->flags, 1, (e->buttons & 2) ? 1 : 0, 0); break;
-	case WS_EV_MOUSE_UP: cg = (e->buttons & 2) ? 4 : 2; n = ws_evrec_make_mouse(rec, sizeof rec, cg, gx, gy, e->flags, 1, (e->buttons & 2) ? 1 : 0, 0); break;
+	case WS_EV_MOUSE_DOWN: cg = (e->buttons & 2) ? 3 : 1; n = ws_evrec_make_mouse(rec, sizeof rec, cg, gx, gy, e->flags, g_click_state, (e->buttons & 2) ? 1 : 0, 0); break;
+	case WS_EV_MOUSE_UP: cg = (e->buttons & 2) ? 4 : 2; n = ws_evrec_make_mouse(rec, sizeof rec, cg, gx, gy, e->flags, g_click_state, (e->buttons & 2) ? 1 : 0, 0); break;
 	case WS_EV_KEY_DOWN: cg = 10; n = ws_evrec_make_key(rec, sizeof rec, 1, e->key, e->flags, gx, gy, 0, 0, 0x0a); break;
 	case WS_EV_KEY_UP: cg = 11; n = ws_evrec_make_key(rec, sizeof rec, 0, e->key, e->flags, gx, gy, 0, 0, 0x0a); break;
 	default: return;
@@ -343,7 +357,7 @@ static void push_event(void *ctx, uint32_t owner, const ws_event *e0)
 		owner = sls_menubar_shown_owner(); conn *oc = conn_by_id(owner); ev.wid = oc && oc->mach ? 0 : sls_menubar_shown_image(); }
 	if (owner == 0) { ws_wid b = sls_render_bound_window(ev.wid); if (b) { ev.wid = b; owner = ws_window_owner(srv, b); } }
 	if (ev.type == WS_EV_MOUSE_DOWN && ev.wid && sls_statusbar_is_item(ev.wid)) sls_menubar_clear_forced_inactive();	/* a click on a status item ends a forced inactive bar (PKGRetargetEventForStatusItems on the Mac) */	/* the keyboard focus can sit on the render window that shows a client's window: its events are the client window's */
-	tap_deliver(e);
+	count_click(e); tap_deliver(e);
 	conn *c = conn_by_id(owner);
 	if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer: event %d for window %u -> owner %u (%s)\n", e->type, (unsigned)e->wid, owner, c ? (c->efd >= 0 ? "pushed" : "no event channel") : "no connection");
 	if (!c || c->efd < 0) return;
@@ -352,8 +366,8 @@ static void push_event(void *ctx, uint32_t owner, const ws_event *e0)
 		float gx = (float)(f.x + e->x), gy = (float)(f.y + e->y);
 		switch (e->type) {
 		case WS_EV_MOUSE_MOVE: cg = (e->buttons & 1) ? 6 : (e->buttons & 2) ? 7 : 5; n = ws_evrec_make_mouse(rec, sizeof rec, cg, gx, gy, e->flags, 0, 0, 0); break;      /* a move with a button down is a drag */
-		case WS_EV_MOUSE_DOWN: cg = (e->buttons & 2) ? 3 : 1; n = ws_evrec_make_mouse(rec, sizeof rec, cg, gx, gy, e->flags, 1, (e->buttons & 2) ? 1 : 0, 0); break;
-		case WS_EV_MOUSE_UP: cg = (e->buttons & 2) ? 4 : 2; n = ws_evrec_make_mouse(rec, sizeof rec, cg, gx, gy, e->flags, 1, (e->buttons & 2) ? 1 : 0, 0); break;
+		case WS_EV_MOUSE_DOWN: cg = (e->buttons & 2) ? 3 : 1; n = ws_evrec_make_mouse(rec, sizeof rec, cg, gx, gy, e->flags, g_click_state, (e->buttons & 2) ? 1 : 0, 0); break;
+		case WS_EV_MOUSE_UP: cg = (e->buttons & 2) ? 4 : 2; n = ws_evrec_make_mouse(rec, sizeof rec, cg, gx, gy, e->flags, g_click_state, (e->buttons & 2) ? 1 : 0, 0); break;
 		case WS_EV_SCROLL: cg = 22; n = ws_evrec_make_scroll(rec, sizeof rec, gx, gy, e->flags, e->dx, e->dy, e->continuous, 0); break;
 		case WS_EV_KEY_DOWN: cg = 10; n = ws_evrec_make_key(rec, sizeof rec, 1, e->key, e->flags, gx, gy, 0, cgkey_char(e->key, e->flags), 0x0a); break;
 		case WS_EV_KEY_UP: cg = 11; n = ws_evrec_make_key(rec, sizeof rec, 0, e->key, e->flags, gx, gy, 0, cgkey_char(e->key, e->flags), 0x0a); break;
