@@ -224,6 +224,7 @@ int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy)
 		struct timespec ts_; clock_gettime(CLOCK_MONOTONIC, &ts_); double tnow = ts_.tv_sec + ts_.tv_nsec / 1e9;
 		for (k2 = 0; k2 < 64; k2++) if (seen[k2].id == g->backdrop_id) { slot = k2; break; }
 		if (slot < 0) for (k2 = 0; k2 < 64; k2++) if (!seen[k2].id) { slot = k2; seen[k2].id = g->backdrop_id; seen[k2].l = -1; break; }
+		if (slot < 0) { slot = 0; for (k2 = 1; k2 < 64; k2++) if (seen[k2].t < seen[slot].t) slot = k2; seen[slot].id = g->backdrop_id; seen[slot].l = -1; seen[slot].t = 0; }	/* full (every window AppKit makes has backdrops of its own, and the table kept the first 64 for ever: no luma was sent after them): the one seen longest ago goes */
 		if (getenv("WS_GLASS_LUMA_ALL") && *getenv("WS_GLASS_LUMA_ALL")) { static int c3; if (c3++ < 400) fprintf(stderr, "glass_luma %d,%d %dx%d %.4f\n", sx, sy, sw, sh, luma); }
 		/* update_backdrop_luma samples each tracked backdrop whose group was rendered again (its generation changed) and sends the value every time, changed or not: SwiftUI smooths it over the messages (one message moved inputFaceColorMatrixWhite 0.95 -> 0.9497 and the transition stopped).
 		 * Here a shape is drawn only when its region was damaged, which is that condition; the Mac's sample period (next time rounded to 1/4 s) would need a compose scheduled for later, so every draw sends */

@@ -199,10 +199,14 @@ static ws_wid add_window(ws_server *s, ws_rect f, ws_surface *b, const char *shm
 	return w->id;
 }
 
+void sls_render_window_released(ws_wid wid);
+__attribute__((weak)) void sls_render_window_released(ws_wid wid) { (void)wid; }	/* SkyLight/server/sls_carender.c defines the real one: the render windows that show a released window go with it; the unit tests link server.c without it */
 int ws_release_window(ws_server *s, ws_wid id)
 {
 	window *w = get(s, id);
 	if (!w) return -1;
+	sls_render_window_released(id);		/* may release windows of its own: w is looked up again */
+	if (!(w = get(s, id))) return -1;
 	if (s->grab == id) s->grab = 0;
 	if (s->key_win == id) s->key_win = 0;
 	for (size_t i = 0; i < s->n; i++) { if (s->win[i].parent == id) s->win[i].parent = 0; if (s->win[i].mvparent == id) s->win[i].mvparent = 0; if (s->win[i].ogparent == id) s->win[i].ogparent = 0; }       /* children of a destroyed window lose their parent / groups */

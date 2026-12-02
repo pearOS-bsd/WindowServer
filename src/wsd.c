@@ -1761,6 +1761,7 @@ int main(int argc, char **argv)
 				dirty = 1;
 				if (c->efd >= 0) close(c->efd);
 				close(fd); c->fd = -1; c->efd = -1;
+				if (cals >= 0 && c->mach) { int cp = c->cpid ? c->cpid : c->pid; if (cp > 0 && !wsd_conn_by_client_pid(cp)) wsd_ca_client_closed(srv, cp); }	/* a client that was killed: its render windows and layers go now (a zombie still passes kill(pid, 0)) */
 			}
 		}
 		{ int pcx, pcy; ws_cursor_pos(srv, &pcx, &pcy); sls_scoreboard_set_cursor(pcx, pcy); sls_scoreboard_set_input(ws_server_buttons(srv), ws_server_modifier_flags(srv)); }   /* the cursor, the buttons and the modifiers in the event scoreboard that SkyLight clients read */
