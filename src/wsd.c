@@ -1720,7 +1720,7 @@ int main(int argc, char **argv)
 				close(fd); c->fd = -1; c->efd = -1;
 			}
 		}
-		{ int pcx, pcy; ws_cursor_pos(srv, &pcx, &pcy); sls_scoreboard_set_cursor(pcx, pcy); }   /* the cursor in the event scoreboard that SkyLight clients read */
+		{ int pcx, pcy; ws_cursor_pos(srv, &pcx, &pcy); sls_scoreboard_set_cursor(pcx, pcy); sls_scoreboard_set_input(ws_server_buttons(srv), ws_server_modifier_flags(srv)); }   /* the cursor, the buttons and the modifiers in the event scoreboard that SkyLight clients read */
 		sls_menubar_refresh(w, h);                                                 /* the bar of the active application (it may have changed with the key window) */
 		if (vnc_ls >= 0 && wsd_vnc_backlog()) wsd_vnc_flush();                      /* a slow viewer: keep draining its queue between other work */
 		if (vnc_ls >= 0) {                                                         /* update the viewer when it asked and something moved or changed */
