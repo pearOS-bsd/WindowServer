@@ -151,7 +151,7 @@ DESTDIR ?=
 install: WindowServer tools_all
 	install -d $(DESTDIR)$(PREFIX)/sbin $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/include/wsbsd $(DESTDIR)$(PREFIX)/lib $(DESTDIR)$(PREFIX)/etc/rc.d $(DESTDIR)$(PREFIX)/share/man/man8
 	install -m 0755 WindowServer $(DESTDIR)$(PREFIX)/sbin/WindowServer
-	install -m 0755 wsspace wsshot wsshow wscarender wsclick wskey wsdrag wswins wsfps wsmove wscursor $(DESTDIR)$(PREFIX)/bin/
+	install -m 0755 wsspace wsshot wsshow wscarender wsclick wskey wsdrag wswins wshit wsfps wsmove wscursor $(DESTDIR)$(PREFIX)/bin/
 	sed 's|%%PREFIX%%|$(PREFIX)|g' dist/wsstart > $(DESTDIR)$(PREFIX)/bin/wsstart && chmod 0755 $(DESTDIR)$(PREFIX)/bin/wsstart
 	sed 's|%%PREFIX%%|$(PREFIX)|g' dist/WindowServer.rc > $(DESTDIR)$(PREFIX)/etc/rc.d/WindowServer && chmod 0555 $(DESTDIR)$(PREFIX)/etc/rc.d/WindowServer
 	install -d $(DESTDIR)$(PREFIX)/etc/xdg/fastfetch $(DESTDIR)$(PREFIX)/share/wsbsd $(DESTDIR)$(PREFIX)/etc/profile.d
@@ -191,6 +191,8 @@ wsdrag: tools/wsdrag.c libwsclient.a
 	$(CC) $(CFLAGS) -o $@ tools/wsdrag.c libwsclient.a $(LDLIBS)
 wswins: tools/wswins.c libwsclient.a
 	$(CC) $(CFLAGS) -o $@ tools/wswins.c libwsclient.a $(LDLIBS)
+wshit: tools/wshit.c libwsclient.a
+	$(CC) $(CFLAGS) -o $@ tools/wshit.c libwsclient.a $(LDLIBS)
 wsgrey: tools/wsgrey.c libwsclient.a
 	$(CC) $(CFLAGS) -o $@ tools/wsgrey.c libwsclient.a $(LDLIBS)
 wsfps: tools/wsfps.c libwsclient.a
@@ -199,7 +201,7 @@ wsmove: tools/wsmove.c libwsclient.a
 	$(CC) $(CFLAGS) -o $@ tools/wsmove.c libwsclient.a $(LDLIBS)
 wscursor: tools/wscursor.c libwsclient.a
 	$(CC) $(CFLAGS) -o $@ tools/wscursor.c libwsclient.a $(LDLIBS)
-tools_all: wsspace wsshot wsshow wscarender wsclick wskey wsdrag wswins wsfps wsmove wscursor
+tools_all: wsspace wsshot wsshow wscarender wsclick wskey wsdrag wswins wshit wsfps wsmove wscursor
 
 # start WindowServer, draw the test window through the protocol, save window.ppm (window.png on macOS), stop WindowServer
 demo: WindowServer test_window
