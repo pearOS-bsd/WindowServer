@@ -19,6 +19,7 @@ static int fail;
 enum { CW = 720, CH = 436 };
 static uint8_t cv[CW * CH * 4];
 /* a layer: frame (x, y, w, h) in its parent (anchor point 0, 0: position = frame origin), flip = geometryFlipped, bounds origin (bx, by), colour r g b (opaque) or -1 for none */
+static void flags(uint64_t id, uint32_t f) { find(id)->unk[2] |= f; }
 static void mk(uint64_t id, uint64_t parent, double x, double y, double w, double h, int flip, double bx, double by, int r, int g, int b)
 {
 	layer_t *l = get(id);
@@ -108,6 +109,27 @@ int main(void)
 	paint();
 	/* the layer 2 is flipped: its sublayer 3 is at the top of it (canvas rows CH - 200 .. CH - 100); 3 is flipped again, so its child measures from 3's bottom (row CH - 100): 10 .. 30 above, rows CH - 130 .. CH - 110 */
 	CHECK(at(15, CH - 120) == RED && at(15, CH - 90) != RED && at(15, CH - 150) != RED, "two flips: child measures from the bottom: %06x %06x %06x", at(15, CH - 120), at(15, CH - 90), at(15, CH - 150));
+
+
+	/* 7. masksToBounds (bit 0x100 of the flag word): the children of the clip view are cut at its bounds, also a flipped one with a bounds origin; a hidden layer (0x400) and its sublayers are not drawn */
+	ca_reset(); S = calloc(1, sizeof *S);
+	mk(1, 0, 0, 0, CW, CH, 0, 0, 0, 255, 255, 255);
+	mk(2, 1, 0, 0, 300, 200, 1, 0, 0, -1, 0, 0);					/* scroll view */
+	mk(3, 2, 0, 0, 300, 172, 0, 0, -28, -1, 0, 0);					/* clip view, bottom 172 of the 200, bounds origin -28 */
+	flags(3, 0x100);
+	mk(4, 3, 0, 0, 300, 600, 0, 0, 0, 0, 255, 0);					/* a document taller than the clip view, green */
+	mk(5, 2, 0, 0, 300, 28, 0, 0, 0, 255, 255, 0);					/* the header on top, yellow */
+	paint();
+	CHECK(at(100, CH - 200 + 10) == YELLOW, "clip: header: %06x", at(100, CH - 200 + 10));
+	/* the clip view's frame is (0,0,300,172) from the top of the scroll view: rows 0..172 of the scroll view's 200 high area; the document starts 28 below the clip's top and is cut at 172 */
+	CHECK(at(100, CH - 200 + 100) == GREEN, "clip: document inside: %06x", at(100, CH - 200 + 100));
+	CHECK(at(100, CH - 200 + 172 + 5) == 0xffffff, "clip: nothing below the clip view's bounds: %06x", at(100, CH - 200 + 177));
+	CHECK(at(100, CH - 5) == 0xffffff, "clip: the document does not run below the scroll view: %06x", at(100, CH - 5));
+	/* the same without the flag: the document runs on */
+	find(3)->unk[2] &= ~0x100u; paint();
+	CHECK(at(100, CH - 200 + 172 + 5) != 0xffffff, "unclipped: the document runs on: %06x", at(100, CH - 200 + 177));
+	flags(3, 0x100); flags(4, 0x400); paint();
+	CHECK(at(100, CH - 200 + 100) != GREEN, "hidden: the document is not drawn: %06x", at(100, CH - 200 + 100));
 
 	if (!fail) printf("scroll: all checks passed\n");
 	return fail != 0;

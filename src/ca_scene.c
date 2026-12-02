@@ -93,6 +93,15 @@ static ca_watch_fn queue_watcher;
 void ca_set_queue_watcher(ca_watch_fn fn) { queue_watcher = fn; }
 static void *ool_ctx;
 void ca_set_dir(const char *d) { cadir = d; }
+/* CA_RAW=dir: the commits as they arrive (ca.bin: u32 length + message, repeated) and their out-of-line data (ca-ool-<msg>-<desc>.bin) are written to dir, in the form of carender-stub's CARENDER_TRACE capture: tools/caoffline
+ * paints them again without a window server (the Cocoa Finder's scroll views were worked out that way).  Read at every commit: with the window server's environment file it is switched on and off at run time. */
+static int raw_msg, raw_n;	/* the number of the current message among the dumped ones that carry out-of-line data: caoffline numbers them from 0 */
+static uint8_t *ool_load_dump(int msg, int desc, size_t *sz)
+{
+	uint8_t *p = ool_loader(ool_ctx, msg, desc, sz); const char *d = getenv("CA_RAW");
+	if (p && d && *d) { char nm[600]; snprintf(nm, sizeof nm, "%s/ca-ool-%02d-%d.bin", d, raw_msg, desc); FILE *f = fopen(nm, "wb"); if (f) { fwrite(p, 1, *sz, f); fclose(f); } }
+	return p;
+}
 void ca_set_ool_loader(ca_ool_fn fn, void *ctx) { ool_loader = fn ? fn : file_ool; ool_ctx = ctx; }
 int ca_nlayers(void) { int n = 0; for (int i = 0; i < nscenes; i++) n += scenes[i]->nlayers; return n; }
 int ca_nimages(void) { int n = 0; for (int i = 0; i < nscenes; i++) n += scenes[i]->nimages; return n; }
@@ -456,7 +465,7 @@ static void do_layer(rd *r, int depth, uint64_t id)
 		if (ct.has_shape && getenv("CA_DEBUG_EXT")) fprintf(stderr, "ca_scene: layer %llx image %dx%d shape %d %d %d %d\n", (unsigned long long)id, ct.w, ct.h, ct.shape[0], ct.shape[1], ct.shape[2], ct.shape[3]);
 		if (ct.kind == 1 && ct.attached == 2 && cur_ool_msg >= 0) {		/* shared memory: the next memory-entry port of the message that carender-stub could map */
 			uint8_t *px = NULL; size_t sz = 0;
-			while (px == NULL && port_taken < n_port) px = ool_loader(ool_ctx, cur_ool_msg, port_desc[port_taken++], &sz);
+			while (px == NULL && port_taken < n_port) px = ool_load_dump(cur_ool_msg, port_desc[port_taken++], &sz);
 			if (px) {
 				img_t im; im.w = ct.w; im.h = ct.h; im.bpp = ct.bpp; im.stride = ct.stride > 0 ? ct.stride : ct.w * ct.bpp; im.px = px;
 				{	/* a CA::Render::Shmem of an Image starts with a header (u32: 2, 2, data offset 0x100, format, width, height, width, height ...: seen in the memory of SwiftUI's Text, 9 = A8); the pixels follow it */
@@ -471,7 +480,7 @@ static void do_layer(rd *r, int depth, uint64_t id)
 			}
 		} else if (ct.kind == 1 && ct.attached == 3 && cur_ool_msg >= 0) {		/* an image queue: its memory is the next memory-entry port; the side that has it mapped is asked to watch it */
 			uint8_t *px = NULL; size_t sz = 0; int desc = -1;
-			while (px == NULL && port_taken < n_port) { desc = port_desc[port_taken++]; px = ool_loader(ool_ctx, cur_ool_msg, desc, &sz); }
+			while (px == NULL && port_taken < n_port) { desc = port_desc[port_taken++]; px = ool_load_dump(cur_ool_msg, desc, &sz); }
 			if (px) {
 				free(px);
 				if (ct.imgid == 0) { ct.imgid = id ^ 0x5149000000000000ULL; l->img = ct.imgid; }	/* an ImageQueue given inline (not an object definition) has no id of its own: the layer's */
@@ -497,7 +506,7 @@ static void do_layer(rd *r, int depth, uint64_t id)
 			}
 		} else if (ct.kind == 1 && ct.attached && cur_ool_msg >= 0 && ool_taken < n_ool) {
 			size_t sz = 0;
-			uint8_t *px = ool_loader(ool_ctx, cur_ool_msg, ool_desc[ool_taken++], &sz);
+			uint8_t *px = ool_load_dump(cur_ool_msg, ool_desc[ool_taken++], &sz);
 			if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: layer %llx out-of-line image %dx%d bpp %d stride %d: %s, %zu bytes, need %zu\n", (unsigned long long)id, ct.w, ct.h, ct.bpp, ct.stride, px ? "loaded" : "NOT LOADED", sz, (size_t)(ct.stride > 0 ? ct.stride : ct.w * ct.bpp) * (ct.h > 0 ? ct.h - 1 : 0) + (size_t)ct.w * ct.bpp);
 			if (px) {
 				img_t im; im.w = ct.w; im.h = ct.h; im.bpp = ct.bpp; im.stride = ct.stride > 0 ? ct.stride : ct.w * ct.bpp; im.px = px;
@@ -542,6 +551,7 @@ int ca_resynced(void) { int n = 0; for (int i = 0; i < nscenes; i++) n += scenes
 static void message(const uint8_t *m, size_t n, int *nmsg)
 {
 	if (n < 0x1c) return;
+	{ const char *d = getenv("CA_RAW"); if (d && *d) { char nm[600]; snprintf(nm, sizeof nm, "%s/ca.bin", d); FILE *f = fopen(nm, "ab"); if (f) { uint32_t n32 = (uint32_t)n, b0; memcpy(&b0, m, 4); if (b0 & 0x80000000u) raw_msg = raw_n++; fwrite(&n32, 4, 1, f); fwrite(m, 1, n, f); fclose(f); } } }
 	uint32_t bits; memcpy(&bits, m, 4);
 	size_t st = 0x1c;
 	n_ool = 0; ool_taken = 0; cur_ool_msg = -1; n_port = 0; port_taken = 0;
@@ -555,7 +565,7 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 	uint32_t mid; memcpy(&mid, m + 0x14, 4);
 	uint8_t *ool0 = NULL; size_t osz = 0;
 	if ((mid == 0x9c43 || mid == 0x9c45) && (bits & 0x80000000u) && n_ool >= 1 && cur_ool_msg >= 0) {	/* a large commit: its command stream is the first out-of-line descriptor, the images follow */
-		ool0 = ool_loader(ool_ctx, cur_ool_msg, ool_desc[0], &osz); ool_taken = 1;
+		ool0 = ool_load_dump(cur_ool_msg, ool_desc[0], &osz); ool_taken = 1;
 		if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: large commit %d: stream %zu bytes (%s), %d out-of-line descriptors\n", cur_ool_msg, osz, ool0 ? "loaded" : "NOT LOADED", n_ool);
 		if (ool0 == NULL) return;
 	}
@@ -685,10 +695,11 @@ static float half(uint16_t h)
 	else o = (s << 31) | ((e + 112) << 23) | (m << 13);
 	float f; memcpy(&f, &o, 4); return f;
 }
-typedef struct { uint8_t *px; int w, h, stride; } ca_canvas;
+typedef struct { uint8_t *px; int w, h, stride; int clip, cx0, cy0, cx1, cy1; } ca_canvas;	/* clip: the painting is limited to the rectangle cx0, cy0 .. cx1, cy1 (canvas pixels, rows from the top): the masksToBounds layers on the way down the tree */
 static void blend(ca_canvas *win, int x, int y, int r, int g, int b, int a)
 {
 	if (x < 0 || y < 0 || x >= win->w || y >= win->h || a <= 0) return;
+	if (win->clip && (x < win->cx0 || x >= win->cx1 || y < win->cy0 || y >= win->cy1)) return;
 	uint8_t *p = win->px + (size_t)y * win->stride + x * 4;
 	if (a > 255) a = 255;
 	p[0] = (uint8_t)((p[0] * (255 - a) + b * a) / 255); p[1] = (uint8_t)((p[1] * (255 - a) + g * a) / 255); p[2] = (uint8_t)((p[2] * (255 - a) + r * a) / 255); p[3] = (uint8_t)(a + p[3] * (255 - a) / 255);
@@ -697,6 +708,7 @@ static void blend(ca_canvas *win, int x, int y, int r, int g, int b, int a)
 static void blend_pm(ca_canvas *win, int x, int y, double r, double g, double b, double a)
 {
 	if (x < 0 || y < 0 || x >= win->w || y >= win->h) return;
+	if (win->clip && (x < win->cx0 || x >= win->cx1 || y < win->cy0 || y >= win->cy1)) return;
 	uint8_t *p = win->px + (size_t)y * win->stride + x * 4;
 	double k = 1.0 - a, v[4] = { p[0] * k + b * 255, p[1] * k + g * 255, p[2] * k + r * 255, p[3] * k + a * 255 };
 	for (int q = 0; q < 4; q++) p[q] = (uint8_t)(v[q] > 255 ? 255 : v[q] < 0 ? 0 : v[q] + 0.5);
@@ -856,6 +868,11 @@ static float *lanczos_resize(const img_t *im, int dw, int dh)
 static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth, int pflip, double ph);
 static void paint_layer(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth) { paint_layer_f(win, id, ox, oy, pbx, pby, op, depth, 0, 0); }
 static uint8_t *split_under; static int split_ustride, split_done;	/* ca_paint_root_split: the canvas so far moves there at the first glass backdrop */
+/* The flags of a layer, the word at pod offset 8 (unk[2]): the names come from CA::Render::Layer::show (decompiled; it tests the bits of the qword at +0x28 of the layer, the high half is this word): bit 0x28
+ * (0x100) masksToBounds, 0x2a (0x400) hidden, 0x2b (0x800) geometryFlipped, 0x30 / 0x32 / 0x33 contentsDither false / contentsAlignsToPixels / contentsOpaque (high word bits 16, 18, 19). */
+#define CA_MASKS_TO_BOUNDS 0x100
+#define CA_HIDDEN 0x400
+#define CA_FLIPPED 0x800
 /* The y (from the bottom of the parent, in the parent's frame) of a child whose frame is fy (measured from the top, down) in a parent of height ph whose bounds origin is pby: the child's top is fy - pby below the
  * parent's top (a point of the parent's space is at the parent's frame origin + the point - the parent's bounds origin, here along y downwards: AppKit's scroll views put their clip view's bounds origin at
  * -28 or so for the table header, and the document view then sits that far below the top of the clip view). */
@@ -866,6 +883,7 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 	layer_t *l = find(id);
 	int H = win->h;
 	if (!l || depth > 64) return;
+	if (l->unk[2] & CA_HIDDEN) return;		/* a hidden layer and its sublayers are not drawn (AppKit hides the overlay scrollers' knob slot, the knob of a slider that is not tracked ...) */
 	{ static const char *cw; static int cwi = -2; if (cwi == -2) { cw = getenv("CA_TREE_CANVAS"); cwi = cw ? atoi(cw) : -1; }	/* CA_TREE_CANVAS=W: the geometry of the trees painted on a canvas W wide; the file /tmp/ca-tree-canvas (a width, read again at every root) does the same without a restart of the window server */
 	  if (depth == 0 && !cw) { FILE *tf = fopen("/tmp/ca-tree-canvas", "r"); int v = 0; if (tf) { if (fscanf(tf, "%d", &v) != 1) v = 0; fclose(tf); } cwi = v > 0 ? v : -1; }
 	  if (cwi > 0 && win->w == cwi) fprintf(stderr, "ca_tree: d%d %llx pos %g,%g bounds %g,%g %gx%g anchor %d words %08x %08x %08x %08x %08x pflip %d ph %g canvas %dx%d nsubs %d img %d\n", depth, (unsigned long long)id, l->dd[0], l->dd[1], l->dd[2], l->dd[3], l->w, l->h, l->has_anc, l->unk[0], l->unk[1], l->unk[2], l->unk[3], l->unk[4], pflip, ph, win->w, win->h, l->nsubs, l->img != 0); }
@@ -881,6 +899,12 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 	if (pflip && depth > 0) fy = flipped_y(ph, fy, pby, l->h);
 	double x = depth == 0 ? 0 : ox + fx - pbx, y = depth == 0 ? 0 : oy + fy - (pflip ? 0 : pby), o = (l->unk[0] & 0xff) / 255.0, a = l->any_col ? l->col[3] : 0.0;	/* measured against the layer tree of the same window on the Mac (SwiftUI/tests/hello, TREE lines): the opacity is the byte at pod + 0x14 (0xff = 1.0; 0x1a = the CAChameleonLayer's 0.1), the colour floats are the background colour PREMULTIPLIED (white at alpha 0.098 is 0.098 0.098 0.098 0.098) and the fifth float is not the opacity (it is 0 for translucent fills, 1 for opaque ones) */
 	double op2 = op * (o > 0 ? (o > 1 ? 1 : o) : 0);
+	int saved_clip = win->clip, scx0 = win->cx0, scy0 = win->cy0, scx1 = win->cx1, scy1 = win->cy1;
+	if ((l->unk[2] & CA_MASKS_TO_BOUNDS) && depth > 0 && l->w > 0 && l->h > 0) {		/* masksToBounds: what this layer and its sublayers draw is cut at its bounds (a scroll view's clip view: the rows scrolled out of view) */
+		int x0 = (int)floor(x), y0 = (int)floor(H - (y + l->h)), x1 = (int)ceil(x + l->w), y1 = (int)ceil(H - y);
+		if (win->clip) { if (x0 < win->cx0) x0 = win->cx0; if (y0 < win->cy0) y0 = win->cy0; if (x1 > win->cx1) x1 = win->cx1; if (y1 > win->cy1) y1 = win->cy1; }
+		win->clip = 1; win->cx0 = x0; win->cy0 = y0; win->cx1 = x1; win->cy1 = y1;
+	}
 	if (l->w > 0 && l->h > 0 && op2 > 0) {
 		int bx = (int)x, by = (int)(H - (y + l->h)), iw = (int)l->w, ih = (int)l->h;
 		if (l->has_sh && (l->unk[0] >> 8 & 0xff) && a > 0) {	/* the shadow: the layer's rectangle blurred (gaussian, sigma = radius / 2), black, drawn under the layer, before its fill */
@@ -999,9 +1023,10 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 			S = scenes[k]; if (getenv("CA_HOST_DEBUG")) { layer_t *hr = find(S->rootid[j]); if (hr) fprintf(stderr, "ca_scene: host %u at %g,%g (layer %gx%g, canvas %dx%d): root %gx%g dd %g %g %g %g unk2 %#x nsubs %d\n", hc, x, y, l->w, l->h, win->w, win->h, hr->w, hr->h, hr->dd[0], hr->dd[1], hr->dd[2], hr->dd[3], hr->unk[2], hr->nsubs); for (int q = 0; q < hr->nsubs && q < 2; q++) { layer_t *hc2 = find(hr->subs[q]); if (hc2) fprintf(stderr, "ca_scene:   sub %gx%g dd %g %g %g %g unk %#x %#x %#x %#x nsubs %d\n", hc2->w, hc2->h, hc2->dd[0], hc2->dd[1], hc2->dd[2], hc2->dd[3], hc2->unk[0], hc2->unk[1], hc2->unk[2], hc2->unk[3], hc2->nsubs); } } paint_layer_f(win, S->rootid[j], x, y, 0, 0, op2, depth + 1, 0, 0); S = sv;
 		}
 		l = find(id);
-		if (!l) return;
+		if (!l) { win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1; return; }
 	}
-	for (int i = 0; i < l->nsubs; i++) paint_layer_f(win, l->subs[i], x, y, l->dd[2], l->dd[3], op2 > 0 ? op2 : op, depth + 1, (depth > 0 && pflip) != ((l->unk[2] & 0x800) != 0), l->h);	/* the flip accumulates down the tree (each geometryFlipped toggles its sublayers' coordinate system relative to its parent's): the clip view and the document view of a scroll view have none of their own but sit in the flipped scroll view */
+	for (int i = 0; i < l->nsubs; i++) paint_layer_f(win, l->subs[i], x, y, l->dd[2], l->dd[3], op2 > 0 ? op2 : op, depth + 1, (depth > 0 && pflip) != ((l->unk[2] & CA_FLIPPED) != 0), l->h);	/* the flip accumulates down the tree (each geometryFlipped toggles its sublayers' coordinate system relative to its parent's): the clip view and the document view of a scroll view have none of their own but sit in the flipped scroll view */
+	win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1;
 }
 static void paint_scene(ca_canvas *win)
 {
@@ -1027,7 +1052,7 @@ static uint64_t glass_sdf_id; static float glass_sdf_k;
 static double glass_gbr[4];	/* where the last gaussianBlur backdrop met lies (walk coordinates): its blur feeds only the glass inside it (Control Center's panel), not a shape beside it (a window's title bar backdrop) */	/* the CASDFLayer whose subtree the walk is in, and its smoothness */
 static void glass_walk(uint64_t id, double ox, double oy, double pbx, double pby, int pflip, double ph, int H, ca_glass *out, int max, int *n, int depth, const layer_t *gl, float gb)
 {
-	layer_t *l = find(id); if (!l || depth > 64) return;
+	layer_t *l = find(id); if (!l || depth > 64 || (l->unk[2] & CA_HIDDEN)) return;
 	/* the frame of the layer as paint_layer_f has it (CA::Render::Layer::compute_frame_offset): position - (anchor * size + bounds origin), in the parent's bounds space, flipped in a flipped parent */
 	double ax = (l->unk[3] >> 24) & 1 ? 0.0 : 0.5, ay = ax; if (l->has_anc && !((l->unk[3] >> 24) & 1)) { ax = l->anc[0]; ay = l->anc[1]; } double fx = l->dd[0] - ax * l->w, fy = l->dd[1] - ay * l->h;	/* the frame of the layer in its parent: position - anchor * size (its own bounds origin moves its sublayers, not itself) */
 	if (pflip && depth > 0) fy = flipped_y(ph, fy, pby, l->h);
@@ -1059,7 +1084,7 @@ static void glass_walk(uint64_t id, double ox, double oy, double pbx, double pby
 	uint64_t sv_id = glass_sdf_id; float sv_k = glass_sdf_k;
 	if (l->cls == 'S') { glass_sdf_id = id; glass_sdf_k = l->sdf_smooth; }
 	if (l->gblur > 0) { gb = l->gblur; glass_gbr[0] = x; glass_gbr[1] = y; glass_gbr[2] = l->w; glass_gbr[3] = l->h; }
-	for (int i = 0; i < l->nsubs; i++) { layer_t *c = find(l->subs[i]); glass_walk(l->subs[i], x, y, l->dd[2], l->dd[3], (depth > 0 && pflip) != ((l->unk[2] & 0x800) != 0), l->h, H, out, max, n, depth + 1, gl, gb); if (c && c->gp) gl = c; if (c && c->gblur > 0) gb = c->gblur; }
+	for (int i = 0; i < l->nsubs; i++) { layer_t *c = find(l->subs[i]); glass_walk(l->subs[i], x, y, l->dd[2], l->dd[3], (depth > 0 && pflip) != ((l->unk[2] & CA_FLIPPED) != 0), l->h, H, out, max, n, depth + 1, gl, gb); if (c && c->gp) gl = c; if (c && c->gblur > 0) gb = c->gblur; }
 	glass_sdf_id = sv_id; glass_sdf_k = sv_k;
 }
 /* the elements of one CASDFLayer become one shape when there are two or more (LayerNode::prepare_sublayers_if_needed, decompiled: try_inline_sdf_element_layer inlines only a
