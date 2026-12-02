@@ -722,6 +722,7 @@ ws_wid ws_find_window(ws_server *s, int x, int y)
 	for (size_t i = n; i-- > 0;) {
 		window *w = v[i];
 		if (EFFA(w) <= 0) continue;
+		if (w->level == 500) continue;                    /* kCGDraggingWindowLevel: the drag image of CoreDrag follows the pointer and never takes an event (its window is the size of the screen here; with it in the way the drag's mouse-dragged and mouse-up events went to a window of no view and the drag never ended) */
 		int in = 0;
 		if (w->nev) {                                     /* the event shape decides first */
 			for (int k = 0; k < w->nev && !in; k++) {
