@@ -30,6 +30,7 @@ static void mk(uint64_t id, uint64_t parent, double x, double y, double w, doubl
 }
 static void paint(void)
 {
+	if (!scenes) { scenes = calloc(1, sizeof *scenes); capscenes = 1; }
 	nscenes = 1; scenes[0] = S;
 	ca_paint_scene(0, cv, CW, CH, CW * 4);
 }

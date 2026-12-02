@@ -38,9 +38,10 @@ int main(void)
 	ca_scene_dirty_all(sc); d = 0;
 	for (int k = 0; k < 90; k++) d += ca_scene_root_take_dirty(sc, k);
 	CHECK(d == 90, "dirty_all: %d roots (want 90)", d);
-	/* the table is full at MAXROOTS and stays consistent */
-	for (uint32_t c = 91; c <= 200; c++) commit(client, 1000 + c, 0x100000000ULL * c + 1);
-	CHECK(ca_scene_nroots(sc) == MAXROOTS, "%d roots for 200 contexts (want the table size %d)", ca_scene_nroots(sc), MAXROOTS);
+	/* there is no limit: the table grows with the contexts */
+	for (uint32_t c = 91; c <= 1000; c++) commit(client, 1000 + c, 0x100000000ULL * c + 1);
+	CHECK(ca_scene_nroots(sc) == 1000, "%d roots for 1000 contexts (want 1000)", ca_scene_nroots(sc));
+	CHECK(ca_scene_root_ctx(sc, 999) == 2000, "the 1000th root is context %u (want 2000)", (unsigned)ca_scene_root_ctx(sc, 999));
 	ca_reset();
 	if (fail) { printf("%d check(s) failed\n", fail); return 1; }
 	printf("test_roots: ok\n");

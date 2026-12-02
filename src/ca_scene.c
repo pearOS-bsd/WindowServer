@@ -28,9 +28,9 @@ static uint64_t u64(rd *r) { uint64_t v = 0; if (r->p + 8 > r->n) { r->err = 1; 
 static const uint8_t *raw(rd *r, size_t k) { const uint8_t *p = r->b + r->p; if (k > r->n || r->p + k > r->n) { r->err = 1; return NULL; } r->p += k; return p; }
 
 /* ---- the scene ---- */
-#define MAXL 4096
 #define MAXS 64
 typedef struct shape shape_t;
+struct shape { int nt, np; uint8_t *types; double *pts; float fill[5]; float stroke[5]; double lw; int rule, cap, join; int has_path; };	/* a CAShapeLayer (CA::Render::ShapeLayer 0x33 with a CA::Render::Path 0x26): the path elements (0 move 1 line 2 quad 3 cubic 4 close) and their points, the fill and stroke colours (5 floats like a layer's), the fill rule */
 typedef struct { int n; float *v, *loc; double s[2], e[2]; int atom; } grad_t;	/* a CAGradientLayer: n stops (r g b a + 1 float each, premultiplied), locations, start and end points in unit coordinates, the atom of the type */
 typedef struct { int w, h, bpp, stride; uint8_t *px; } img_t;       /* stride: bytes of a row (the Image's row bytes: padded, 192 for 42 pixels) */
 typedef struct {
@@ -62,18 +62,21 @@ typedef struct {
 	double anc[2]; int has_anc;	/* the anchor point of a layer with an extension block (ext + 0xc0: two doubles, the second 16-byte record; CA::Render::Layer::compute_frame_offset and set_anchor_point, disassembled) */
 	uint32_t hostctx;	/* a CALayerHost ('H'): the render context whose root layer it shows (the status items that ControlCenter hosts, the wallpaper) */
 	int under_glass;	/* a vibrantColorMatrix layer drawn before the glass of its shape: the glass applies it to its backdrop, the painter leaves it out */	/* the layer's vibrantColorMatrix filter (inputColorMatrix, 4 x 5 row-major): what AppKit's glass without the SDF renderer uses (NSGlassEffectView on pearOS) */
+	uint32_t ctx;		/* the render context whose commit made the layer: it goes with it (ca_scene_context_release) */
 } layer_t;
-typedef struct { uint64_t id; img_t im; } imgent_t;
-#define MAXSCENES 16
-#define MAXROOTS 96		/* AppKit keeps the window (and the render context) of every menu it ever opened, so the Finder has one root for each of its menus, sub-menus and pop-ups next to the five menu bar images: with 16 the 17th menu of a session
-				 * got no root and was an empty frame (docs/development/MENUS.md, 6) */
-struct scene { layer_t layers[MAXL]; int nlayers; imgent_t images[MAXL]; int nimages; int nskipped; uint32_t ctx; int nroots; uint32_t rootctx[MAXROOTS]; uint64_t rootid[MAXROOTS]; uint8_t rootdirty[MAXROOTS]; };		/* rootctx/rootid: the root layer of each render context (op 7 of its first commit) */
-static struct scene *S, *scenes[MAXSCENES]; static int nscenes;		/* S: the scene that is being fed or painted */
-#define L (S->layers)
-#define nL (S->nlayers)
-#define IM (S->images)
-#define nIM (S->nimages)
+typedef struct { uint64_t id; img_t im; uint32_t ctx; } imgent_t;	/* ctx: the render context whose commit sent the image (it goes with it) */
+/* Nothing in the scene has a fixed size: a client keeps one render context for every window AppKit makes (the Cocoa Finder: one for each menu, sub-menu and pop-up it opens; docs/development/MENUS.md, 6); the roots,
+ * the layers and the images grow with the contexts and go with them (ca_scene_context_release).  Layers and images are kept in chunks that never move, so a pointer to a layer stays valid while the table grows. */
+#define LCH 256
+#define LAY(s, i) ((s)->lch[(i) >> 8][(i) & 255])
+#define IMG(s, i) ((s)->ich[(i) >> 8][(i) & 255])
+struct root { uint32_t ctx; uint64_t id; uint8_t used, dirty; };	/* the root layer of a render context (op 7 of its first commit); a free slot (used == 0) is taken by the next context: the windows of the window server are indexed by the slot */
+struct scene { layer_t **lch; int nlch; int nlayers; imgent_t **ich; int nich; int nimages; int nskipped; uint32_t ctx; int nroots, nlive, caproots; struct root *roots; };	/* nroots: the length of the root table (free slots included), nlive: the roots in use */
+static struct scene *S, **scenes; static int nscenes, capscenes;		/* S: the scene that is being fed or painted */
+static uint32_t cur_ctx;			/* the context whose commit is being decoded: the layers and images it makes are its own */
 #define skipped (S->nskipped)
+#define nL (S->nlayers)
+#define nIM (S->nimages)
 static const char *cadir = ".";
 static uint8_t *file_ool(void *ctx, int msg, int desc, size_t *sz)
 {
@@ -89,7 +92,7 @@ static uint8_t *file_ool(void *ctx, int msg, int desc, size_t *sz)
 static ca_ool_fn ool_loader = file_ool;
 /* image queues: which image (the ImageQueue object's id) of which scene a queue's memory (message, descriptor) feeds */
 #define MAXQ 32
-static struct { int used, msg, desc; uint64_t imgid; struct scene *scene; } Q[MAXQ];
+static struct { int used, msg, desc; uint64_t imgid; struct scene *scene; uint32_t ctx; } Q[MAXQ];
 static ca_watch_fn queue_watcher;
 void ca_set_queue_watcher(ca_watch_fn fn) { queue_watcher = fn; }
 static void *ool_ctx;
@@ -110,8 +113,33 @@ int ca_nscenes(void) { return nscenes; }
 void ca_scene_info(int i, int *nlayers, int *nimages) { *nlayers = i >= 0 && i < nscenes ? scenes[i]->nlayers : 0; *nimages = i >= 0 && i < nscenes ? scenes[i]->nimages : 0; }
 uint32_t ca_scene_ctx(int i) { return i >= 0 && i < nscenes ? scenes[i]->ctx : 0; }
 
-static layer_t *find(uint64_t id) { for (int i = 0; i < nL; i++) if (L[i].used && L[i].id == id) return &L[i]; return NULL; }
-static layer_t *get(uint64_t id) { layer_t *l = find(id); if (l) return l; for (int i = 0; i < nL; i++) if (!L[i].used) { l = &L[i]; goto init; } if (nL >= MAXL) return NULL; l = &L[nL++]; init: free(l->gp); free(l->gset); memset(l, 0, sizeof *l); l->used = 1; l->id = id; return l; }
+static void layer_clear(layer_t *l)		/* a layer that is deleted or taken again: what it owns goes, the slot is free (used == 0) */
+{
+	free(l->gp); free(l->gset);
+	if (l->pshape) { free(l->pshape->types); free(l->pshape->pts); free(l->pshape); }
+	if (l->grad) { free(l->grad->v); free(l->grad->loc); free(l->grad); }
+	memset(l, 0, sizeof *l);
+}
+static layer_t *find(uint64_t id) { for (int i = 0; i < nL; i++) { layer_t *l = &LAY(S, i); if (l->used && l->id == id) return l; } return NULL; }
+static layer_t *get(uint64_t id)
+{
+	layer_t *l = find(id);
+	if (l) return l;
+	for (int i = 0; i < nL && !l; i++) if (!LAY(S, i).used) l = &LAY(S, i);		/* a free slot (a deleted layer, or one of a context that is gone) */
+	if (!l) {
+		if (nL >= S->nlch * LCH) {		/* the table grows by one chunk; the chunks never move */
+			layer_t **t = realloc(S->lch, ((size_t)S->nlch + 1) * sizeof *t); layer_t *c;
+			if (!t) return NULL;
+			S->lch = t;
+			if (!(c = calloc(LCH, sizeof *c))) return NULL;
+			S->lch[S->nlch++] = c;
+		}
+		{ int ix = nL++; l = &LAY(S, ix); }
+	}
+	layer_clear(l); l->used = 1; l->id = id; l->ctx = cur_ctx;
+	return l;
+}
+
 
 /* CA_DUMP_IMG=dir: every image that arrives (A8 or BGRA) is written as <dir>/img-<id>-<n>.pgm (A8) or .ppm (BGRA), RGBAh raw as .rgbah: to see what the render server really got */
 static void dump_img(uint64_t id, const img_t *im)
@@ -148,11 +176,22 @@ static void to_bgra(img_t *im, int order)
 		}
 	}
 }
-static void setimg(uint64_t id, img_t *im) { dump_img(id, im); for (int i = 0; i < nIM; i++) if (IM[i].id == id) { free(IM[i].im.px); IM[i].im = *im; return; } if (nIM < MAXL) { IM[nIM].id = id; IM[nIM].im = *im; nIM++; } }
-static img_t *getimg(uint64_t id) { for (int i = 0; i < nIM; i++) if (IM[i].id == id) return &IM[i].im; return NULL; }
+static void setimg(uint64_t id, img_t *im)
+{
+	dump_img(id, im);
+	for (int i = 0; i < nIM; i++) if (IMG(S, i).id == id) { free(IMG(S, i).im.px); IMG(S, i).im = *im; IMG(S, i).ctx = cur_ctx; return; }
+	if (nIM >= S->nich * LCH) {		/* the table grows by one chunk; the chunks never move */
+		imgent_t **t = realloc(S->ich, ((size_t)S->nich + 1) * sizeof *t); imgent_t *c;
+		if (!t) { free(im->px); return; }
+		S->ich = t;
+		if (!(c = calloc(LCH, sizeof *c))) { free(im->px); return; }
+		S->ich[S->nich++] = c;
+	}
+	{ imgent_t *e = &IMG(S, nIM); e->id = id; e->im = *im; e->ctx = cur_ctx; nIM++; }
+}
+static img_t *getimg(uint64_t id) { for (int i = 0; i < nIM; i++) if (IMG(S, i).id == id) return &IMG(S, i).im; return NULL; }
 
 /* ---- decoder ---- */
-struct shape { int nt, np; uint8_t *types; double *pts; float fill[5]; float stroke[5]; double lw; int rule, cap, join; int has_path; };	/* a CAShapeLayer (CA::Render::ShapeLayer 0x33 with a CA::Render::Path 0x26): the path elements (0 move 1 line 2 quad 3 cubic 4 close) and their points, the fill and stroke colours (5 floats like a layer's), the fill rule */
 typedef struct { int kind; uint64_t id; int attached; const uint8_t *inl; size_t inl_n; shape_t *pshape; grad_t *grad; int w, h, bpp, stride; uint64_t imgid; char cls; double vec[4]; int nvec; float tint[4]; int has_tint; int32_t shape[4]; int has_shape; int order; int qcap; uint64_t bid; uint32_t bflags; int32_t bint[4]; int sdf_kind, sdf_merge; float sdf_smooth, sdf_gauss, sdf_off; uint8_t el_mode, el_op; uint32_t hostctx; } contents_t;	/* kind: 0 none, 1 image, 2 reference */
 static int cur_ool_msg;			/* the file number of the message being read, or -1 */
 static int ool_desc[256], n_ool;		/* descriptor indexes of its out-of-line data */
@@ -488,7 +527,7 @@ static void do_layer(rd *r, int depth, uint64_t id)
 				int slot = -1;
 				for (int q = 0; q < MAXQ; q++) if (Q[q].used && Q[q].imgid == ct.imgid) slot = q;
 				for (int q = 0; q < MAXQ && slot < 0; q++) if (!Q[q].used) slot = q;
-				if (slot >= 0) { Q[slot].used = 1; Q[slot].msg = cur_ool_msg; Q[slot].desc = desc; Q[slot].imgid = ct.imgid; Q[slot].scene = S; }
+				if (slot >= 0) { Q[slot].used = 1; Q[slot].msg = cur_ool_msg; Q[slot].desc = desc; Q[slot].imgid = ct.imgid; Q[slot].scene = S; Q[slot].ctx = cur_ctx; }
 				int pdesc = port_taken < n_port ? port_desc[port_taken] : -1;	/* ImageQueue::decode reads the client's port after the Shmem: the next port descriptor */
 				if (queue_watcher) queue_watcher(cur_ool_msg, desc, ct.qcap, pdesc);
 				if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: layer %llx image queue %d/%d, capacity %d\n", (unsigned long long)id, cur_ool_msg, desc, ct.qcap);
@@ -572,13 +611,13 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 	}
 	rd r = ool0 ? (rd){ ool0, osz, 0, 0 } : (rd){ m + st, n - st, 0, 0 };
 	if (getenv("CA_DUMP")) { static int nd; char nm[64]; snprintf(nm, sizeof nm, "%s/ca-stream-%03d.bin", getenv("CA_DUMP"), nd++); FILE *df = fopen(nm, "wb"); if (df) { fwrite(r.b, 1, r.n, df); fclose(df); } }       /* a debugging aid: every command stream into a file */
-	u32(&r); uint32_t msg_ctx = u32(&r); u64(&r);
+	u32(&r); uint32_t msg_ctx = u32(&r); u64(&r); cur_ctx = msg_ctx;
 	if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: commit of context %u: %zu stream bytes\n", (unsigned)msg_ctx, r.n);
 	while (!r.err && r.p < r.n) {
 		uint8_t op = u8(&r);
 		if (getenv("CA_DEBUG") && getenv("CA_DEBUG")[0] == '2') fprintf(stderr, "ca_scene:   ctx %u op %#x at %zu\n", (unsigned)msg_ctx, op, r.p - 1);
 		if (op == 0) break;
-		else if (op == 1) { uint64_t id = u64(&r); u32(&r); layer_t *l = find(id); if (l) l->used = 0; }
+		else if (op == 1) { uint64_t id = u64(&r); u32(&r); layer_t *l = find(id); if (l) layer_clear(l); }
 		else if (op == 2) {
 			size_t start = r.p;
 			uint64_t id = u64(&r); u32(&r); uint8_t t = r.b[r.p < r.n ? r.p : 0];
@@ -596,9 +635,18 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 		else if (op == 7) {			/* the root layer of the context */
 			uint64_t rid = u64(&r); int k;
 			if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: context %u: root layer %llx\n", (unsigned)msg_ctx, (unsigned long long)rid);
-			for (k = 0; k < S->nroots; k++) if (S->rootctx[k] == msg_ctx) break;
-			if (k < MAXROOTS) { S->rootctx[k] = msg_ctx; S->rootid[k] = rid; if (k == S->nroots) S->nroots++; }
-			else { static int warned; if (warned++ < 8) fprintf(stderr, "ca_scene: the scene of client %u has %d roots: the root of context %u has no room (it is never painted)\n", (unsigned)S->ctx, MAXROOTS, (unsigned)msg_ctx); }
+			for (k = 0; k < S->nroots; k++) if (S->roots[k].used && S->roots[k].ctx == msg_ctx) break;
+			if (k == S->nroots) for (k = 0; k < S->nroots; k++) if (!S->roots[k].used) break;		/* a free slot of a context that is gone */
+			if (k == S->nroots && S->nroots >= S->caproots) {		/* the table grows */
+				int nc = S->caproots ? S->caproots * 2 : 16; struct root *nr = realloc(S->roots, (size_t)nc * sizeof *nr);
+				if (nr) { memset(nr + S->caproots, 0, (size_t)(nc - S->caproots) * sizeof *nr); S->roots = nr; S->caproots = nc; }
+			}
+			if (k < S->nroots || S->nroots < S->caproots) {
+				if (k == S->nroots) S->nroots++;
+				if (!S->roots[k].used) S->nlive++;
+				S->roots[k].ctx = msg_ctx; S->roots[k].id = rid; S->roots[k].used = 1; S->roots[k].dirty = 1;
+			}
+			else fprintf(stderr, "ca_scene: out of memory: the root of context %u of client %u is never painted\n", (unsigned)msg_ctx, (unsigned)S->ctx);
 		}
 		else if (op == 3 || op == 0x1a || op == 0x1c || op == 0x1d || op == 0x1e || op == 0xb || op == 0xc) u64(&r);
 		else if (op == 9) { u8(&r); u8(&r); }
@@ -618,34 +666,75 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 		else if (op == 0x1f) u8(&r);
 		else break;
 	}
-	for (int k = 0; S && k < S->nroots; k++) if (S->rootctx[k] == msg_ctx) S->rootdirty[k] = 1;	/* only the roots whose context committed are painted again (ca_scene_root_take_dirty) */
+	for (int k = 0; S && k < S->nroots; k++) if (S->roots[k].used && S->roots[k].ctx == msg_ctx) S->roots[k].dirty = 1;	/* only the roots whose context committed are painted again (ca_scene_root_take_dirty) */
 	free(ool0);
 }
 
 static int g_nmsg;		/* complex messages fed so far: the number of the out-of-line data of the next one */
 void ca_set_msg_number(int n) { g_nmsg = n; }
+static void scene_free_tables(struct scene *sc)		/* everything a scene owns (not the scene itself) */
+{
+	struct scene *was = S; S = sc;
+	for (int i = 0; i < nL; i++) if (LAY(sc, i).used) layer_clear(&LAY(sc, i));
+	for (int i = 0; i < nIM; i++) free(IMG(sc, i).im.px);
+	for (int i = 0; i < sc->nlch; i++) free(sc->lch[i]);
+	for (int i = 0; i < sc->nich; i++) free(sc->ich[i]);
+	free(sc->lch); free(sc->ich); free(sc->roots);
+	for (int q = 0; q < MAXQ; q++) if (Q[q].used && Q[q].scene == sc) Q[q].used = 0;
+	S = was == sc ? NULL : was;
+}
 void ca_reset(void)
 {
-	for (int k = 0; k < nscenes; k++) {
-		for (int i = 0; i < scenes[k]->nimages; i++) free(scenes[k]->images[i].im.px);
-		free(scenes[k]); scenes[k] = NULL;
-	}
-	nscenes = 0; S = NULL; g_nmsg = 0;
+	for (int k = 0; k < nscenes; k++) { scene_free_tables(scenes[k]); free(scenes[k]); }
+	free(scenes); scenes = NULL; nscenes = capscenes = 0; S = NULL; g_nmsg = 0; cur_ctx = 0;
 }
 /* a scene whose client is gone: its layers and images go, its slot stays (the windows of the window server are indexed by the slot) and is taken by the next new client */
 void ca_scene_drop(int k)
 {
 	if (k < 0 || k >= nscenes || !scenes[k]) return;
-	for (int i = 0; i < scenes[k]->nimages; i++) free(scenes[k]->images[i].im.px);
+	scene_free_tables(scenes[k]);
 	memset(scenes[k], 0, sizeof *scenes[k]);
 	if (S == scenes[k]) S = NULL;
+}
+/* a render context that is gone (CASDeleteClient, message 0x9d0b: what CA::Context::destroy sends when a CAContext is released, QuartzCore of macOS 26.7.2; the Mac's render server deletes the context with its layer tree):
+ * its layers, its images, its image queues and its root go, and what they used is given back.  The root slot stays free for the next context (the windows of the window server are indexed by it).
+ * Returns the scene of the client key (-1: none) and, in *root, the slot the context had (-1: it had no root) */
+int ca_scene_context_release(uint32_t key, uint32_t ctx, int *root)
+{
+	struct scene *sc = NULL, *was = S; int idx = -1, slot = -1;
+	for (int i = 0; i < nscenes; i++) if (scenes[i]->ctx == key) { sc = scenes[i]; idx = i; break; }
+	if (root) *root = -1;
+	if (!sc || !ctx) return -1;
+	S = sc;
+	for (int k = 0; k < sc->nroots; k++) if (sc->roots[k].used && sc->roots[k].ctx == ctx) { slot = k; memset(&sc->roots[k], 0, sizeof sc->roots[k]); sc->nlive--; }
+	while (sc->nroots > 0 && !sc->roots[sc->nroots - 1].used) sc->nroots--;
+	for (int i = 0; i < nL; i++) if (LAY(sc, i).used && LAY(sc, i).ctx == ctx) layer_clear(&LAY(sc, i));
+	for (int i = 0; i < nIM;) {		/* its images, except one that a layer of another context shows (the id is the same object: that context keeps it) */
+		imgent_t *e = &IMG(sc, i);
+		if (e->ctx != ctx) { i++; continue; }
+		layer_t *user = NULL;
+		for (int j = 0; j < nL && !user; j++) if (LAY(sc, j).used && LAY(sc, j).img == e->id) user = &LAY(sc, j);
+		if (user) { e->ctx = user->ctx; i++; continue; }
+		free(e->im.px); *e = IMG(sc, nIM - 1); nIM--;
+	}
+	for (int q = 0; q < MAXQ; q++) if (Q[q].used && Q[q].scene == sc && Q[q].ctx == ctx) Q[q].used = 0;
+	while (nL > 0 && !LAY(sc, nL - 1).used) nL--;		/* the table shrinks with the contexts: the chunks that are empty go back */
+	while (sc->nlch > (nL + LCH - 1) / LCH) free(sc->lch[--sc->nlch]);
+	while (sc->nich > (nIM + LCH - 1) / LCH) free(sc->ich[--sc->nich]);
+	S = was == sc ? NULL : was;
+	if (root) *root = slot;
+	return idx;
 }
 /* the scene of a context (made when it is first seen) */
 static struct scene *scene_for(uint32_t ctx, int *idx)
 {
 	for (int i = 0; i < nscenes; i++) if (scenes[i]->ctx == ctx) { *idx = i; return scenes[i]; }
 	for (int i = 0; i < nscenes; i++) if (scenes[i]->ctx == 0 && scenes[i]->nlayers == 0) { scenes[i]->ctx = ctx; *idx = i; return scenes[i]; }	/* a dropped slot */
-	if (nscenes >= MAXSCENES) return NULL;
+	if (nscenes >= capscenes) {
+		int nc = capscenes ? capscenes * 2 : 16; struct scene **t = realloc(scenes, (size_t)nc * sizeof *t);
+		if (!t) return NULL;
+		scenes = t; capscenes = nc;
+	}
 	struct scene *n = calloc(1, sizeof *n);
 	if (!n) return NULL;
 	n->ctx = ctx; scenes[nscenes] = n; *idx = nscenes++;
@@ -1022,8 +1111,8 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 	}
 	if (l->hostctx && op2 > 0) {		/* a CALayerHost: the root layer of the hosted context, at this layer's origin */
 		struct scene *sv = S; uint32_t hc = l->hostctx;
-		for (int k = 0; k < nscenes; k++) for (int j = 0; j < scenes[k]->nroots; j++) if (scenes[k]->rootctx[j] == hc && !(scenes[k] == sv && scenes[k]->rootid[j] == id)) {
-			S = scenes[k]; if (getenv("CA_HOST_DEBUG")) { layer_t *hr = find(S->rootid[j]); if (hr) fprintf(stderr, "ca_scene: host %u at %g,%g (layer %gx%g, canvas %dx%d): root %gx%g dd %g %g %g %g unk2 %#x nsubs %d\n", hc, x, y, l->w, l->h, win->w, win->h, hr->w, hr->h, hr->dd[0], hr->dd[1], hr->dd[2], hr->dd[3], hr->unk[2], hr->nsubs); for (int q = 0; q < hr->nsubs && q < 2; q++) { layer_t *hc2 = find(hr->subs[q]); if (hc2) fprintf(stderr, "ca_scene:   sub %gx%g dd %g %g %g %g unk %#x %#x %#x %#x nsubs %d\n", hc2->w, hc2->h, hc2->dd[0], hc2->dd[1], hc2->dd[2], hc2->dd[3], hc2->unk[0], hc2->unk[1], hc2->unk[2], hc2->unk[3], hc2->nsubs); } } paint_layer_f(win, S->rootid[j], x, y, 0, 0, op2, depth + 1, 0, 0); S = sv;
+		for (int k = 0; k < nscenes; k++) for (int j = 0; j < scenes[k]->nroots; j++) if (scenes[k]->roots[j].used && scenes[k]->roots[j].ctx == hc && !(scenes[k] == sv && scenes[k]->roots[j].id == id)) {
+			S = scenes[k]; if (getenv("CA_HOST_DEBUG")) { layer_t *hr = find(S->roots[j].id); if (hr) fprintf(stderr, "ca_scene: host %u at %g,%g (layer %gx%g, canvas %dx%d): root %gx%g dd %g %g %g %g unk2 %#x nsubs %d\n", hc, x, y, l->w, l->h, win->w, win->h, hr->w, hr->h, hr->dd[0], hr->dd[1], hr->dd[2], hr->dd[3], hr->unk[2], hr->nsubs); for (int q = 0; q < hr->nsubs && q < 2; q++) { layer_t *hc2 = find(hr->subs[q]); if (hc2) fprintf(stderr, "ca_scene:   sub %gx%g dd %g %g %g %g unk %#x %#x %#x %#x nsubs %d\n", hc2->w, hc2->h, hc2->dd[0], hc2->dd[1], hc2->dd[2], hc2->dd[3], hc2->unk[0], hc2->unk[1], hc2->unk[2], hc2->unk[3], hc2->nsubs); } } paint_layer_f(win, S->roots[j].id, x, y, 0, 0, op2, depth + 1, 0, 0); S = sv;
 		}
 		l = find(id);
 		if (!l) { win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1; return; }
@@ -1033,19 +1122,21 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 }
 static void paint_scene(ca_canvas *win)
 {
-	uint64_t roots[MAXL]; int nr = 0;
+	uint64_t *roots = malloc(((size_t)nL + 1) * sizeof *roots); int nr = 0;
+	if (!roots) return;
 	for (int i = 0; i < nL; i++) {
 		int child = 0;
-		if (!L[i].used) continue;
-		for (int k = 0; k < nL && !child; k++) if (L[k].used) for (int s = 0; s < L[k].nsubs; s++) if (L[k].subs[s] == L[i].id) { child = 1; break; }
-		if (!child && nr < MAXL) roots[nr++] = L[i].id;
+		if (!LAY(S, i).used) continue;
+		for (int k = 0; k < nL && !child; k++) if (LAY(S, k).used) for (int s = 0; s < LAY(S, k).nsubs; s++) if (LAY(S, k).subs[s] == LAY(S, i).id) { child = 1; break; }
+		if (!child) roots[nr++] = LAY(S, i).id;
 	}
 	for (int i = 0; i < nr; i++) for (int k = i + 1; k < nr; k++) {		/* the biggest root first: the back */
 		layer_t *a = find(roots[i]), *b = find(roots[k]);
 		if (b->w * b->h > a->w * a->h) { uint64_t t = roots[i]; roots[i] = roots[k]; roots[k] = t; }
 	}
-	if (getenv("CA_SCENE_DEBUG")) for (int i = 0; i < nr; i++) { layer_t *a = find(roots[i]); int isroot = 0; for (int k = 0; k < S->nroots; k++) if (S->rootid[k] == roots[i]) isroot = 1; fprintf(stderr, "ca_scene: scene root %llx %gx%g at %g,%g nsubs %d cls %c ctxroot %d\n", (unsigned long long)roots[i], a->w, a->h, a->dd[0], a->dd[1], a->nsubs, a->cls ? a->cls : '-', isroot); }
+	if (getenv("CA_SCENE_DEBUG")) for (int i = 0; i < nr; i++) { layer_t *a = find(roots[i]); int isroot = 0; for (int k = 0; k < S->nroots; k++) if (S->roots[k].used && S->roots[k].id == roots[i]) isroot = 1; fprintf(stderr, "ca_scene: scene root %llx %gx%g at %g,%g nsubs %d cls %c ctxroot %d\n", (unsigned long long)roots[i], a->w, a->h, a->dd[0], a->dd[1], a->nsubs, a->cls ? a->cls : '-', isroot); }
 	for (int i = 0; i < nr; i++) paint_layer(win, roots[i], 0, 0, 0, 0, 1.0, 0);
+	free(roots);
 }
 /* The glass of a context: the rectangles of the CASDFElementLayers (the shapes of the Liquid Glass of macOS 26: NSGlassEffectView / SwiftUI glassEffect put them under a CABackdropLayer with the glassBackground filter), in the window of the context (origin at the top left), with their corner radius. */
 /* The glass parameters of a shape: the glassBackground filter of the CABackdropLayer drawn before it (SwiftUI puts the backdrop with the filter beside the SDFLayer of the shapes, in front of it in the sublayers) */
@@ -1109,29 +1200,31 @@ static int glass_group(ca_glass *out, int n)
 }
 int ca_scene_glass(int scene, int root, int height, ca_glass *out, int max)
 {
-	int n = 0; if (scene < 0 || scene >= nscenes || root < 0 || root >= scenes[scene]->nroots) return 0;
-	S = scenes[scene]; glass_vcm = NULL; glass_nvq = 0; glass_sdf_id = 0; glass_sdf_k = 0; glass_walk(S->rootid[root], 0, 0, 0, 0, 0, 0, height, out, max, &n, 0, NULL, 0); return glass_group(out, n);
+	int n = 0; if (scene < 0 || scene >= nscenes || root < 0 || root >= scenes[scene]->nroots || !scenes[scene]->roots[root].used) return 0;
+	S = scenes[scene]; glass_vcm = NULL; glass_nvq = 0; glass_sdf_id = 0; glass_sdf_k = 0; glass_walk(S->roots[root].id, 0, 0, 0, 0, 0, 0, height, out, max, &n, 0, NULL, 0); return glass_group(out, n);
 }
 
 /* position and size of the root layer of a root of a scene (the content of the window that its context is bound to: the layer's position is the window's origin in the coordinates of the screen's top-left corner, as far as known) */
 int ca_scene_root_geom(int scene, int i, double *x, double *y, double *w, double *h)
 {
 	layer_t *l;
-	if (scene < 0 || scene >= nscenes || i < 0 || i >= scenes[scene]->nroots) return 0;
+	if (scene < 0 || scene >= nscenes || i < 0 || i >= scenes[scene]->nroots || !scenes[scene]->roots[i].used) return 0;
 	S = scenes[scene];
-	if ((l = find(S->rootid[i])) == NULL) return 0;
+	if ((l = find(S->roots[i].id)) == NULL) return 0;
 	*x = l->px_; *y = l->py_; *w = l->w; *h = l->h;
 	return 1;
 }
 /* the root of a context changed since it was last painted: set by its commit, cleared here.  A scene that has many roots (the Finder keeps one per menu it ever opened) repaints only the ones that changed */
-int ca_scene_root_take_dirty(int scene, int i) { if (scene < 0 || scene >= nscenes || i < 0 || i >= scenes[scene]->nroots) return 1; int d = scenes[scene]->rootdirty[i]; scenes[scene]->rootdirty[i] = 0; return d; }
-void ca_scene_root_mark_dirty(int scene, int i) { if (scene >= 0 && scene < nscenes && i >= 0 && i < scenes[scene]->nroots) scenes[scene]->rootdirty[i] = 1; }
+int ca_scene_root_take_dirty(int scene, int i) { if (scene < 0 || scene >= nscenes || i < 0 || i >= scenes[scene]->nroots) return 1; struct root *r = &scenes[scene]->roots[i]; int d = r->used && r->dirty; r->dirty = 0; return d; }
+void ca_scene_root_mark_dirty(int scene, int i) { if (scene >= 0 && scene < nscenes && i >= 0 && i < scenes[scene]->nroots && scenes[scene]->roots[i].used) scenes[scene]->roots[i].dirty = 1; }
 /* something that is not one context's commit changed the scene (an image queue frame, a hosted scene): every root is painted again */
-void ca_scene_dirty_all(int scene) { if (scene >= 0 && scene < nscenes) for (int i = 0; i < scenes[scene]->nroots; i++) scenes[scene]->rootdirty[i] = 1; }
+void ca_scene_dirty_all(int scene) { if (scene >= 0 && scene < nscenes) for (int i = 0; i < scenes[scene]->nroots; i++) if (scenes[scene]->roots[i].used) scenes[scene]->roots[i].dirty = 1; }
 int ca_scene_nroots(int scene) { return scene >= 0 && scene < nscenes ? scenes[scene]->nroots : 0; }
-int ca_scene_hosts(int scene) { if (scene < 0 || scene >= nscenes) return 0; for (int i = 0; i < scenes[scene]->nlayers; i++) if (scenes[scene]->layers[i].used && scenes[scene]->layers[i].hostctx) return 1; return 0; }
-int ca_ctx_hosted(uint32_t ctx) { if (!ctx) return 0; for (int k = 0; k < nscenes; k++) for (int i = 0; i < scenes[k]->nlayers; i++) if (scenes[k]->layers[i].used && scenes[k]->layers[i].hostctx == ctx) return 1; return 0; }
-uint32_t ca_scene_root_ctx(int scene, int i) { return scene >= 0 && scene < nscenes && i >= 0 && i < scenes[scene]->nroots ? scenes[scene]->rootctx[i] : 0; }
+int ca_scene_nlive_roots(int scene) { return scene >= 0 && scene < nscenes ? scenes[scene]->nlive : 0; }
+int ca_scene_root_used(int scene, int i) { return scene >= 0 && scene < nscenes && i >= 0 && i < scenes[scene]->nroots && scenes[scene]->roots[i].used; }
+int ca_scene_hosts(int scene) { if (scene < 0 || scene >= nscenes) return 0; for (int i = 0; i < scenes[scene]->nlayers; i++) if (LAY(scenes[scene], i).used && LAY(scenes[scene], i).hostctx) return 1; return 0; }
+int ca_ctx_hosted(uint32_t ctx) { if (!ctx) return 0; for (int k = 0; k < nscenes; k++) for (int i = 0; i < scenes[k]->nlayers; i++) if (LAY(scenes[k], i).used && LAY(scenes[k], i).hostctx == ctx) return 1; return 0; }
+uint32_t ca_scene_root_ctx(int scene, int i) { return scene >= 0 && scene < nscenes && i >= 0 && i < scenes[scene]->nroots ? scenes[scene]->roots[i].used ? scenes[scene]->roots[i].ctx : 0 : 0; }
 /* the tree of one context (its root layer) on a transparent canvas: the content of the window of that context */
 int ca_paint_root_split(int scene, int i, uint8_t *bgra, int w_, int h_, int stride, uint8_t *under, int ustride)
 {
@@ -1145,16 +1238,16 @@ void ca_paint_root(int scene, int i, uint8_t *bgra, int w_, int h_, int stride)
 {
 	ca_canvas cv = { bgra, w_, h_, stride };
 	for (int j = 0; j < h_; j++) memset(bgra + (size_t)j * stride, 0, (size_t)w_ * 4);
-	if (scene < 0 || scene >= nscenes || i < 0 || i >= scenes[scene]->nroots) return;
+	if (scene < 0 || scene >= nscenes || i < 0 || i >= scenes[scene]->nroots || !scenes[scene]->roots[i].used) return;
 	S = scenes[scene];
 	if (getenv("CA_PAINT_DEBUG")) {	/* what the layers of the scene carry */
 		int ncol = 0, nvis = 0, nimg = 0, nsized = 0, ncls[3] = { 0, 0, 0 };
-		for (int i = 0; i < nL; i++) if (L[i].used) { if (L[i].w > 0 && L[i].h > 0) nsized++; if (L[i].any_col) { ncol++; if (L[i].col[3] > 0 && L[i].col[4] > 0) nvis++; } if (L[i].cls == 'E') ncls[0]++; else if (L[i].cls == 'S') ncls[1]++; else if (L[i].cls == 'B') ncls[2]++;
-			if (L[i].img) { nimg++; img_t *im = getimg(L[i].img); size_t nzb = 0; if (im && im->px) for (size_t q = 0; q < (size_t)im->stride * im->h; q++) if (im->px[q]) nzb++; int r0 = -1, r1 = -1; if (im && im->px) for (int yy = 0; yy < im->h; yy++) for (int xx = 0; xx < im->stride; xx++) if (im->px[(size_t)yy * im->stride + xx]) { if (r0 < 0) r0 = yy; r1 = yy; break; }
-				fprintf(stderr, "ca_scene:   layer %llx cls %c %.0fx%.0f at %.0f,%.0f image %s %dx%d bpp %d stride %d, %zu non-zero bytes, rows %d..%d\n", (unsigned long long)L[i].id, L[i].cls ? L[i].cls : '-', L[i].w, L[i].h, L[i].px_, L[i].py_, im ? "found" : "MISSING", im ? im->w : 0, im ? im->h : 0, im ? im->bpp : 0, im ? im->stride : 0, nzb, r0, r1); } }
+		for (int i = 0; i < nL; i++) if (LAY(S, i).used) { if (LAY(S, i).w > 0 && LAY(S, i).h > 0) nsized++; if (LAY(S, i).any_col) { ncol++; if (LAY(S, i).col[3] > 0 && LAY(S, i).col[4] > 0) nvis++; } if (LAY(S, i).cls == 'E') ncls[0]++; else if (LAY(S, i).cls == 'S') ncls[1]++; else if (LAY(S, i).cls == 'B') ncls[2]++;
+			if (LAY(S, i).img) { nimg++; img_t *im = getimg(LAY(S, i).img); size_t nzb = 0; if (im && im->px) for (size_t q = 0; q < (size_t)im->stride * im->h; q++) if (im->px[q]) nzb++; int r0 = -1, r1 = -1; if (im && im->px) for (int yy = 0; yy < im->h; yy++) for (int xx = 0; xx < im->stride; xx++) if (im->px[(size_t)yy * im->stride + xx]) { if (r0 < 0) r0 = yy; r1 = yy; break; }
+				fprintf(stderr, "ca_scene:   layer %llx cls %c %.0fx%.0f at %.0f,%.0f image %s %dx%d bpp %d stride %d, %zu non-zero bytes, rows %d..%d\n", (unsigned long long)LAY(S, i).id, LAY(S, i).cls ? LAY(S, i).cls : '-', LAY(S, i).w, LAY(S, i).h, LAY(S, i).px_, LAY(S, i).py_, im ? "found" : "MISSING", im ? im->w : 0, im ? im->h : 0, im ? im->bpp : 0, im ? im->stride : 0, nzb, r0, r1); } }
 		fprintf(stderr, "ca_scene: scene layers %d: %d sized, %d with a colour (%d visible), %d with an image, %d SDF element, %d SDF, %d backdrop\n", nL, nsized, ncol, nvis, nimg, ncls[0], ncls[1], ncls[2]);
 	}
-	paint_layer(&cv, S->rootid[i], 0, 0, 0, 0, 1.0, 0);
+	paint_layer(&cv, S->roots[i].id, 0, 0, 0, 0, 1.0, 0);
 }
 /* every scene over a dark background (opaque): for a viewer that shows the whole stream in one picture */
 void ca_paint(uint8_t *bgra, int w_, int h_, int stride)
@@ -1193,7 +1286,7 @@ int ca_queue_frame(int msg, int desc, uint32_t surface)
 	if (im.px) memcpy(im.px, m, (size_t)im.stride * im.h);
 	munmap(m, len);
 	if (!im.px) return -1;
-	struct scene *was = S; S = Q[q].scene; setimg(Q[q].imgid, &im); S = was;
+	struct scene *was = S; uint32_t was_ctx = cur_ctx; S = Q[q].scene; cur_ctx = Q[q].ctx; setimg(Q[q].imgid, &im); S = was; cur_ctx = was_ctx;
 	for (int i = 0; i < nscenes; i++) if (scenes[i] == Q[q].scene) return i;
 	return -1;
 }

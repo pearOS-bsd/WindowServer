@@ -25,6 +25,9 @@ int ca_scene_root_take_dirty(int scene, int i);	/* 1 when the root's context com
 void ca_scene_root_mark_dirty(int scene, int i);
 void ca_scene_dirty_all(int scene);		/* every root of the scene must be painted again */
 int ca_scene_nroots(int scene);			/* the render contexts of a scene that have a root layer */
+int ca_scene_nlive_roots(int scene);		/* the roots that are in use (a context that is gone leaves a free slot in the table: ca_scene_nroots is its length) */
+int ca_scene_root_used(int scene, int i);
+int ca_scene_context_release(uint32_t key, uint32_t ctx, int *root);	/* CASDeleteClient: the context of the client key is gone: its layers, images, image queues and root are freed; returns the scene (-1 none) and the root slot it had (-1 none) */
 uint32_t ca_scene_root_ctx(int scene, int i);
 int ca_ctx_hosted(uint32_t ctx);
 int ca_scene_hosts(int scene);	/* 1 when a layer of the scene is a CALayerHost: it is painted again whenever another scene changes */	/* 1 when a CALayerHost of some scene shows the context: it is drawn there, not in a window of its own */	/* the context id of the i-th root */
