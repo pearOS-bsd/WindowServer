@@ -33,6 +33,20 @@ void ws_input_set_abs_range(ws_input *in, int axis, int min, int max) { if (axis
 
 static void clampxy(ws_input *in) { if (in->x < 0) in->x = 0; if (in->y < 0) in->y = 0; if (in->x > in->sw - 1) in->x = in->sw - 1; if (in->y > in->sh - 1) in->y = in->sh - 1; }
 
+/* the pointer motion collected since the last report (relative deltas, absolute positions) reaches the server: a button that comes in the same report as a motion (a tablet, a touch screen or
+ * VNC sends ABS_X, ABS_Y, BTN, SYN) is pressed where the pointer is going, not where it was (before this, the press hit the old place and the click on a menu bar title landed on the desktop) */
+static void flush_motion(ws_input *in, ws_server *srv)
+{
+	if (in->abs_dirty) {
+		for (int a = 0; a < 2; a++) if (in->abs_set[a] && in->abs_max[a] > in->abs_min[a]) {
+			double f = (double)(in->abs_val[a] - in->abs_min[a]) / (double)(in->abs_max[a] - in->abs_min[a]);
+			if (a == 0) in->x = f * (in->sw - 1); else in->y = f * (in->sh - 1);
+		}
+		in->abs_dirty = 0; in->motion = 1;
+	}
+	if (in->motion) { clampxy(in); in->motion = 0; ws_server_mouse(srv, (int)in->x, (int)in->y, in->buttons); }
+}
+
 void ws_input_feed(ws_input *in, ws_server *srv, int type, int code, int value)
 {
 	static const int btn_bit[5] = { 1, 2, 4, 8, 16 };
@@ -53,9 +67,11 @@ void ws_input_feed(ws_input *in, ws_server *srv, int type, int code, int value)
 	case WSI_EV_KEY:
 		if (code >= 0x110 && code <= 0x114) {                              /* BTN_LEFT .. BTN_EXTRA */
 			int bit = btn_bit[code - 0x110];
+			flush_motion(in, srv);
 			in->buttons = value ? (in->buttons | bit) : (in->buttons & ~bit);
 			ws_server_mouse(srv, (int)in->x, (int)in->y, in->buttons);
 		} else if (code == 0x14a || code == 0x14b) {                       /* BTN_TOUCH / BTN_STYLUS-like: a touch is a left click */
+			flush_motion(in, srv);
 			in->buttons = value ? (in->buttons | 1) : (in->buttons & ~1);
 			ws_server_mouse(srv, (int)in->x, (int)in->y, in->buttons);
 		} else {
@@ -72,14 +88,7 @@ void ws_input_feed(ws_input *in, ws_server *srv, int type, int code, int value)
 		}
 		break;
 	case WSI_EV_SYN:
-		if (in->abs_dirty) {
-			for (int a = 0; a < 2; a++) if (in->abs_set[a] && in->abs_max[a] > in->abs_min[a]) {
-				double f = (double)(in->abs_val[a] - in->abs_min[a]) / (double)(in->abs_max[a] - in->abs_min[a]);
-				if (a == 0) in->x = f * (in->sw - 1); else in->y = f * (in->sh - 1);
-			}
-			in->abs_dirty = 0; in->motion = 1;
-		}
-		if (in->motion) { clampxy(in); in->motion = 0; ws_server_mouse(srv, (int)in->x, (int)in->y, in->buttons); }
+		flush_motion(in, srv);
 		break;
 	}
 }

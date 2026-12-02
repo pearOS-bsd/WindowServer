@@ -53,6 +53,25 @@ int main(void)
 	ws_input_feed(&ab, s, WSI_EV_ABS, 0, 0); ws_input_feed(&ab, s, WSI_EV_ABS, 1, 4095); ws_input_feed(&ab, s, WSI_EV_SYN, 0, 0);
 	ws_cursor_pos(s, &cx, &cy); CHECK(cx == 0 && cy == 599);
 
+	/* a tablet (or VNC, or a touch screen) sends ABS_X, ABS_Y, BTN, SYN in one report: the press goes to the window under the NEW position, after a move to it
+	 * (it went to the window under the old one, so a click on the menu bar title that came with the pointer's move hit the desktop) */
+	{
+		ws_wid bar = ws_create_window(s, (ws_rect){ 0, 0, 800, 30 });
+		ws_order_window(s, bar, WS_ABOVE, 0); ws_set_window_event_mask(s, bar, -1);
+		ws_input_feed(&ab, s, WSI_EV_ABS, 0, 2048); ws_input_feed(&ab, s, WSI_EV_ABS, 1, 4095); ws_input_feed(&ab, s, WSI_EV_SYN, 0, 0);   /* pointer at the bottom: over w */
+		ws_event d; while (ws_next_event(s, w, &d)); while (ws_next_event(s, bar, &d));
+		ws_input_feed(&ab, s, WSI_EV_ABS, 0, 410); ws_input_feed(&ab, s, WSI_EV_ABS, 1, 20);       /* to the top left, over the bar ... */
+		ws_input_feed(&ab, s, WSI_EV_KEY, 0x110, 1);                                                 /* ... and the press in the same report */
+		ws_input_feed(&ab, s, WSI_EV_SYN, 0, 0);
+		ws_cursor_pos(s, &cx, &cy); CHECK(cx < 100 && cy < 10);
+		CHECK(next_of(s, bar, WS_EV_MOUSE_DOWN, &e) && e.x == cx && e.y == cy);
+		CHECK(!next_of(s, w, WS_EV_MOUSE_DOWN, &e));                                                 /* not on the desktop under the old place */
+		ws_input_feed(&ab, s, WSI_EV_ABS, 0, 2048); ws_input_feed(&ab, s, WSI_EV_ABS, 1, 2048);     /* the release comes with a move too */
+		ws_input_feed(&ab, s, WSI_EV_KEY, 0x110, 0); ws_input_feed(&ab, s, WSI_EV_SYN, 0, 0);
+		CHECK(next_of(s, bar, WS_EV_MOUSE_UP, &e));                                                  /* the grab: the release goes where the press went */
+		ws_input_feed(&ab, s, WSI_EV_KEY, 0x110, 1); ws_input_feed(&ab, s, WSI_EV_KEY, 0x110, 0);   /* a click on the desktop gives the keyboard back to it for the tests below */
+	}
+
 	/* keys: evdev codes become macOS virtual key codes (A = 0, S = 1, Return = 0x24, Escape = 0x35, arrows 0x7b..0x7e) */
 	CHECK(ws_input_mac_keycode(30) == 0 && ws_input_mac_keycode(31) == 1 && ws_input_mac_keycode(28) == 0x24 && ws_input_mac_keycode(1) == 0x35 && ws_input_mac_keycode(105) == 0x7b && ws_input_mac_keycode(108) == 0x7d);
 	CHECK(ws_input_mac_keycode(0) == -1 && ws_input_mac_keycode(200) == -1 && ws_input_mac_keycode(300) == -1);
