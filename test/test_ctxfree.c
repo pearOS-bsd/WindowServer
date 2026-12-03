@@ -90,6 +90,16 @@ int main(void)
 		S = scenes[sa];
 		CHECK(find(id) == NULL, "and it goes with 108");
 	}
+	/* the image queues of the text layers: 200 contexts (a Finder that opened a menu 200 times and keeps the contexts) each with 8 queues must all be known (the table was a fixed 32) */
+	{
+		S = scenes[sa];
+		for (uint32_t c = 0; c < 200; c++) { cur_ctx = 3000 + c; for (int k = 0; k < 8; k++) queue_register(((uint64_t)c << 8) + k + 1, 70000 + (int)c, k); }
+		int n = 0; for (int q = 0; q < MAXQ; q++) if (Q[q].used) n++;
+		CHECK(n == 1600, "%d image queues registered, want 1600", n);
+		for (uint32_t c = 0; c < 200; c++) ca_scene_context_release(A, 3000 + c, &root);
+		n = 0; for (int q = 0; q < MAXQ; q++) if (Q[q].used) n++;
+		CHECK(n == 0, "%d image queues left after every context went", n);
+	}
 	/* the client goes: everything goes */
 	ca_scene_drop(sa);
 	{ int nl, ni; ca_scene_info(sa, &nl, &ni); CHECK(nl == 0 && ni == 0 && ca_scene_nroots(sa) == 0, "a dropped scene: %d layers, %d images, %d roots", nl, ni, ca_scene_nroots(sa)); }

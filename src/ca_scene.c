@@ -91,8 +91,10 @@ static uint8_t *file_ool(void *ctx, int msg, int desc, size_t *sz)
 }
 static ca_ool_fn ool_loader = file_ool;
 /* image queues: which image (the ImageQueue object's id) of which scene a queue's memory (message, descriptor) feeds */
-#define MAXQ 32
-static struct { int used, msg, desc; uint64_t imgid; struct scene *scene; uint32_t ctx; } Q[MAXQ];
+/* the image queues (the backing stores of AppKit's text and symbols travel as queues): one per layer that has one, for as long as its context lives.  A fixed table of 32 was full after five
+ * openings of a menu (an AppKit program keeps the contexts of its menus until the CAContext is released) and the later rows were drawn without their text: it grows now. */
+static struct qent { int used, msg, desc; uint64_t imgid; struct scene *scene; uint32_t ctx; } *Q;
+static int MAXQ;
 static ca_watch_fn queue_watcher;
 void ca_set_queue_watcher(ca_watch_fn fn) { queue_watcher = fn; }
 static void *ool_ctx;
@@ -183,6 +185,18 @@ static void to_bgra(img_t *im, int order)
 			else { q[0] = d; q[1] = c; q[2] = b; q[3] = a; }		/* ARGB -> BGRA */
 		}
 	}
+}
+/* remember the image queue of a layer (a slot of its own image id when it has one, else a free one; the table grows when it is full) */
+static void queue_register(uint64_t imgid, int msg, int desc)
+{
+	int slot = -1;
+	for (int q = 0; q < MAXQ; q++) if (Q[q].used && Q[q].imgid == imgid) slot = q;
+	for (int q = 0; q < MAXQ && slot < 0; q++) if (!Q[q].used) slot = q;
+	if (slot < 0) {
+		int nc = MAXQ ? MAXQ * 2 : 64; struct qent *t = realloc(Q, (size_t)nc * sizeof *t);
+		if (t) { memset(t + MAXQ, 0, (size_t)(nc - MAXQ) * sizeof *t); slot = MAXQ; Q = t; MAXQ = nc; }
+	}
+	if (slot >= 0) { Q[slot].used = 1; Q[slot].msg = msg; Q[slot].desc = desc; Q[slot].imgid = imgid; Q[slot].scene = S; Q[slot].ctx = cur_ctx; }
 }
 static void setimg(uint64_t id, img_t *im)
 {
@@ -532,10 +546,7 @@ static void do_layer(rd *r, int depth, uint64_t id)
 			if (px) {
 				free(px);
 				if (ct.imgid == 0) { ct.imgid = id ^ 0x5149000000000000ULL; l->img = ct.imgid; }	/* an ImageQueue given inline (not an object definition) has no id of its own: the layer's */
-				int slot = -1;
-				for (int q = 0; q < MAXQ; q++) if (Q[q].used && Q[q].imgid == ct.imgid) slot = q;
-				for (int q = 0; q < MAXQ && slot < 0; q++) if (!Q[q].used) slot = q;
-				if (slot >= 0) { Q[slot].used = 1; Q[slot].msg = cur_ool_msg; Q[slot].desc = desc; Q[slot].imgid = ct.imgid; Q[slot].scene = S; Q[slot].ctx = cur_ctx; }
+				queue_register(ct.imgid, cur_ool_msg, desc);
 				int pdesc = port_taken < n_port ? port_desc[port_taken] : -1;	/* ImageQueue::decode reads the client's port after the Shmem: the next port descriptor */
 				if (queue_watcher) queue_watcher(cur_ool_msg, desc, ct.qcap, pdesc);
 				if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: layer %llx image queue %d/%d, capacity %d\n", (unsigned long long)id, cur_ool_msg, desc, ct.qcap);
