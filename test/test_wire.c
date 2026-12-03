@@ -390,6 +390,7 @@ int main(void)
 	sls_find_req fq; memset(&fq, 0, sizeof fq); hdr(&fq.h, sizeof fq, SLS_MSG_FindWindow, 0); fq.ndr = WS_NDR; fq.x = 450; fq.y = 520;
 	sls_find_reply fr; CHECK(xchg(a, &fq, sizeof fq, &fr, sizeof fr, NULL, NULL) == (int)sizeof fr && fr.wid == w1 && fr.retcode == 0 && fr.owner != 0);
 	CHECK(fr.h.msgh_id == SLS_MSG_FindWindow + 100 && fr.h.msgh_size == 0x34);
+	CHECK(fr.lx == 450 - 400 && fr.ly == 520 - 500);                                              /* windowPoint: the point in the window (the window was moved to 400,500); CoreDrag's drag location comes from it */
 	uint32_t owner_a = fr.owner;
 
 	/* GetWindowLevel / GetWindowAlpha / GetWindowFrameBounds / GetWindowOwner / GetWindowCount (reply sizes from the decompiled routines) */

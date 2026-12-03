@@ -782,6 +782,7 @@ static int do_simple(conn *c, const uint8_t *buf, size_t len)
 		sls_find_reply r; memset(&r, 0, sizeof r);
 		{ mach_msg_header_t rh; fill_reply_header(&rh, h, sizeof r, 0); memcpy(&r.h, &rh, sizeof rh); }
 		r.ndr = WS_NDR; r.wid = hit; r.owner = hit ? ws_window_owner(srv, hit) : 0;
+		{ ws_rect f; if (hit && ws_window_frame(srv, hit, &f) == 0) { r.lx = q->x - f.x; r.ly = q->y - f.y; } }       /* the point in the window (SLSFindWindowAndOwner's windowPoint: CoreDrag turns the pointer of a drag into the window's coordinates with it) */
 		struct iovec v = { &r, sizeof r };
 		return ws_ipc_send(c->fd, &v, 1, NULL, 0);
 	}
