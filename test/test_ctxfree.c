@@ -87,6 +87,8 @@ int main(void)
 		CHECK(n->h == 0 && n->img == 0 && n->nsubs == 0, "and starts with its defaults (a freed layer whose id was given again): h %g img %llu subs %d", n->h, (unsigned long long)n->img, n->nsubs);
 		{ uint64_t hid = id + 1; cur_ctx = 107; layer_t *h = get(hid); h->cls = 'H'; h->hostctx = 9; h->w = 11; cur_ctx = 108; h = get(hid);
 		  CHECK(h->ctx == 108 && h->w == 11 && h->hostctx == 9, "a host layer (CALayerHost) that moves to another context keeps its state"); }
+		cur_ctx = 107; { layer_t *late = get(id); late->w = 99; late->unk[2] |= CA_HIDDEN; }		/* the late commit of the old menu */
+		CHECK(find(id)->w == 30 && find(id)->ctx == 108, "a late commit of the older context 107 does not take the layer back (w %g ctx %u)", find(id)->w, (unsigned)find(id)->ctx);
 		ca_scene_context_release(A, 107, &root);
 		S = scenes[sa];
 		CHECK(find(id) != NULL && find(id)->w == 30, "the old context's release left the layer that 108 committed");
