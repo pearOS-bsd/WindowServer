@@ -649,8 +649,24 @@ void wsd_window_state_moved(uint32_t wid)
 		ws_rect f = { 0, 0, 0, 0 }; ws_window_frame(srv, wid, &f);
 		float x = (float)f.x, y = (float)f.y; uint32_t seed;
 		memcpy(wstate[i].map + 0xc, &x, 4); memcpy(wstate[i].map + 0x10, &y, 4);
+		{ float tx = -x, ty = -y; memcpy(wstate[i].map + 0x24, &tx, 4); memcpy(wstate[i].map + 0x28, &ty, 4); }	/* the translation of the transform that SLSGetCatenatedWindowTransform reads (six floats from 0x14: a b c d tx ty): see wsd_window_state_sync */
 		memcpy(&seed, wstate[i].map + 8, 4); seed++; __atomic_store_n((uint32_t *)(void *)(wstate[i].map + 8), seed, __ATOMIC_RELEASE);
 		return;
+	}
+}
+
+/* The transform that `SLSGetCatenatedWindowTransform` hands out for a window it has mapped is read from this state (six floats from 0x14: a b c d tx ty; decompiled, macOS 26.7.2).  AppKit's
+ * `-[NSDragDestination draggingLocation]` takes the drag's global pointer position through it (x' = a x + c y + tx, y' = b x + d y + ty, then window height - y'): the window's screen to window
+ * conversion is the translation by minus the origin (docs/development/DRAG-AND-DROP.md, "Where draggingLocation comes from"); with the identity a drop got (screen x, H - screen y) and
+ * missed every target in a window.  A window moved by its own client (SLSMoveWindow / frame changes) is not announced to this file, so the translations are kept right once a loop. */
+void wsd_window_state_sync(void)
+{
+	for (int i = 0; i < WSTATE_MAX; i++) if (wstate[i].map) {
+		ws_rect f;
+		if (ws_window_frame(srv, wstate[i].wid, &f)) continue;
+		float tx = -(float)f.x, ty = -(float)f.y, ot[2];
+		memcpy(ot, wstate[i].map + 0x24, 8);
+		if (ot[0] != tx || ot[1] != ty) { memcpy(wstate[i].map + 0x24, &tx, 4); memcpy(wstate[i].map + 0x28, &ty, 4); }
 	}
 }
 
@@ -1729,6 +1745,7 @@ int main(int argc, char **argv)
 		{ static struct timespec one_s = { 1, 0 }; if (cals >= 0 && (!to || to->tv_sec >= 1)) to = &one_s; }	/* the render clients are looked at once a second */
 		int n = kevent(kq, NULL, 0, out, 16, to);
 		wsd_env_poll();
+		wsd_window_state_sync();
 		{ static time_t last_dead; time_t nowd = time(NULL); if (nowd != last_dead) { last_dead = nowd; if (reap_dead_conns(srv, cals)) dirty = 1; } }	/* connections of clients that were killed: their windows go (wsbridge sees only a process that no longer exists, not a zombie) */
 		if (cals >= 0) { static time_t last_reap; time_t nowr = time(NULL); if (nowr != last_reap) { last_reap = nowr; if (wsd_ca_reap(srv)) dirty = 1; } }	/* render clients that are gone lose their windows */
 		{ static uid_t seen = (uid_t)-2; sess_refresh(); uid_t now_c = fus_active ? console_uid : (uid_t)-3; if (now_c != seen) { seen = now_c; ws_server_invalidate(srv); dirty = 1; } }

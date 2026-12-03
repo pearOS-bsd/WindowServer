@@ -33,6 +33,7 @@ conn *wsd_conn_by_id(uint32_t id);
 conn *wsd_conn_by_client_pid(int pid);
 int wsd_window_state_shm(uint32_t wid);
 void wsd_window_state_moved(uint32_t wid);
+void wsd_window_state_sync(void);
 void sls_scoreboard_set_cursor(int x, int y);                                  /* the cursor position in the event scoreboard (GetEventShmem) */                                                 /* the memory of a window for a client of the Mac (its state, written by the server): a descriptor, -1 on failure */
 void sls_scoreboard_set_input(int buttons, uint32_t flags);                      /* the pointer buttons and the modifier flags in the event scoreboard (CGEventSourceButtonState / FlagsState of source 0) */
 ws_surface *sls_render_backing(uint32_t wid);                                  /* the pixels of a client window (the backing of its render window), NULL if none */
