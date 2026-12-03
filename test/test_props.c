@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/mman.h>
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
@@ -384,6 +385,33 @@ int main(void)
 		CHECK(g == 0x34 && r32(rep, 0x18) == 2 && r32(rep, 0x24) == 0x110000u && r32(rep, 0x30) == 0x110000u);
 		hdr(m, 0x18, 34006, 0); g = call(fd, m, sizeof m, rep, sizeof rep);
 		CHECK(g == 0x40 && r32(rep, 0x18) == 3 && r32(rep, 0x3c) == 0x110000u);
+	}
+	{ /* what a drag needs of the event scoreboard (docs/development/DRAG-AND-DROP.md): the button bytes of the first source in region 0 of GetEventShmem (state at +0x48, buttons at
+	   * +0x194), and GetEventSourceState (32039), the request of CGSEventSourceCache for every other source (the HID system state, id 1: [NSEvent pressedMouseButtons]): a complex reply of
+	   * id 32139, size 0x40, two MOVE_SEND port descriptors, whose memory (0x3c8 bytes from offset 0) holds the source id @0x18c, a valid byte @0x3c0 and the buttons @0x194.  Source 0 keeps
+	   * the recorded error reply (1007) */
+		uint8_t m[0x24], rep[0x80]; int fds[4], nf = 0; memset(m, 0, sizeof m);
+		hdr(m, 0x18, 32006, 0);
+		{ struct iovec v = { m, 0x18 }; CHECK(ws_ipc_send(fd, &v, 1, NULL, 0) == 0); }
+		CHECK(ws_ipc_recv(fd, rep, sizeof rep, fds, &nf) == 0x34 && nf == 2);
+		const volatile uint8_t *board = nf == 2 ? mmap(NULL, 0x1000, PROT_READ, MAP_SHARED, fds[0], 0) : MAP_FAILED;
+		for (int q = 0; q < nf; q++) close(fds[q]);
+		hdr(m, 0x24, 32039, 0); w32(m, 0x20, 0);
+		CHECK(rc(fd, m, 0x24) == 1007);
+		w32(m, 0x20, 1); nf = 0;
+		{ struct iovec v = { m, 0x24 }; CHECK(ws_ipc_send(fd, &v, 1, NULL, 0) == 0); }
+		ssize_t g = ws_ipc_recv(fd, rep, sizeof rep, fds, &nf);
+		CHECK(g == 0x40 && (r32(rep, 0) & 0x80000000u) && r32(rep, 0x14) == 32139u && r32(rep, 0x18) == 2 && r32(rep, 0x1c) != 0 && r32(rep, 0x24) == 0x110000u && r32(rep, 0x30) == 0x110000u && nf == 2);
+		const volatile uint8_t *hid = nf == 2 ? mmap(NULL, 0x3c8, PROT_READ, MAP_SHARED, fds[0], 0) : MAP_FAILED;
+		for (int q = 0; q < nf; q++) close(fds[q]);
+		CHECK(hid != MAP_FAILED && hid[0x3c0] == 1 && hid[0x18c] == 1 && hid[0x194] == 0);
+		CHECK(board != MAP_FAILED && board[0x48 + 0x194] == 0);
+		CHECK(ws_inject_mouse(c, 5, 5, 1) == 0);
+		for (int t = 0; t < 100 && hid != MAP_FAILED && board != MAP_FAILED && !(hid[0x194] && board[0x48 + 0x194]); t++) usleep(10000);          /* the server writes them at the end of its loop pass */
+		CHECK(hid != MAP_FAILED && board != MAP_FAILED && hid[0x194] == 1 && board[0x48 + 0x194] == 1 && hid[0x195] == 0);
+		CHECK(ws_inject_mouse(c, 5, 5, 0) == 0);
+		for (int t = 0; t < 100 && hid != MAP_FAILED && board != MAP_FAILED && (hid[0x194] || board[0x48 + 0x194]); t++) usleep(10000);
+		CHECK(hid != MAP_FAILED && board != MAP_FAILED && hid[0x194] == 0 && board[0x48 + 0x194] == 0);
 	}
 	{ /* WindowQuery of one known window: the record laid out as the real server's reply (recorded on a macOS runner, lab/wq1.scen) for a window at 100,200,300,150, level 5, with a shadow */
 		ws_win qw; CHECK(ws_win_create(c, (ws_rect){ 100, 200, 300, 150 }, 5, &qw) == 0 && ws_win_shadow(c, &qw, 10, 1) == 0);

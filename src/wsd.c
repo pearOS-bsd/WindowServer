@@ -1327,8 +1327,10 @@ void wsd_datagram_push(conn *c, uint32_t kind, const void *payload, uint32_t n)
 	if (c->efd >= 0 && !c->dg_wake) {
 		mach_msg_header_t w; memset(&w, 0, sizeof w);
 		w.msgh_bits = MACH_MSG_TYPE_MOVE_SEND_ONCE; w.msgh_size = sizeof w; w.msgh_id = 0x4e5;
-		if (ws_ipc_send(c->efd, &(struct iovec){ &w, sizeof w }, 1, NULL, 0) >= 0) c->dg_wake = 1;
-	}
+		int rc = ws_ipc_send(c->efd, &(struct iovec){ &w, sizeof w }, 1, NULL, 0);
+		if (rc >= 0) c->dg_wake = 1;
+		if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer:   wake of conn %u: %d (%u bytes queued)\n", c->id, rc, (unsigned)c->dgn);
+	} else if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer:   no wake for conn %u (%s, %u bytes queued)\n", c->id, c->efd < 0 ? "no event channel" : "a wake is pending", (unsigned)c->dgn);
 }
 
 
@@ -1350,6 +1352,7 @@ static int do_get_stream(conn *c, const uint8_t *buf, size_t len)
 	memcpy(m + 0x2c, &WS_NDR, 8);
 	struct iovec v[2] = { { m, sizeof m }, { c->dgq, c->dgn } };
 	int rc = ws_ipc_send(c->fd, v, c->dgn ? 2 : 1, NULL, 0);
+	if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer: stream of conn %u pulled: %u bytes (send %d)\n", c->id, (unsigned)c->dgn, rc);
 	c->dgn = 0; c->dg_wake = 0;
 	return rc;
 }
@@ -1505,7 +1508,7 @@ static int dispatch2(conn *c, uint8_t *buf, size_t len, int *fds, int nfds)
 	for (int i = 0; i < nfds; i++) close(fds[i]);                       /* every other request takes no descriptors */
 	if (h->msgh_size < sizeof *h || h->msgh_size > len) return reply_mig_error(c->fd, h, MIG_BAD_ARGUMENTS);
 	h->msgh_local_port = c->id;                                         /* the connection the request arrived on */
-	static int trace = -1; if (trace < 0) trace = getenv("WSD_TRACE") != NULL;
+	int trace = getenv("WSD_TRACE") != NULL;                           /* looked at on every request: wsd.env sets it while the server runs */
 	if (trace) fprintf(stderr, "WindowServer: request id %u (conn %u, pid %d, %u bytes)\n", h->msgh_id, c->id, c->pid, h->msgh_size);
 	if (getenv("WSD_HEX_ID") && (uint32_t)atoi(getenv("WSD_HEX_ID")) == h->msgh_id) { fprintf(stderr, "WindowServer: request %u bytes:", h->msgh_id); for (size_t q = 0; q < len && q < 640; q++) fprintf(stderr, "%s%02x", q % 4 ? "" : " ", ((const uint8_t *)h)[q]); fprintf(stderr, "\n"); }	/* a debugging aid: the bytes of one request id */
 	if (h->msgh_id >= WSX_FLUSH && h->msgh_id <= WSX_SET_NIGHT_SHIFT) { dirty = 1; return do_private(c, buf, len); }
