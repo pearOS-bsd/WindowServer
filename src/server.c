@@ -316,9 +316,13 @@ void ws_release_owner(ws_server *s, uint32_t owner)
 	for (int i = 0; i < 64; i++) if (s->trk[i].used && ws_window_owner(s, s->trk[i].wid) == owner) { free(s->trk[i].r); memset(&s->trk[i], 0, sizeof s->trk[i]); }
 	for (int i = 0; i < s->nkf;) { if (s->kf[i].cid == owner) kf_remove_at_fwd(s, i); else i++; }       /* a dying connection loses key focus ... */
 	for (int i = 0; i < s->nhide; i++) if (s->hide[i].cid == owner && s->hide[i].count) { s->hide[i].count = 0; s->cursor_serial++; }   /* ... and its cursor hides */
-	for (size_t i = 0; i < s->n;) {
-		if (s->win[i].owner == owner && owner) ws_release_window(s, s->win[i].id);
-		else i++;
+	/* released one by one, the table looked at again from the start each time: releasing a window releases the render windows that show it (sls_render_window_released), and a release moves the last
+	 * window of the table into the freed place.  A single pass over the table skipped a window of this owner that was moved into a place the pass had left behind: after a killed Control Center the
+	 * window of its Control Center item stayed (test_release_owner), and the status bar went on laying it out next to the items of the next Control Center */
+	for (size_t guard = s->n + 64; owner && guard; guard--) {
+		ws_wid victim = 0;
+		for (size_t i = 0; i < s->n; i++) if (s->win[i].owner == owner) { victim = s->win[i].id; break; }
+		if (!victim || ws_release_window(s, victim) < 0) break;
 	}
 }
 

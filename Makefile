@@ -55,6 +55,9 @@ test_boxpx: test/test_boxpx.c src/ca_scene.c include/ca_scene.h
 test_scroll: test/test_scroll.c src/ca_scene.c include/ca_scene.h
 	$(CC) $(CFLAGS) -Iinclude -Isrc -o $@ test/test_scroll.c -lm
 
+test_release_owner: $(CORE) test/test_release_owner.c $(HDRS)
+	$(CC) $(CFLAGS) -o $@ $(CORE) test/test_release_owner.c $(LDLIBS)
+
 test_roots: test/test_roots.c src/ca_scene.c include/ca_scene.h
 	$(CC) $(CFLAGS) -Iinclude -Isrc -o $@ test/test_roots.c -lm
 
