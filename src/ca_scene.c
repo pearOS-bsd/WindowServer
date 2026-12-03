@@ -124,7 +124,15 @@ static layer_t *find(uint64_t id) { for (int i = 0; i < nL; i++) { layer_t *l = 
 static layer_t *get(uint64_t id)
 {
 	layer_t *l = find(id);
-	if (l) return l;
+	if (l) {
+		/* a layer that a context commits again belongs to that context from now on.  AppKit moves a layer into a new CAContext (the status items of ControlCenter: the CALayerHost goes from the
+		 * context of the item window to the context that the window is bound to next) and releases the old context afterwards, or before: the old context's CASDeleteClient (ca_scene_context_release)
+		 * must not delete a layer that the new context has committed since (its host context, position and size went, the text of an item was drawn at the origin of the screen: windows
+		 * of the Finder stayed blank, text fields sat at x 0), as the Mac's render server keeps the objects of every context apart.  Whether the release came before the commit or after it
+		 * depended on the timing of the client, so one start in two was wrong. */
+		if (cur_ctx) l->ctx = cur_ctx;
+		return l;
+	}
 	for (int i = 0; i < nL && !l; i++) if (!LAY(S, i).used) l = &LAY(S, i);		/* a free slot (a deleted layer, or one of a context that is gone) */
 	if (!l) {
 		if (nL >= S->nlch * LCH) {		/* the table grows by one chunk; the chunks never move */
@@ -420,7 +428,7 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 		if (ct) ct->order = fmt == 11 ? 1 : fmt == 0 && w ? 2 : 0;
 		if (ct) { ct->kind = 1; ct->w = (int)w; ct->h = (int)h; ct->bpp = !w ? 4 : fmt == 1 ? 4 : fmt == 18 ? 2 : (row0 < 2ull * w ? 1 : row0 < 4ull * w ? 2 : row0 < 8ull * w ? 4 : 8);	/* the format byte when it is known (1: BGRA8, the status items' and the magnifier's images; 18: grey + alpha, two bytes a pixel: the text of an NSTextField, 225 pixels in 512 row bytes, read as BGRA it showed twice 128 pixels apart), else the row bytes */ ct->has_tint = tt_has_tint; memcpy(ct->tint, tt_tint, 16); ct->has_shape = tt_has_shape; memcpy(ct->shape, tt_shape, 16); ct->stride = (int)row0;	/* the rows are padded (128 bytes for 33 BGRA pixels, 64 for 34 A8): the pixel size is told by how many row bytes a pixel has at least */ }
 		break; }
-	case 0x1f: { uint32_t hf = u32(r); uint32_t hc = u32(r); uint8_t hb = u8(r); if (getenv("CA_HOST_DEBUG")) fprintf(stderr, "ca_scene: LayerHost flags %#x context %u byte %u\n", hf, hc, hb); if (ct) { ct->cls = 'H'; ct->hostctx = hc; } break; }		/* LayerHost (CALayerHost): Object flags, the port of the message (no bytes), i32 the context id it shows, i8 */
+	case 0x1f: { uint32_t hf = u32(r); uint32_t hc = u32(r); uint8_t hb = u8(r); if (getenv("CA_HOST_DEBUG")) fprintf(stderr, "ca_scene: LayerHost flags %#x context %u byte %u (layer %llx, commit of context %u)\n", hf, hc, hb, (unsigned long long)g_flayer, (unsigned)cur_ctx); if (ct) { ct->cls = 'H'; ct->hostctx = hc; } break; }		/* LayerHost (CALayerHost): Object flags, the port of the message (no bytes), i32 the context id it shows, i8 */
 	/* the formats below come from the decompilation of QuartzCore (CA::Render::<Class>::<Class>(Decoder*), REA/Ghidra) */
 	case 3: {		/* BackdropLayer: Object flags, vm_size_t, String, 4 x i32, 0x20 bytes, i32, 0x20 bytes, i8 enum */
 		if (ct) ct->cls = 'B';
@@ -577,7 +585,7 @@ static void do_layer(rd *r, int depth, uint64_t id)
 		{ uint64_t e0 = u64(r), e1 = u64(r); const uint8_t *e2 = raw(r, 0x14); if (getenv("CA_DEBUG_EXT") && e2) { double d0, d1; float f[5]; memcpy(&d0, &e0, 8); memcpy(&d1, &e1, 8); memcpy(f, e2, 20); fprintf(stderr, "ca_scene: ext tail of layer %llx: %g %g | %g %g %g %g %g\n", (unsigned long long)id, d0, d1, f[0], f[1], f[2], f[3], f[4]); } }
 		const uint8_t *sof = raw(r, 8);
 		uint32_t srb = u32(r); if (id && !r->err && sof) { layer_t *ls = get(id); if (ls) { memcpy(ls->shoff, sof, 8); memcpy(&ls->shrad, &srb, 4); ls->has_sh = 1; } }	/* shadowOffset (two floats) and shadowRadius, measured: 4 6 / 8 for .shadow(radius: 8, x: 4, y: 6); the shadow opacity is the byte at pod + 0x15 (0xff = 1.0) */
-		{ uint32_t crb = u32(r); float crf; memcpy(&crf, &crb, 4); if (id && !r->err) { layer_t *lc = get(id); if (lc) { lc->cr = crf; lc->cls = cls0.cls; lc->hostctx = cls0.cls == 'H' ? cls0.hostctx : 0; if (cls0.cls == 'S') { lc->sdf_kind = cls0.sdf_kind; lc->sdf_merge = cls0.sdf_merge; lc->sdf_smooth = cls0.sdf_smooth; lc->sdf_gauss = cls0.sdf_gauss; lc->sdf_off = cls0.sdf_off; if (getenv("CA_DEBUG_SDF")) fprintf(stderr, "ca_scene: SDF layer %llx %gx%g kind %d merge %d smoothness %g gaussianRadius %g effectOffset %g\n", (unsigned long long)id, lc->w, lc->h, lc->sdf_kind, lc->sdf_merge, lc->sdf_smooth, lc->sdf_gauss, lc->sdf_off); } if (cls0.cls == 'E') { lc->el_mode = cls0.el_mode; lc->el_op = cls0.el_op; if (getenv("CA_DEBUG_SDF")) fprintf(stderr, "ca_scene: SDF element %llx mode %d operation %d\n", (unsigned long long)id, lc->el_mode, lc->el_op); } if (cls0.bid) { lc->bid = cls0.bid; lc->tracks_luma = (cls0.bflags & 4) != 0; if (getenv("CA_DEBUG_BFLAGS")) fprintf(stderr, "ca_scene: backdrop %llx flags %#x ints %d %d %d %d\n", (unsigned long long)cls0.bid, cls0.bflags, cls0.bint[0], cls0.bint[1], cls0.bint[2], cls0.bint[3]); } if (cls0.grad) { if (lc->grad) { free(lc->grad->v); free(lc->grad->loc); free(lc->grad); } lc->grad = cls0.grad; } if (cls0.pshape) { if (lc->pshape) { free(lc->pshape->types); free(lc->pshape->pts); free(lc->pshape); } lc->pshape = cls0.pshape; } } } } u32(r); uint32_t bwb = u32(r);
+		{ uint32_t crb = u32(r); float crf; memcpy(&crf, &crb, 4); if (id && !r->err) { layer_t *lc = get(id); if (lc) { lc->cr = crf; lc->cls = cls0.cls; if (getenv("CA_HOST_DEBUG") && (lc->hostctx || cls0.cls == 'H')) fprintf(stderr, "ca_scene: layer %llx (commit of context %u): host context %u -> %u\n", (unsigned long long)id, (unsigned)cur_ctx, (unsigned)lc->hostctx, (unsigned)(cls0.cls == 'H' ? cls0.hostctx : 0)); lc->hostctx = cls0.cls == 'H' ? cls0.hostctx : 0; if (cls0.cls == 'S') { lc->sdf_kind = cls0.sdf_kind; lc->sdf_merge = cls0.sdf_merge; lc->sdf_smooth = cls0.sdf_smooth; lc->sdf_gauss = cls0.sdf_gauss; lc->sdf_off = cls0.sdf_off; if (getenv("CA_DEBUG_SDF")) fprintf(stderr, "ca_scene: SDF layer %llx %gx%g kind %d merge %d smoothness %g gaussianRadius %g effectOffset %g\n", (unsigned long long)id, lc->w, lc->h, lc->sdf_kind, lc->sdf_merge, lc->sdf_smooth, lc->sdf_gauss, lc->sdf_off); } if (cls0.cls == 'E') { lc->el_mode = cls0.el_mode; lc->el_op = cls0.el_op; if (getenv("CA_DEBUG_SDF")) fprintf(stderr, "ca_scene: SDF element %llx mode %d operation %d\n", (unsigned long long)id, lc->el_mode, lc->el_op); } if (cls0.bid) { lc->bid = cls0.bid; lc->tracks_luma = (cls0.bflags & 4) != 0; if (getenv("CA_DEBUG_BFLAGS")) fprintf(stderr, "ca_scene: backdrop %llx flags %#x ints %d %d %d %d\n", (unsigned long long)cls0.bid, cls0.bflags, cls0.bint[0], cls0.bint[1], cls0.bint[2], cls0.bint[3]); } if (cls0.grad) { if (lc->grad) { free(lc->grad->v); free(lc->grad->loc); free(lc->grad); } lc->grad = cls0.grad; } if (cls0.pshape) { if (lc->pshape) { free(lc->pshape->types); free(lc->pshape->pts); free(lc->pshape); } lc->pshape = cls0.pshape; } } } } u32(r); uint32_t bwb = u32(r);
 		{ const uint8_t *bc = raw(r, 0x14); if (id && !r->err && bc) { layer_t *lb = get(id); if (lb) { memcpy(&lb->bw, &bwb, 4); memcpy(lb->bcol, bc, 20); } } }	/* borderWidth (the second word after the corner radius) and the border colour (5 floats), measured against the stream of a SwiftUI stroke: 4.0 and green */
 		for (int i = 0; i < 5; i++) u32(r);
 		raw(r, 0x14); for (int i = 0; i < 5; i++) u32(r);
@@ -617,12 +625,13 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 		uint8_t op = u8(&r);
 		if (getenv("CA_DEBUG") && getenv("CA_DEBUG")[0] == '2') fprintf(stderr, "ca_scene:   ctx %u op %#x at %zu\n", (unsigned)msg_ctx, op, r.p - 1);
 		if (op == 0) break;
-		else if (op == 1) { uint64_t id = u64(&r); u32(&r); layer_t *l = find(id); if (l) layer_clear(l); }
+		else if (op == 1) { uint64_t id = u64(&r); u32(&r); layer_t *l = find(id); if (l && (l->ctx == msg_ctx || l->ctx == 0)) layer_clear(l); }		/* a context deletes its own layers only: the layer that moved to another context (get) is that context's now, and the old context's delete may arrive after the new one's commit */
 		else if (op == 2) {
 			size_t start = r.p;
 			uint64_t id = u64(&r); u32(&r); uint8_t t = r.b[r.p < r.n ? r.p : 0];
 			if (t == 0x1e) { r.p++; do_layer(&r, 0, id); } else skip_obj(&r, 0, NULL);
 			u32(&r);
+			if (r.err && getenv("CA_HOST_DEBUG")) fprintf(stderr, "ca_scene: record of layer %llx (commit of context %u) failed at %zu: resynchronised\n", (unsigned long long)id, (unsigned)msg_ctx, r.p);
 			if (r.err) {		/* an object that is not decoded yet (types 3, 25, 63, 160...): go on at the next layer record (02 + id + generation + 0x1e) */
 				size_t q;
 				for (q = start + 1; q + 14 <= r.n; q++)

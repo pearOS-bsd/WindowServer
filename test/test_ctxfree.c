@@ -76,6 +76,20 @@ int main(void)
 		S = scenes[sa];
 		CHECK(getimg(shared) == NULL, "and goes with 106");
 	}
+	/* a layer id that the next context uses again (AppKit frees a menu's layers and the heap gives the same ids to the next menu's: 24 openings of File lost the text of the rows) belongs to that
+	 * context from its commit on: the old context's release (CASDeleteClient arrives later) and its delete record must not take it away (docs/development/MENUS.md 11) */
+	{
+		uint64_t id = ((uint64_t)107 << 20) + 50;
+		S = scenes[sa]; cur_ctx = 107; layer_t *o = get(id); o->w = 20; o->h = 20;
+		cur_ctx = 108; layer_t *n = get(id); n->w = 30;
+		CHECK(n == o && n->ctx == 108, "the layer of 107 moved to the context 108 that committed it again");
+		ca_scene_context_release(A, 107, &root);
+		S = scenes[sa];
+		CHECK(find(id) != NULL && find(id)->w == 30, "the old context's release left the layer that 108 committed");
+		ca_scene_context_release(A, 108, &root);
+		S = scenes[sa];
+		CHECK(find(id) == NULL, "and it goes with 108");
+	}
 	/* the client goes: everything goes */
 	ca_scene_drop(sa);
 	{ int nl, ni; ca_scene_info(sa, &nl, &ni); CHECK(nl == 0 && ni == 0 && ca_scene_nroots(sa) == 0, "a dropped scene: %d layers, %d images, %d roots", nl, ni, ca_scene_nroots(sa)); }
