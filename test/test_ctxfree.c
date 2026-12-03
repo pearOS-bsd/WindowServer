@@ -106,6 +106,14 @@ int main(void)
 		n = 0; for (int q = 0; q < MAXQ; q++) if (Q[q].used) n++;
 		CHECK(n == 0, "%d image queues left after every context went", n);
 	}
+	/* more images than three chunks hold (the File menu's 5th opening was the first to have more than 768 images in the scene): every image keeps its own pixels */
+	{
+		S = scenes[sa]; cur_ctx = 4000;
+		for (uint64_t k = 1; k <= 1500; k++) { img_t im; im.w = 4; im.h = 4; im.bpp = 4; im.stride = 16; im.px = malloc(64); memset(im.px, (int)(k & 0xff), 64); setimg(0x7000000 + k, &im); }
+		int bad = 0; for (uint64_t k = 1; k <= 1500; k++) { img_t *g = getimg(0x7000000 + k); if (!g || !g->px || g->px[0] != (uint8_t)(k & 0xff) || g->px[63] != (uint8_t)(k & 0xff)) bad++; }
+		CHECK(bad == 0, "%d of 1500 images in the scene lost their pixels", bad);
+		ca_scene_context_release(A, 4000, &root);
+	}
 	/* the client goes: everything goes */
 	ca_scene_drop(sa);
 	{ int nl, ni; ca_scene_info(sa, &nl, &ni); CHECK(nl == 0 && ni == 0 && ca_scene_nroots(sa) == 0, "a dropped scene: %d layers, %d images, %d roots", nl, ni, ca_scene_nroots(sa)); }
