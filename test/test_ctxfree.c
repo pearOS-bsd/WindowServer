@@ -81,8 +81,12 @@ int main(void)
 	{
 		uint64_t id = ((uint64_t)107 << 20) + 50;
 		S = scenes[sa]; cur_ctx = 107; layer_t *o = get(id); o->w = 20; o->h = 20;
+		o->h = 20; o->img = 77; o->nsubs = 1;
 		cur_ctx = 108; layer_t *n = get(id); n->w = 30;
 		CHECK(n == o && n->ctx == 108, "the layer of 107 moved to the context 108 that committed it again");
+		CHECK(n->h == 0 && n->img == 0 && n->nsubs == 0, "and starts with its defaults (a freed layer whose id was given again): h %g img %llu subs %d", n->h, (unsigned long long)n->img, n->nsubs);
+		{ uint64_t hid = id + 1; cur_ctx = 107; layer_t *h = get(hid); h->cls = 'H'; h->hostctx = 9; h->w = 11; cur_ctx = 108; h = get(hid);
+		  CHECK(h->ctx == 108 && h->w == 11 && h->hostctx == 9, "a host layer (CALayerHost) that moves to another context keeps its state"); }
 		ca_scene_context_release(A, 107, &root);
 		S = scenes[sa];
 		CHECK(find(id) != NULL && find(id)->w == 30, "the old context's release left the layer that 108 committed");

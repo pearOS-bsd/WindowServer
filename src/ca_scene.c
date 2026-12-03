@@ -132,6 +132,12 @@ static layer_t *get(uint64_t id)
 		 * must not delete a layer that the new context has committed since (its host context, position and size went, the text of an item was drawn at the origin of the screen: windows
 		 * of the Finder stayed blank, text fields sat at x 0), as the Mac's render server keeps the objects of every context apart.  Whether the release came before the commit or after it
 		 * depended on the timing of the client, so one start in two was wrong. */
+		if (cur_ctx && l->ctx && l->ctx != cur_ctx && l->cls != 'H' && !l->hostctx) {
+			/* ... but a layer of ANOTHER context that is not a host is the id of a layer that the client freed and the heap gave again (AppKit makes a new window and a new context for every opening of a menu:
+			 * the layers of the 5th opening of File had the ids of the 1st: its rows kept the images, order and positions of the old layers, the colour dots came in the wrong order, the later rows were
+			 * garbage or empty).  The Mac's render server keeps the objects of every context apart, so the layer starts again with its defaults and the commit tells what it has. */
+			uint64_t keep = l->id; layer_clear(l); l->used = 1; l->id = keep;
+		}
 		if (cur_ctx) l->ctx = cur_ctx;
 		return l;
 	}
