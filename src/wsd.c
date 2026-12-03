@@ -512,7 +512,7 @@ static int conn_is_dock(conn *c)
 	struct xucred cr; socklen_t l = sizeof cr; int cpid = c->cpid;
 	if (cpid > 0 || (getsockopt(c->fd, 0, LOCAL_PEERCRED, &cr, &l) == 0 && (cpid = cr.cr_pid) > 0)) {
 		int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, cpid }; char path[1024]; size_t n = sizeof path;
-		if (sysctl(mib, 4, path, &n, NULL, 0) == 0) { const char *b = strrchr(path, '/'); b = b ? b + 1 : path; if (!strcmp(b, "Dock") || !strcmp(b, "wm-stub")) c->dock = 1;                /* wm-stub: our WindowManager (com.apple.windowmanager.server), which orders the windows of the applications */ }
+		if (sysctl(mib, 4, path, &n, NULL, 0) == 0) { const char *b = strrchr(path, '/'); b = b ? b + 1 : path; if (!strcmp(b, "Dock") || !strcmp(b, "wm-stub") || !strcmp(b, "WindowManager")) c->dock = 1;                /* wm-stub: our WindowManager (com.apple.windowmanager.server), which orders the windows of the applications */ }
 	}
 #endif
 	return c->dock > 0;
