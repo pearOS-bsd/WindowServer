@@ -95,7 +95,8 @@ void ws_server_drop_content(ws_server *, const ws_surface *content);     /* a bu
 void ws_release_owner(ws_server *, uint32_t owner);                                  /* a connection went away */
 int ws_set_window_shadow(ws_server *, ws_wid, int corner_radius, int enabled);
 int ws_window_has_shadow(ws_server *, ws_wid);
-int ws_window_set_shadow_props(ws_server *, ws_wid, int on, const float over[6]);   /* SetWindowShadowProperties: radius, density, vertical offset (key, then non-key); < 0 = default */
+#define WS_SHADOW_OVER 5     /* per state: sigma (the 'radius' of AppKit), density, vertical offset, rim density, inner rim density */
+int ws_window_set_shadow_props(ws_server *, ws_wid, int on, const float over[2][WS_SHADOW_OVER]);   /* SetWindowShadowProperties: the values of the key window [0] and of the one that is not key [1]; < 0 = default */
 int ws_window_set_event_shape(ws_server *, ws_wid, const ws_rect *rects, int n);   /* window-relative; n = 0 clears */
 int ws_set_window_filter(ws_server *, ws_wid, int type);                  /* 2: CIColorInvert, 0 none */
 int ws_set_window_transform(ws_server *, ws_wid, const float m[6]);   /* a b c d tx ty about the window centre; identity clears */

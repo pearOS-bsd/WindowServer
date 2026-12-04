@@ -25,7 +25,7 @@ typedef struct {
 	ws_surface *backing;
 	char shm[32];
 	int shadow_on, shadow_cr;
-	float shadow_over[6]; int has_over;   /* SetWindowShadowProperties: radius, density, vertical offset of the key (0..2) and the non-key window (3..5); < 0 = the default of ws_shadow_defaults */
+	float shadow_over[2][WS_SHADOW_OVER]; int has_over;   /* SetWindowShadowProperties: [key, not key][sigma, density, vertical offset, rim density, inner rim density]; < 0 = the default of ws_shadow_defaults */
 	int shadow_cr_built;    /* the corner radius 'shadow' was built for */
 	int shadow_for_active;  /* which variant 'shadow' was built for */
 	ws_surface *shadow;     /* cached; rebuilt when size or active state changes */
@@ -642,16 +642,16 @@ int ws_set_window_shadow(ws_server *s, ws_wid id, int cr, int on)
 	return 0;
 }
 
-/* SetWindowShadowProperties of AppKit: the window has a shadow (on) with the given radius (the sigma of the blur), density and vertical offset of the key window (0..2 of 'over') and of the window
- * that is not key (3..5); a value < 0 keeps the default */
-int ws_window_set_shadow_props(ws_server *s, ws_wid id, int on, const float over[6])
+/* SetWindowShadowProperties of AppKit: the window has a shadow (on) with the given sigma of the blur ('radius'), density, vertical offset, rim and inner rim density of the key window (over[0]) and of the
+ * window that is not key (over[1]); a value < 0 keeps the default */
+int ws_window_set_shadow_props(ws_server *s, ws_wid id, int on, const float over[2][WS_SHADOW_OVER])
 {
 	window *w = get(s, id);
 	if (!w) return -1;
 	if (w->shadow_on == 2 && on) return 0;                      /* a menu keeps the shadow measured for menus */
 	w->shadow_on = on;
 	w->has_over = over != NULL;
-	for (int i = 0; i < 6; i++) w->shadow_over[i] = over ? over[i] : -1.0f;
+	for (int i = 0; i < 2; i++) for (int k = 0; k < WS_SHADOW_OVER; k++) w->shadow_over[i][k] = over ? over[i][k] : -1.0f;
 	ws_surface_free(w->shadow); w->shadow = NULL; bump(s);
 	return 0;
 }
@@ -1048,10 +1048,12 @@ static void ensure_shadow(ws_server *s, window *w, int active)
 	if (w->shadow_on == 2) p = (ws_shadow_params){ 8.0f, 0.285f, 2.0f, 0.87f, 1.0f, 0.0f, 1.0f, 0 };       /* the shadow of a menu, measured on the Mac over a white backdrop: 11 % of darkness 2 px outside the edge falling to 1 % at 16 px (sigma 8, fitted), weaker above than at the sides (offset 2), a 1 px dark ring (33 of 255) at the edge */
 	active = w->shadow_on == 2 ? 2 + (active ? 1 : 0) : active;       /* the cache key tells the menu style from the window's */
 	if (w->shadow_on != 2 && w->has_over) {                       /* what the client asked for with SetWindowShadowProperties wins over the defaults */
-		const float *o = w->shadow_over + (active ? 0 : 3);
+		const float *o = w->shadow_over[active ? 0 : 1];
 		if (o[0] >= 0) p.stdev = o[0];
 		if (o[1] >= 0) p.density = o[1];
 		if (o[2] >= 0) p.vertical_offset = o[2];
+		if (o[3] >= 0) p.rim_density = o[3];
+		if (o[4] >= 0) p.inner_rim_density = o[4];
 	}
 	int cr = EFF_CR(w);
 	if (!w->shadow || w->shadow_for_active != active || w->shadow_w != w->frame.w || w->shadow_h != w->frame.h || w->shadow_cr_built != cr) {
@@ -1217,7 +1219,7 @@ static uint64_t win_hash(const window *w, size_t idx, int is_act)
 	struct { float shadow_dens; ws_rect fr; int level, filter, has_xf, ngclip, nglass, shadow_on, shadow_cr, corner_radius, appearance, blur_radius, blur_flag, committed, nshape, idx, is_act, has_mesh;
 	         float alpha, sys_alpha, brightness, resolution, blur_amount, xf[6]; uint32_t content_id; const void *content, *front, *backing; } k;
 	memset(&k, 0, sizeof k);
-	k.fr = w->frame; k.level = w->level; k.filter = w->filter; k.has_xf = w->has_xf; k.ngclip = w->ngclip; k.nglass = w->nglass; k.shadow_on = w->shadow_on; k.shadow_cr = w->shadow_cr; k.shadow_dens = w->has_over ? w->shadow_over[1] + w->shadow_over[4] + w->shadow_over[0] + w->shadow_over[2] : 0;
+	k.fr = w->frame; k.level = w->level; k.filter = w->filter; k.has_xf = w->has_xf; k.ngclip = w->ngclip; k.nglass = w->nglass; k.shadow_on = w->shadow_on; k.shadow_cr = w->shadow_cr; k.shadow_dens = 0; if (w->has_over) for (int i = 0; i < 2; i++) for (int q = 0; q < WS_SHADOW_OVER; q++) k.shadow_dens += w->shadow_over[i][q] * (float)(q + 1 + 7 * i);
 	k.corner_radius = w->corner_radius; k.appearance = w->appearance; k.blur_radius = w->blur_radius; k.blur_flag = w->blur_flag; k.committed = w->committed;
 	k.nshape = w->nshape; k.idx = (int)idx; k.is_act = is_act; k.has_mesh = w->mesh != NULL; k.alpha = w->alpha; k.sys_alpha = w->sys_alpha; k.brightness = w->brightness; k.resolution = w->resolution;
 	k.blur_amount = w->blur_amount; memcpy(k.xf, w->xf, sizeof k.xf); k.content_id = w->content_id; k.content = w->content; k.front = w->front; k.backing = w->backing;

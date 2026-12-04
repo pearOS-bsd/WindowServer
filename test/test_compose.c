@@ -31,7 +31,7 @@ static void test_shadow_props(void)
 		CHECK(sh->px[(size_t)(py + 200 + 90) * sh->stride + (size_t)(px + 150) * 4 + 3] < 12);            /* gone at 90 pixels */
 	}
 	uint32_t gen = l.v[0].shadow_gen;
-	{ float over[6] = { 10, 0.2f, 4, 10, 0.2f, 4 };
+	{ float over[2][WS_SHADOW_OVER] = { { 10, 0.2f, 4, -1, -1 }, { 10, 0.2f, 4, -1, -1 } };
 	  CHECK(ws_window_set_shadow_props(srv, a, 1, over) == 0);                                          /* the client's density, radius and offset win over the defaults */
 	  memset(&l, 0, sizeof l); ws_server_walk(srv, on_visit, &l);
 	  const ws_surface *sh = l.v[0].shadow; int px = 100 - l.v[0].shadow_x, py = 100 - l.v[0].shadow_y;
