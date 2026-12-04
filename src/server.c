@@ -62,6 +62,7 @@ typedef struct {
 typedef struct { ws_wid id; ws_rect f; uint64_t h; } dsnap;   /* what a window looked like in the last frame composed on the tracked surface: footprint (frame + shadow + effect margin) and a hash of everything that changes its pixels */
 
 struct ws_server {
+	ws_wid sls_act;         /* the ordinary window of AppKit that has the shadow of the key window while none has the key appearance (see WIN_ACTIVE) */
 	uint8_t gamma[3][256]; int gamma_on;   /* SetDisplayTransferByFormula / ByTable: a lookup table per channel (R, G, B) applied to the composed screen */
 	struct { double t0, secs, sb, eb; float r, g, b; int on; } fade;   /* DisplayFade: the screen is blended toward a colour (blend from sb to eb over secs seconds, then held) */
 	int w, h;
@@ -170,9 +171,10 @@ static int win_cr(ws_server *s, const window *w)
 	return 0;
 }
 #define EFF_CR(w) win_cr(s, (w))
-/* the window gets the shadow of a key window: a window of AppKit (it set its shadow properties) when it has the key or main appearance (SetWindowHasKeyAppearance / Main, which AppKit sends as the key window changes);
- * a window of the older client protocol when it is the topmost with a shadow, or has the appearance forced */
-#define WIN_ACTIVE(w, act) ((w)->sls_shadow ? (w)->appearance != 0 : ((w)->id == (act) || (w)->appearance))
+/* the window gets the shadow of a key window: a window of AppKit (it set its shadow properties) when it has the key or main appearance (SetWindowHasKeyAppearance / Main), or, while no window of AppKit has
+ * either (a window that a program opens by itself is not told it is key: the Finder's test aid), when it is the topmost ordinary window (level 0) of AppKit with a shadow (s->sls_act: menus and panels do not
+ * take the shadow of the key window from it); a window of the older client protocol when it is the topmost with a shadow, or has the appearance forced */
+#define WIN_ACTIVE(w, act) ((w)->sls_shadow ? ((w)->appearance != 0 || (w)->id == s->sls_act) : ((w)->id == (act) || (w)->appearance))
 
 static ws_wid add_window(ws_server *s, ws_rect f, ws_surface *b, const char *shm);
 
@@ -789,6 +791,9 @@ ws_wid ws_active_window(ws_server *s)
 	if (!v) return 0;
 	size_t n = sorted(s, v);
 	for (size_t i = n; i-- > 0;) if (v[i]->shadow_on && !v[i]->sls_shadow && v[i]->alpha > 0) { r = v[i]->id; break; }
+	{ int keyed = 0; ws_wid top = 0;
+	  for (size_t i = n; i-- > 0;) { if (!v[i]->sls_shadow || !v[i]->shadow_on || v[i]->alpha <= 0) continue; if (v[i]->appearance) keyed = 1; if (!top && v[i]->level == 0) top = v[i]->id; }
+	  s->sls_act = keyed ? 0 : top; }
 	free(v);
 	return r;
 }

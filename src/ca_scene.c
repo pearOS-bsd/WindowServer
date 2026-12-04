@@ -63,6 +63,7 @@ typedef struct {
 	uint32_t hostctx;	/* a CALayerHost ('H'): the render context whose root layer it shows (the status items that ControlCenter hosts, the wallpaper) */
 	int under_glass;	/* a vibrantColorMatrix layer drawn before the glass of its shape: the glass applies it to its backdrop, the painter leaves it out */	/* the layer's vibrantColorMatrix filter (inputColorMatrix, 4 x 5 row-major): what AppKit's glass without the SDF renderer uses (NSGlassEffectView on pearOS) */
 	uint32_t ctx;		/* the render context whose commit made the layer: it goes with it (ca_scene_context_release) */
+	uint64_t portal_src; int portal_hidden;	/* a CAPortalLayer (cls 'P'): the render id of its source layer; portal_hidden: this layer is the source of a portal (hidesSourceLayer) */
 } layer_t;
 typedef struct { uint64_t id; img_t im; uint32_t ctx; } imgent_t;	/* ctx: the render context whose commit sent the image (it goes with it) */
 /* Nothing in the scene has a fixed size: a client keeps one render context for every window AppKit makes (the Cocoa Finder: one for each menu, sub-menu and pop-up it opens; docs/development/MENUS.md, 6); the roots,
@@ -250,7 +251,7 @@ static void images_gc(void)
 }
 
 /* ---- decoder ---- */
-typedef struct { int kind; uint64_t id; int attached; const uint8_t *inl; size_t inl_n; shape_t *pshape; grad_t *grad; int w, h, bpp, stride; uint64_t imgid; char cls; double vec[4]; int nvec; float tint[4]; int has_tint; int32_t shape[4]; int has_shape; int order; int qcap; uint64_t bid; uint32_t bflags; int32_t bint[4]; int sdf_kind, sdf_merge; float sdf_smooth, sdf_gauss, sdf_off; uint8_t el_mode, el_op; uint32_t hostctx; } contents_t;	/* kind: 0 none, 1 image, 2 reference */
+typedef struct { int kind; uint64_t id; int attached; const uint8_t *inl; size_t inl_n; shape_t *pshape; grad_t *grad; int w, h, bpp, stride; uint64_t imgid; char cls; double vec[4]; int nvec; float tint[4]; int has_tint; int32_t shape[4]; int has_shape; int order; int qcap; uint64_t bid; uint32_t bflags; int32_t bint[4]; int sdf_kind, sdf_merge; float sdf_smooth, sdf_gauss, sdf_off; uint8_t el_mode, el_op; uint32_t hostctx; uint64_t psrc; } contents_t;	/* kind: 0 none, 1 image, 2 reference */
 static int cur_ool_msg;			/* the file number of the message being read, or -1 */
 static int ool_desc[256], n_ool;		/* descriptor indexes of its out-of-line data */
 static int ool_taken;
@@ -454,7 +455,7 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 			if (getenv("CA_DEBUG_VCM")) { fprintf(stderr, "ca_scene: vibrantColorMatrix of %llx:", (unsigned long long)g_flayer); for (int q = 0; q < 20; q++) fprintf(stderr, " %.4g", m[q]); fprintf(stderr, "\n"); } }
 		if (getenv("CA_DEBUG_EXT")) fprintf(stderr, "ca_scene: filter atom %d of layer %llx%s\n", name, (unsigned long long)g_flayer, have ? " (colour matrix)" : "");
 		break; }
-	case 0x2a: u32(r); u64(r); u64(r); u32(r); u8(r); skip_arr(r, depth, NULL, NULL); if (ct) ct->cls = 'P'; break;		/* PortalLayer (CA::Render::PortalLayer::PortalLayer(Decoder*), disassembled): Object flags, two vm_size_t, i32, i8, an array of objects */
+	case 0x2a: { u32(r); u64(r); uint64_t ps = u64(r); u32(r); u8(r); skip_arr(r, depth, NULL, NULL); if (ct) { ct->cls = 'P'; ct->psrc = ps; } break; }		/* PortalLayer (PortalLayer::PortalLayer(Decoder*) and ::encode, disassembled; -[CAPortalLayer _copyRenderLayer:...] fills it): Object flags (bits 8..16: nine booleans, hidesSourceLayer among them), the portal's own render id (CA::Layer + slide), the RENDER ID OF THE SOURCE LAYER, i32 the source's context id, i8 the opacity scale, an array of objects */
 	case 0x39:		/* Surface in the type table of macOS 26 (Decoder::decode_object): a CAMetalLayer drawable registered with its image queue (CAImageQueueCommit, set_object of the buffer: mode 0, source 1 = an IOSurface port) */
 	case 0x53: {		/* CA::Render::Surface::encode (decompiled): the pixels of a CABackingStore, an IOSurface or a shared memory; see docs: SwiftUI/docs/EVIDENCE.md, 54th pass */
 		uint8_t mode = u8(r); uint32_t w0 = u32(r); int shm = 0;
@@ -632,7 +633,7 @@ static void do_layer(rd *r, int depth, uint64_t id)
 		{ uint64_t e0 = u64(r), e1 = u64(r); const uint8_t *e2 = raw(r, 0x14); if (getenv("CA_DEBUG_EXT") && e2) { double d0, d1; float f[5]; memcpy(&d0, &e0, 8); memcpy(&d1, &e1, 8); memcpy(f, e2, 20); fprintf(stderr, "ca_scene: ext tail of layer %llx: %g %g | %g %g %g %g %g\n", (unsigned long long)id, d0, d1, f[0], f[1], f[2], f[3], f[4]); } }
 		const uint8_t *sof = raw(r, 8);
 		uint32_t srb = u32(r); if (id && !r->err && sof) { layer_t *ls = get(id); if (ls) { memcpy(ls->shoff, sof, 8); memcpy(&ls->shrad, &srb, 4); ls->has_sh = 1; } }	/* shadowOffset (two floats) and shadowRadius, measured: 4 6 / 8 for .shadow(radius: 8, x: 4, y: 6); the shadow opacity is the byte at pod + 0x15 (0xff = 1.0) */
-		{ uint32_t crb = u32(r); float crf; memcpy(&crf, &crb, 4); if (id && !r->err) { layer_t *lc = get(id); if (lc) { lc->cr = crf; lc->cls = cls0.cls; if (getenv("CA_HOST_DEBUG") && (lc->hostctx || cls0.cls == 'H')) fprintf(stderr, "ca_scene: layer %llx (commit of context %u): host context %u -> %u\n", (unsigned long long)id, (unsigned)cur_ctx, (unsigned)lc->hostctx, (unsigned)(cls0.cls == 'H' ? cls0.hostctx : 0)); lc->hostctx = cls0.cls == 'H' ? cls0.hostctx : 0; if (cls0.cls == 'S') { lc->sdf_kind = cls0.sdf_kind; lc->sdf_merge = cls0.sdf_merge; lc->sdf_smooth = cls0.sdf_smooth; lc->sdf_gauss = cls0.sdf_gauss; lc->sdf_off = cls0.sdf_off; if (getenv("CA_DEBUG_SDF")) fprintf(stderr, "ca_scene: SDF layer %llx %gx%g kind %d merge %d smoothness %g gaussianRadius %g effectOffset %g\n", (unsigned long long)id, lc->w, lc->h, lc->sdf_kind, lc->sdf_merge, lc->sdf_smooth, lc->sdf_gauss, lc->sdf_off); } if (cls0.cls == 'E') { lc->el_mode = cls0.el_mode; lc->el_op = cls0.el_op; if (getenv("CA_DEBUG_SDF")) fprintf(stderr, "ca_scene: SDF element %llx mode %d operation %d\n", (unsigned long long)id, lc->el_mode, lc->el_op); } if (cls0.bid) { lc->bid = cls0.bid; lc->tracks_luma = (cls0.bflags & 4) != 0; if (getenv("CA_DEBUG_BFLAGS")) fprintf(stderr, "ca_scene: backdrop %llx flags %#x ints %d %d %d %d\n", (unsigned long long)cls0.bid, cls0.bflags, cls0.bint[0], cls0.bint[1], cls0.bint[2], cls0.bint[3]); } if (cls0.grad) { if (lc->grad) { free(lc->grad->v); free(lc->grad->loc); free(lc->grad); } lc->grad = cls0.grad; } if (cls0.pshape) { if (lc->pshape) { free(lc->pshape->types); free(lc->pshape->pts); free(lc->pshape); } lc->pshape = cls0.pshape; } } } } u32(r); uint32_t bwb = u32(r);
+		{ uint32_t crb = u32(r); float crf; memcpy(&crf, &crb, 4); if (id && !r->err) { layer_t *lc = get(id); if (lc) { lc->cr = crf; lc->cls = cls0.cls; if (cls0.cls == 'P' && cls0.psrc) { lc->portal_src = cls0.psrc; layer_t *ps = get(cls0.psrc); if (ps) ps->portal_hidden = 1; if (getenv("CA_PORTAL_DEBUG")) fprintf(stderr, "ca_scene: portal %llx shows layer %llx\n", (unsigned long long)id, (unsigned long long)cls0.psrc); } if (getenv("CA_HOST_DEBUG") && (lc->hostctx || cls0.cls == 'H')) fprintf(stderr, "ca_scene: layer %llx (commit of context %u): host context %u -> %u\n", (unsigned long long)id, (unsigned)cur_ctx, (unsigned)lc->hostctx, (unsigned)(cls0.cls == 'H' ? cls0.hostctx : 0)); lc->hostctx = cls0.cls == 'H' ? cls0.hostctx : 0; if (cls0.cls == 'S') { lc->sdf_kind = cls0.sdf_kind; lc->sdf_merge = cls0.sdf_merge; lc->sdf_smooth = cls0.sdf_smooth; lc->sdf_gauss = cls0.sdf_gauss; lc->sdf_off = cls0.sdf_off; if (getenv("CA_DEBUG_SDF")) fprintf(stderr, "ca_scene: SDF layer %llx %gx%g kind %d merge %d smoothness %g gaussianRadius %g effectOffset %g\n", (unsigned long long)id, lc->w, lc->h, lc->sdf_kind, lc->sdf_merge, lc->sdf_smooth, lc->sdf_gauss, lc->sdf_off); } if (cls0.cls == 'E') { lc->el_mode = cls0.el_mode; lc->el_op = cls0.el_op; if (getenv("CA_DEBUG_SDF")) fprintf(stderr, "ca_scene: SDF element %llx mode %d operation %d\n", (unsigned long long)id, lc->el_mode, lc->el_op); } if (cls0.bid) { lc->bid = cls0.bid; lc->tracks_luma = (cls0.bflags & 4) != 0; if (getenv("CA_DEBUG_BFLAGS")) fprintf(stderr, "ca_scene: backdrop %llx flags %#x ints %d %d %d %d\n", (unsigned long long)cls0.bid, cls0.bflags, cls0.bint[0], cls0.bint[1], cls0.bint[2], cls0.bint[3]); } if (cls0.grad) { if (lc->grad) { free(lc->grad->v); free(lc->grad->loc); free(lc->grad); } lc->grad = cls0.grad; } if (cls0.pshape) { if (lc->pshape) { free(lc->pshape->types); free(lc->pshape->pts); free(lc->pshape); } lc->pshape = cls0.pshape; } } } } u32(r); uint32_t bwb = u32(r);
 		{ const uint8_t *bc = raw(r, 0x14); if (id && !r->err && bc) { layer_t *lb = get(id); if (lb) { memcpy(&lb->bw, &bwb, 4); memcpy(lb->bcol, bc, 20); } } }	/* borderWidth (the second word after the corner radius) and the border colour (5 floats), measured against the stream of a SwiftUI stroke: 4.0 and green */
 		for (int i = 0; i < 5; i++) u32(r);
 		raw(r, 0x14); for (int i = 0; i < 5; i++) u32(r);
@@ -1015,6 +1016,9 @@ static float *lanczos_resize(const img_t *im, int dw, int dh)
 	free(src); free(tmp); return out;
 }
 static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth, int pflip, double ph);
+#define DEFER_MAX 64
+typedef struct { uint64_t id; double ox, oy, pbx, pby, op; int depth, pflip; double ph; } defer_t;
+static defer_t defer_q[DEFER_MAX]; static int defer_n; static uint64_t defer_now;	/* sources of portals, drawn after the tree (see paint_layer_f) */
 static void paint_layer(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth) { paint_layer_f(win, id, ox, oy, pbx, pby, op, depth, 0, 0); }
 static uint8_t *split_under; static int split_ustride, split_done;	/* ca_paint_root_split: the canvas so far moves there at the first glass backdrop */
 /* The flags of a layer, the word at pod offset 8 (unk[2]): the names come from CA::Render::Layer::show (decompiled; it tests the bits of the qword at +0x28 of the layer, the high half is this word): bit 0x28
@@ -1032,6 +1036,9 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 	layer_t *l = find(id);
 	int H = win->h;
 	if (!l || depth > 64) return;
+	int defer_base = defer_n;
+	if (l->portal_hidden && id != defer_now && depth > 0 && defer_n < DEFER_MAX) {	/* the source of a CAPortalLayer with hidesSourceLayer is not drawn where it is: the portal shows it, in the glass of NSGlassEffectView above the backdrop, and the layer here is drawn after the whole tree, above the glass (left in its place it went under the glass and was blurred with the backdrop: the text of the floating sidebar) */
+		defer_q[defer_n++] = (defer_t){ id, ox, oy, pbx, pby, op, depth, pflip, ph }; return; }
 	if (l->unk[2] & CA_HIDDEN) return;		/* a hidden layer and its sublayers are not drawn (AppKit hides the overlay scrollers' knob slot, the knob of a slider that is not tracked ...) */
 	{ static const char *cw; static int cwi = -2; if (cwi == -2) { cw = getenv("CA_TREE_CANVAS"); cwi = cw ? atoi(cw) : -1; }	/* CA_TREE_CANVAS=W: the geometry of the trees painted on a canvas W wide; the file /tmp/ca-tree-canvas (a width, read again at every root) does the same without a restart of the window server */
 	  if (depth == 0 && !cw) { FILE *tf = fopen("/tmp/ca-tree-canvas", "r"); int v = 0; if (tf) { if (fscanf(tf, "%d", &v) != 1) v = 0; fclose(tf); } cwi = v > 0 ? v : -1; }
@@ -1175,6 +1182,10 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 		if (!l) { win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1; return; }
 	}
 	for (int i = 0; i < l->nsubs; i++) paint_layer_f(win, l->subs[i], x, y, l->dd[2], l->dd[3], op2 > 0 ? op2 : op, depth + 1, (depth > 0 && pflip) != ((l->unk[2] & CA_FLIPPED) != 0), l->h);	/* the flip accumulates down the tree (each geometryFlipped toggles its sublayers' coordinate system relative to its parent's): the clip view and the document view of a scroll view have none of their own but sit in the flipped scroll view */
+	if (depth == 0) {		/* the portal sources of this tree (a source drawn here may name another: the loop runs until the queue is empty) */
+		for (int k = defer_base; k < defer_n; k++) { defer_t d = defer_q[k]; defer_now = d.id; paint_layer_f(win, d.id, d.ox, d.oy, d.pbx, d.pby, d.op, d.depth, d.pflip, d.ph); }
+		defer_now = 0; defer_n = defer_base;
+	}
 	win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1;
 }
 static void paint_scene(ca_canvas *win)

@@ -23,7 +23,11 @@ static void test_shadow_props(void)
 	CHECK(l.n == 1 && l.v[0].shadow == NULL && l.v[0].corner_radius == 0);              /* a window nobody asked a shadow for has none */
 	CHECK(ws_window_set_shadow_props(srv, a, 1, NULL) == 0 && ws_set_window_corner_radius(srv, a, 26) == 0);
 	memset(&l, 0, sizeof l); ws_server_walk(srv, on_visit, &l);
-	CHECK(!l.v[0].active && l.v[0].shadow != NULL);                                      /* without the key appearance: the shadow of a window that is not key */
+	CHECK(l.v[0].active && l.v[0].shadow != NULL);                                       /* no window of AppKit has the key appearance: the topmost ordinary one has the key window's shadow */
+	ws_set_window_level(srv, a, 101);
+	memset(&l, 0, sizeof l); ws_server_walk(srv, on_visit, &l);
+	CHECK(!l.v[0].active);                                                               /* a menu does not */
+	ws_set_window_level(srv, a, 0);
 	CHECK(ws_window_set_appearance(srv, a, 1, 1) == 0);
 	memset(&l, 0, sizeof l); ws_server_walk(srv, on_visit, &l);
 	CHECK(l.v[0].shadow != NULL && l.v[0].corner_radius == 26 && l.v[0].shadow_x < 100 && l.v[0].shadow_y < 100 && l.v[0].shadow->w > 300 + 2 * 20);
