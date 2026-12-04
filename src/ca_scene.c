@@ -1060,7 +1060,7 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 	int H = win->h;
 	if (!l || depth > 64) return;
 	int defer_base = defer_n;
-	if (depth == 0 && defer_n == 0 && access("/tmp/ca-nodefer", F_OK) == 0) { for (int k = 0; k < npsrc_marked; k++) { layer_t *pl = find(psrc_marked[k]); if (pl) pl->portal_hidden = 0; } npsrc_marked = 0; }	/* a test aid: no portal source drawn after the tree */
+	if (depth == 0 && defer_n == 0 && access("/tmp/ca-defer", F_OK) != 0) { for (int k = 0; k < npsrc_marked; k++) { layer_t *pl = find(psrc_marked[k]); if (pl) pl->portal_hidden = 0; } npsrc_marked = 0; }	/* OFF unless /tmp/ca-defer exists: drawn after the tree, the contents of the Finder's glass sidebar are sharp but the scroll pocket's mask shape (not decoded as invisible: opacity updates in records without geometry are not read) shows as a black block at the top of the sidebar, so it is opt-in until that is fixed (Solarium/docs/FINDER-GLASS.md) */
 	else if (depth == 0 && defer_n == 0) { for (int k = 0; k < npsrc_marked; k++) { layer_t *pl = find(psrc_marked[k]); if (pl) pl->portal_hidden = 0; } npsrc_marked = 0; portal_gp(id, 0); layer_t *na0[3] = { NULL, NULL, NULL }; portal_scan(id, na0, 0); }
 	if (l->portal_hidden && id != defer_now && depth > 0 && defer_n < DEFER_MAX) {	/* the source of a CAPortalLayer with hidesSourceLayer is not drawn where it is: the portal shows it, in the glass of NSGlassEffectView above the backdrop, and the layer here is drawn after the whole tree, above the glass (left in its place it went under the glass and was blurred with the backdrop: the text of the floating sidebar) */
 		defer_q[defer_n++] = (defer_t){ id, ox, oy, pbx, pby, op, depth, pflip, ph }; return; }
