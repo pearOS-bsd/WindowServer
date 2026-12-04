@@ -135,7 +135,8 @@ static layer_t *get(uint64_t id)
 		if (cur_ctx && l->ctx && cur_ctx < l->ctx) {
 			/* an OLDER context (contexts are numbered in the order the client made them) that touches a layer of a newer one: the late commit of a menu that was closed (it hides and unhooks its layers) when
 			 * the next menu already has layers with the same ids.  It must not take them back: its operation goes to a layer that nobody sees. */
-			static layer_t ghost; layer_clear(&ghost); ghost.used = 1; ghost.id = id; ghost.ctx = cur_ctx;
+			static layer_t ghost; static int nghost; if (getenv("CA_HOST_DEBUG") && nghost++ < 500) fprintf(stderr, "ca_scene: layer %llx of context %u touched by the older context %u: ghost\n", (unsigned long long)id, (unsigned)l->ctx, (unsigned)cur_ctx);
+			layer_clear(&ghost); ghost.used = 1; ghost.id = id; ghost.ctx = cur_ctx;
 			return &ghost;
 		}
 		if (cur_ctx && l->ctx && l->ctx != cur_ctx && l->cls != 'H' && !l->hostctx) {
@@ -696,7 +697,7 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 			r.p = q; skipped++;
 		}
 		else if (op == 0x1f) u8(&r);
-		else break;
+		else { static int nunk; if (nunk++ < 200) fprintf(stderr, "ca_scene: context %u: unknown command %#x at %zu of %zu: the rest of the commit is dropped\n", (unsigned)msg_ctx, op, r.p - 1, r.n); break; }
 	}
 	for (int k = 0; S && k < S->nroots; k++) if (S->roots[k].used && S->roots[k].ctx == msg_ctx) S->roots[k].dirty = 1;	/* only the roots whose context committed are painted again (ca_scene_root_take_dirty) */
 	free(ool0);
