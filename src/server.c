@@ -362,7 +362,7 @@ void ws_owner_usage(ws_server *s, uint32_t owner, int *windows, double *bytes)
 }
 
 /* WSD_WINLOG=1: every change of the place, level and order of a window is written to the log (a debugging aid: what a client really asked for, in the order it came) */
-#define WINLOG(...) do { if (getenv("WSD_WINLOG")) { fprintf(stderr, "WindowServer: winlog "); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
+#define WINLOG(...) do { if (getenv("WSD_WINLOG")) { struct timespec ts_; clock_gettime(CLOCK_REALTIME, &ts_); fprintf(stderr, "WindowServer: winlog %02d.%03d ", (int)(ts_.tv_sec % 60), (int)(ts_.tv_nsec / 1000000)); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
 int ws_move_window(ws_server *s, ws_wid id, int x, int y)
 {
 	window *w = get(s, id);
@@ -720,7 +720,7 @@ static void key_pending_check(ws_server *s, window *w)
 {
 	if (s->nkey_pending && w->owner && pending_key_owner(s, w->owner) && w->on_screen && space_shown(s, w) && w->level >= 0 && w->level < 24 && w->frame.w >= 100 && w->frame.h >= 30 && EFFA(w) > 0) { s->nkey_pending = 0; set_key_window(s, w->id); }
 }
-int ws_set_window_alpha(ws_server *s, ws_wid id, float a) { window *w = get(s, id); if (!w) return -1; w->alpha = a < 0 ? 0 : a > 1 ? 1 : a; bump(s); key_pending_check(s, w); return 0; }
+int ws_set_window_alpha(ws_server *s, ws_wid id, float a) { window *w = get(s, id); if (!w) return -1; WINLOG("window %u alpha %g", (unsigned)id, (double)a); w->alpha = a < 0 ? 0 : a > 1 ? 1 : a; bump(s); key_pending_check(s, w); return 0; }
 
 static int back_to_front(const void *a, const void *b)
 {

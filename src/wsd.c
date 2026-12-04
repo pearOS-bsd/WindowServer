@@ -747,7 +747,10 @@ static int do_simple(conn *c, const uint8_t *buf, size_t len)
 		return reply_simple(c->fd, h, 0);
 	}
 	case SLS_MSG_SetWindowListAlpha: {
-		if (!simple_ok(h, len, sizeof(sls_alpha_req))) return reply_simple(c->fd, h, MIG_BAD_ARGUMENTS);
+		/* AppKit's request has 44 bytes (bytes seen with QLPreviewPanel's fade steps and the transition windows): wid@0x20, alpha (float)@0x24 and a word @0x28 that is 0 (every one seen).  This repository's own client
+		 * shim sends the 40 byte form without the last word.  Until 2026-12-04 only the 40 byte form was accepted: AppKit's fade steps got MIG_BAD_ARGUMENTS and the alpha stayed 1 (the panel's fade out never
+		 * made it invisible). */
+		if (!(h->msgh_size == 44 && len == 44 && !(h->msgh_bits & MACH_MSGH_BITS_COMPLEX)) && !simple_ok(h, len, sizeof(sls_alpha_req))) return reply_simple(c->fd, h, MIG_BAD_ARGUMENTS);
 		const sls_alpha_req *q = (const void *)buf;
 		if (holds_rights(c, q->wid)) ws_set_window_alpha(srv, q->wid, bits2f(q->alpha_bits));
 		return reply_simple(c->fd, h, 0);

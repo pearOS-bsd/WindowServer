@@ -7,7 +7,7 @@ int main(int argc, char **argv)
 {
 	ws_conn *c = ws_connect(NULL); if (!c) { fprintf(stderr, "wswins: cannot connect\n"); return 1; }
 	uint32_t ids[256]; int total = 0;
-	if (ws_win_list(c, 0, 0, ids, 256, &total) != 0) { fprintf(stderr, "wswins: list failed\n"); return 1; }
+	if (ws_win_list(c, 0, getenv("WSWINS_ONSCREEN") ? 1 : 0, ids, 256, &total) != 0) { fprintf(stderr, "wswins: list failed\n"); return 1; }
 	for (int i = 0; i < total && i < 256; i++) {
 		ws_win w = { .id = ids[i], .px = NULL }; int lv = 0, owner = 0, rights = 0; float al = 0; ws_rect r = { 0, 0, 0, 0 };
 		ws_win_get_level(c, &w, &lv); ws_win_get_alpha(c, &w, &al); ws_win_get_bounds(c, &w, &r); ws_win_get_owner(c, &w, &owner, &rights);
