@@ -25,7 +25,7 @@ typedef struct {
 	ws_surface *backing;
 	char shm[32];
 	int shadow_on, shadow_cr;
-	float shadow_over[2][WS_SHADOW_OVER]; int has_over;   /* SetWindowShadowProperties: [key, not key][sigma, density, vertical offset, rim density, inner rim density]; < 0 = the default of ws_shadow_defaults */
+	float shadow_over[2][WS_SHADOW_OVER]; int has_over, sls_shadow;   /* SetWindowShadowProperties: [key, not key][sigma, density, vertical offset, rim density, inner rim density]; < 0 = the default of ws_shadow_defaults */
 	int shadow_cr_built;    /* the corner radius 'shadow' was built for */
 	int shadow_for_active;  /* which variant 'shadow' was built for */
 	ws_surface *shadow;     /* cached; rebuilt when size or active state changes */
@@ -170,6 +170,9 @@ static int win_cr(ws_server *s, const window *w)
 	return 0;
 }
 #define EFF_CR(w) win_cr(s, (w))
+/* the window gets the shadow of a key window: a window of AppKit (it set its shadow properties) when it has the key or main appearance (SetWindowHasKeyAppearance / Main, which AppKit sends as the key window changes);
+ * a window of the older client protocol when it is the topmost with a shadow, or has the appearance forced */
+#define WIN_ACTIVE(w, act) ((w)->sls_shadow ? (w)->appearance != 0 : ((w)->id == (act) || (w)->appearance))
 
 static ws_wid add_window(ws_server *s, ws_rect f, ws_surface *b, const char *shm);
 
@@ -661,7 +664,7 @@ int ws_window_set_shadow_props(ws_server *s, ws_wid id, int on, const float over
 	if (!w) return -1;
 	if (w->shadow_on == 2 && on) return 0;                      /* a menu keeps the shadow measured for menus */
 	w->shadow_on = on;
-	w->has_over = over != NULL;
+	w->has_over = over != NULL; w->sls_shadow = 1;
 	for (int i = 0; i < 2; i++) for (int k = 0; k < WS_SHADOW_OVER; k++) w->shadow_over[i][k] = over ? over[i][k] : -1.0f;
 	ws_surface_free(w->shadow); w->shadow = NULL; bump(s);
 	return 0;
@@ -785,7 +788,7 @@ ws_wid ws_active_window(ws_server *s)
 	ws_wid r = 0;
 	if (!v) return 0;
 	size_t n = sorted(s, v);
-	for (size_t i = n; i-- > 0;) if (v[i]->shadow_on && v[i]->alpha > 0) { r = v[i]->id; break; }
+	for (size_t i = n; i-- > 0;) if (v[i]->shadow_on && !v[i]->sls_shadow && v[i]->alpha > 0) { r = v[i]->id; break; }
 	free(v);
 	return r;
 }
@@ -1111,10 +1114,10 @@ void ws_server_walk(ws_server *s, ws_visit_fn fn, void *ctx)
 	size_t n = sorted(s, v);
 	for (size_t i = 0; i < n; i++) {
 		window *w = v[i];
-		if (w->shadow_on) ensure_shadow(s, w, w->id == act || w->appearance);
+		if (w->shadow_on) ensure_shadow(s, w, WIN_ACTIVE(w, act));
 		ws_visit vis;
 		memset(&vis, 0, sizeof vis);
-		vis.id = w->id; vis.frame = w->frame; vis.alpha = EFFA(w); vis.corner_radius = EFF_CR(w); vis.level = w->level; vis.blur_radius = w->blur_radius; vis.active = w->id == act || w->appearance;
+		vis.id = w->id; vis.frame = w->frame; vis.alpha = EFFA(w); vis.corner_radius = EFF_CR(w); vis.level = w->level; vis.blur_radius = w->blur_radius; vis.active = WIN_ACTIVE(w, act);
 		vis.pixels = (w->content && w->committed) ? (w->front ? w->front : w->content) : w->backing;
 		vis.buffer_id = (w->content && w->committed) ? w->content_id : 0;
 		if (w->shadow_on && w->shadow && !w->mesh) {
@@ -1294,7 +1297,7 @@ static void compose_impl(ws_server *s, ws_surface *screen, int reference)
 	}
 	if (track) {
 		for (size_t i = 0; i < n; i++) {
-			int ia = v[i]->id == act || v[i]->appearance;
+			int ia = WIN_ACTIVE(v[i], act);
 			cur[i].id = v[i]->id; cur[i].h = win_hash(s, v[i], i, ia); cur[i].f = win_footprint(s, v[i], ia);
 			if (v[i]->mesh || v[i]->has_xf) full = 1;
 		}
@@ -1385,7 +1388,7 @@ static void compose_impl(ws_server *s, ws_surface *screen, int reference)
 			}
 		}
 		/* the shadow layer is rendered above its window (it is cut out of the window shape; the inner rim lies inside it); a window zoomed or moved by its transform (Quick Look's zoom from the icon) has none: it would stay at the frame as a ghost of the panel */
-		if (v[i]->shadow_on && !v[i]->mesh && !(v[i]->has_xf && (fabsf(v[i]->xf[0] - 1) > 0.05f || v[i]->xf[4] != 0 || v[i]->xf[5] != 0))) draw_shadow(s, v[i], screen, v[i]->id == act || v[i]->appearance, all);     /* a warped window (genie) has no shadow: it is not where the frame is */
+		if (v[i]->shadow_on && !v[i]->mesh && !(v[i]->has_xf && (fabsf(v[i]->xf[0] - 1) > 0.05f || v[i]->xf[4] != 0 || v[i]->xf[5] != 0))) draw_shadow(s, v[i], screen, WIN_ACTIVE(v[i], act), all);     /* a warped window (genie) has no shadow: it is not where the frame is */
 	}
 	if (s->comp->flush) s->comp->flush(s->comp);
 	free(v);
