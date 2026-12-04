@@ -796,7 +796,7 @@ static int sdf_glass(gl_compositor *c, const ws_visit *v)
 		if (c->under_w != v->under->w || c->under_h != v->under->h) { glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, v->under->w, v->under->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL); c->under_w = v->under->w; c->under_h = v->under->h; }
 		upload_rect(c, c->under_tex, v->under, (ws_rect){ 0, 0, v->under->w, v->under->h });
 		glUseProgram(c->prog); glUniform2f(c->u_screen, (float)c->w, (float)c->h);
-		draw_quad(c, (float)v->frame.x, (float)v->frame.y, (float)v->under->w, (float)v->under->h, c->under_tex, 1, 1, v->alpha, 0, 0, 1);
+		draw_quad(c, (float)v->frame.x, (float)v->frame.y, (float)v->under->w, (float)v->under->h, c->under_tex, 1, 1, v->alpha, (float)v->corner_radius, 0, 1);		/* cut to the window shape too */
 	}
 	for (int i = 0; i < v->nglass; i++) {
 		const ws_glass *g = &v->glass[i];

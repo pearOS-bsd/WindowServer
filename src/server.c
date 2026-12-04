@@ -1344,7 +1344,9 @@ static void compose_impl(ws_server *s, ws_surface *screen, int reference)
 				int sb = 0; for (int q = 0; q < v[i]->nglass; q++) if (v[i]->glass[q].src_blur > 0) sb = 1;
 				if (sb && (pre = ws_surface_new(screen->w, screen->h))) for (int y = 0; y < screen->h; y++) memcpy(pre->px + (size_t)y * pre->stride, screen->px + (size_t)y * screen->stride, (size_t)screen->w * 4);	/* the screen before it: a gaussianBlur backdrop blurs only that */
 				if (s->comp->flush) s->comp->flush(s->comp);
-				s->comp->over(s->comp, screen, v[i]->frame.x, v[i]->frame.y, v[i]->under, EFFA(v[i]), all);
+				{ int ucr = EFF_CR(v[i]); ws_surface *ur = ucr > 0 ? round_corners(v[i]->under, ucr) : NULL;	/* the content below the glass is cut to the window shape too */
+				  s->comp->over(s->comp, screen, v[i]->frame.x, v[i]->frame.y, ur ? ur : v[i]->under, EFFA(v[i]), all);
+				  if (ur) { if (s->comp->flush) s->comp->flush(s->comp); ws_surface_free(ur); } }
 				if (s->comp->flush) s->comp->flush(s->comp);
 				ws_glass_pre = pre; ws_glass_under = v[i]->under; ws_glass_under_x = v[i]->frame.x; ws_glass_under_y = v[i]->frame.y;
 			}
