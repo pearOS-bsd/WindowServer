@@ -1101,7 +1101,7 @@ void ws_server_walk(ws_server *s, ws_visit_fn fn, void *ctx)
 		if (w->shadow_on) ensure_shadow(s, w, w->id == act || w->appearance);
 		ws_visit vis;
 		memset(&vis, 0, sizeof vis);
-		vis.id = w->id; vis.frame = w->frame; vis.alpha = EFFA(w); vis.corner_radius = EFF_CR(w); vis.blur_radius = w->blur_radius; vis.active = w->id == act || w->appearance;
+		vis.id = w->id; vis.frame = w->frame; vis.alpha = EFFA(w); vis.corner_radius = EFF_CR(w); vis.level = w->level; vis.blur_radius = w->blur_radius; vis.active = w->id == act || w->appearance;
 		vis.pixels = (w->content && w->committed) ? (w->front ? w->front : w->content) : w->backing;
 		vis.buffer_id = (w->content && w->committed) ? w->content_id : 0;
 		if (w->shadow_on && w->shadow && !w->mesh) {
@@ -1115,6 +1115,25 @@ void ws_server_walk(ws_server *s, ws_visit_fn fn, void *ctx)
 		fn(ctx, &vis);
 	}
 	free(v);
+}
+
+/* the scrim of the menu bar on the desktop picture just drawn (ws_menubar_scrim): rows 0..WS_SCRIM_HEIGHT of the part of the picture that lies in the clip */
+static void menubar_scrim(ws_surface *screen, ws_rect fr, ws_rect clip)
+{
+	int x0 = fr.x > clip.x ? fr.x : clip.x, x1 = fr.x + fr.w < clip.x + clip.w ? fr.x + fr.w : clip.x + clip.w, y1 = fr.y + fr.h < clip.y + clip.h ? fr.y + fr.h : clip.y + clip.h;
+	int y0 = fr.y > clip.y ? fr.y : clip.y;
+	if (x0 < 0) x0 = 0;
+	if (y0 < 0) y0 = 0;
+	if (x1 > screen->w) x1 = screen->w;
+	if (y1 > WS_SCRIM_HEIGHT) y1 = WS_SCRIM_HEIGHT;
+	for (int y = y0; y < y1; y++) {
+		uint8_t *p = screen->px + (size_t)y * screen->stride + (size_t)x0 * 4;
+		for (int x = x0; x < x1; x++, p += 4) {
+			float l = (p[0] + p[1] + p[2]) * (1.0f / 765.0f), a = ws_menubar_scrim((float)y, l) * 255.0f;
+			if (a <= 0) continue;
+			for (int k = 0; k < 3; k++) { float v = p[k] - a + 0.5f; p[k] = v < 0 ? 0 : (uint8_t)v; }
+		}
+	}
 }
 
 /* a copy of the window's pixels with the four corners cut to a circle of radius r (anti-aliased by exact-ish coverage); NULL when nothing to cut */
@@ -1347,6 +1366,10 @@ static void compose_impl(ws_server *s, ws_surface *screen, int reference)
 			if (xs) { s->comp->over(s->comp, screen, v[i]->frame.x + xo, v[i]->frame.y + yo, xs, EFFA(v[i]), all); if (s->comp->flush) s->comp->flush(s->comp); ws_surface_free(xs); }
 			else s->comp->over(s->comp, screen, v[i]->frame.x, v[i]->frame.y, px, EFFA(v[i]), all);
 			if (inv || rnd || brt || grown || gcl) { if (s->comp->flush) s->comp->flush(s->comp); ws_surface_free(inv); ws_surface_free(rnd); ws_surface_free(brt); ws_surface_free(grown); ws_surface_free(gcl); }
+			if (WS_DESKTOP_PICTURE_LEVEL(v[i]->level) && v[i]->alpha >= 1.0f && !v[i]->mesh && !v[i]->has_xf) {
+				if (s->comp->flush) s->comp->flush(s->comp);
+				menubar_scrim(screen, v[i]->frame, all);
+			}
 		}
 		/* the shadow layer is rendered above its window (it is cut out of the window shape; the inner rim lies inside it); a window zoomed or moved by its transform (Quick Look's zoom from the icon) has none: it would stay at the frame as a ghost of the panel */
 		if (v[i]->shadow_on && !v[i]->mesh && !(v[i]->has_xf && (fabsf(v[i]->xf[0] - 1) > 0.05f || v[i]->xf[4] != 0 || v[i]->xf[5] != 0))) draw_shadow(s, v[i], screen, v[i]->id == act || v[i]->appearance, all);     /* a warped window (genie) has no shadow: it is not where the frame is */

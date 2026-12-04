@@ -180,3 +180,14 @@ int ws_corner_radius_of_mask(const uint8_t *m, int w, int h)
 	int r = (int)(sqrt(a / (1.0 - 3.14159265358979323846 / 4.0)) + 0.5), cap = (w < h ? w : h) / 2;
 	return r > cap ? cap : r;
 }
+
+float ws_menubar_scrim(float y, float luma)
+{
+	float t = (y - 6.0f) / 54.0f, f, a;
+
+	if (y >= (float)WS_SCRIM_HEIGHT) return 0;
+	f = t <= 0 ? 1.0f : ((1.781f * t - 2.781f) * t + 0.008f) * t + 0.992f;
+	a = 0.75f * (luma - 0.43f);
+	if (a > 0.205f) a = 0.205f;
+	return a > 0 && f > 0 ? a * f : 0;
+}

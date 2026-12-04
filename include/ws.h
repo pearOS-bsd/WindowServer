@@ -212,6 +212,7 @@ typedef struct {
 	ws_rect frame;
 	float alpha;
 	int corner_radius;              /* from the window's shadow settings; 0 if none */
+	int level;                      /* the window level (the desktop picture: the menu bar scrim darkens it, see ws_menubar_scrim) */
 	int active;                     /* the window that gets the active shadow */
 	const ws_surface *pixels;       /* committed bound content if any, else the backing store (CPU view) */
 	uint32_t buffer_id;             /* registered buffer the pixels come from, 0 for the backing store */
@@ -302,6 +303,12 @@ ws_shadow_params ws_shadow_defaults(int active);
 ws_surface *ws_shadow_make(int w, int h, int corner_radius, const ws_shadow_params *p, int *pad_out);
 int ws_write_ppm(const ws_surface *s, const char *path);
 /* The corner radius that a window corner mask (one byte of coverage per pixel; AppKit sends a small stretchable picture of one corner) stands for: 0 for none */
+/* The scrim of the menu bar (macOS 26, measured on the real Finder desktop of the Mac VM against the same wallpaper without it): the bright parts of the desktop picture under the menu bar are pulled down
+ * so that the menu titles stay legible, strongest in the bar and fading over the next 54 pixels; dark parts are left alone.  The same amount comes off all three channels:
+ * amount(y, luma) = fade(y) * min(0.75 * (luma - 0.43), 0.205), luma = (r + g + b) / 3 of the picture (0..1), fade = 1 down to y 6, a cubic to 0 at y 60.  GLSL twin: FS in compositor_gl.c. */
+#define WS_SCRIM_HEIGHT 60
+#define WS_DESKTOP_PICTURE_LEVEL(l) ((l) < -2147483603 && (l) > -2147483640)
+float ws_menubar_scrim(float y, float luma);
 int ws_corner_radius_of_mask(const uint8_t *m, int w, int h);
 
 #endif
