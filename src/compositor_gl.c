@@ -47,7 +47,7 @@ struct gl_compositor {
 	GLuint prog, vbo, fbo, fbo_tex, tmp_fbo, tmp_tex, blur_prog, scene_tex, bl_fbo, bl_tex, glass_prog;
 	GLint bu_rect, bu_screen, bu_src, bu_dir, bu_sigma, bu_rad, bu_step;
 	GLint gu_rect, gu_screen, gu_scene, gu_blur, gu_n, gu_grect, gu_grm, gu_L, gu_amp;
-	GLint u_bright, u_usedst, u_scrim;
+	GLint u_bright, u_usedst;
 	GLint u_invert, u_xf, u_xt, u_rect, u_screen, u_tex, u_size, u_uvscale, u_alpha, u_radius, u_border, u_swap;
 	wtex wt[MAX_TEX]; stex st[MAX_TEX]; itex it[MAX_TEX];
 	int es3;                                                                    /* an OpenGL ES 3 context: QuartzCore's glass shader (translated) can run */
@@ -206,14 +206,7 @@ static const char *FS =
 	"    if (u_swap != 0) c = c.bgra;\n"
 	"    if (u_invert != 0) c = vec4(c.a - c.rgb, c.a);\n"
 	"    c.rgb = min(c.rgb * u_bright, vec3(c.a));\n"
-	"    if (u_scrim > -1000.0) {\n"                                              /* ws_menubar_scrim in ws.h */
-	"        float y = u_scrim + v_uv.y * u_size.y;\n"
-	"        float t = (y - 6.0) / 54.0;\n"
-	"        float f = t <= 0.0 ? 1.0 : ((1.781 * t - 2.781) * t + 0.008) * t + 0.992;\n"
-	"        float l = (c.r + c.g + c.b) / 3.0;\n"
-	"        float a = min(0.75 * (l - 0.43), 0.205) * f;\n"
-	"        if (y < 60.0 && a > 0.0) c.rgb = max(c.rgb - vec3(a), vec3(0.0));\n"
-	"    }\n"
+
 	"    c *= cover;\n"
 	"    float ring = clamp(1.0 - abs(d + 0.5), 0.0, 1.0);\n"                      /* a 1 px band just inside the edge */
 	"    vec4 b = vec4(0.0, 0.0, 0.0, 0.16) * ring * u_border * cover;\n"          /* subtle dark stroke, premultiplied */
@@ -258,7 +251,7 @@ static int build_program(gl_compositor *c)
 		return -1;
 	}
 	c->u_rect = glGetUniformLocation(c->prog, "u_rect");
-	c->u_invert = glGetUniformLocation(c->prog, "u_invert"); c->u_bright = glGetUniformLocation(c->prog, "u_bright"); c->u_scrim = glGetUniformLocation(c->prog, "u_scrim"); c->u_usedst = glGetUniformLocation(c->prog, "u_usedst");
+	c->u_invert = glGetUniformLocation(c->prog, "u_invert"); c->u_bright = glGetUniformLocation(c->prog, "u_bright"); c->u_usedst = glGetUniformLocation(c->prog, "u_usedst");
 	c->u_xf = glGetUniformLocation(c->prog, "u_xf"); c->u_xt = glGetUniformLocation(c->prog, "u_xt");
 	c->u_screen = glGetUniformLocation(c->prog, "u_screen");
 	c->u_tex = glGetUniformLocation(c->prog, "u_tex");
@@ -919,12 +912,11 @@ static void visit(void *ctx, const ws_visit *v)
 	GLuint tex = window_texture(c, v, &swap, &uvx, &uvy);
 	if (tex && v->alpha > 0.0f) {
 		glUniform1i(c->u_invert, v->invert); glUniform1f(c->u_bright, v->brightness > 0 || v->brightness == 0 ? v->brightness : 1.0f);
-		if (WS_DESKTOP_PICTURE_LEVEL(v->level) && v->alpha >= 1.0f && !v->mesh && !v->has_xf) glUniform1f(c->u_scrim, (float)v->frame.y);
 		if (v->has_xf) { glUniform4f(c->u_xf, v->xf[0], v->xf[1], v->xf[2], v->xf[3]); glUniform2f(c->u_xt, v->xf[4], v->xf[5]); }
 		if (v->mesh && v->mcols >= 2 && v->mrows >= 2) draw_mesh(c, v, tex, uvx, uvy, v->alpha, swap);
 		else draw_quad(c, (float)v->frame.x, (float)v->frame.y, (float)v->frame.w, (float)v->frame.h, tex, uvx, uvy, v->alpha,
 		          (float)v->corner_radius, v->corner_radius > 0 ? 1.0f : 0.0f, swap);
-		glUniform1i(c->u_invert, 0); glUniform1f(c->u_bright, 1.0f); glUniform1f(c->u_scrim, -2000.0f);
+		glUniform1i(c->u_invert, 0); glUniform1f(c->u_bright, 1.0f);
 		if (v->has_xf) { glUniform4f(c->u_xf, 0, 0, 0, 0); glUniform2f(c->u_xt, 0, 0); }
 	}
 	if (v->shadow && v->alpha > 0.0f) {                                          /* the shadow layer lies above its window: it is cut out of the window shape */
@@ -948,7 +940,7 @@ int compositor_render_frame(gl_compositor *c, ws_server *srv)
 	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);                                  /* premultiplied alpha */
 	glUseProgram(c->prog);
 	glUniform2f(c->u_screen, (float)c->w, (float)c->h);
-	glUniform1i(c->u_tex, 0); glUniform1f(c->u_bright, 1.0f); glUniform1f(c->u_scrim, -2000.0f); glUniform1i(c->u_usedst, 0);
+	glUniform1i(c->u_tex, 0); glUniform1f(c->u_bright, 1.0f); glUniform1i(c->u_usedst, 0);
 	glBindBuffer(GL_ARRAY_BUFFER, c->vbo);
 	glEnableVertexAttribArray(0);
 	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, NULL);

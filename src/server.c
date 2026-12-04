@@ -55,6 +55,7 @@ typedef struct {
 	ws_surface *under; int has_under;          /* the content of its render context that lies below its glass in the layer tree (drawn before the glass: the glass reads it as its backdrop) */
 	ws_rect *shape;       /* window-relative rectangles, NULL = the whole frame */
 	int nshape;
+	ws_surface *scrim_px;   /* the desktop picture with the menu bar scrim applied to its top rows (what the GL compositor gets) */
 	ws_rect *evshape; int nev;   /* SetWindowEventShape: where the window takes events, when different from where it is drawn */
 } window;
 #define EFFA(w) ((w)->alpha * (w)->sys_alpha)
@@ -229,7 +230,7 @@ int ws_release_window(ws_server *s, ws_wid id)
 	if (s->grab == id) s->grab = 0;
 	if (s->key_win == id) s->key_win = 0;
 	for (size_t i = 0; i < s->n; i++) { if (s->win[i].parent == id) s->win[i].parent = 0; if (s->win[i].mvparent == id) s->win[i].mvparent = 0; if (s->win[i].ogparent == id) s->win[i].ogparent = 0; }       /* children of a destroyed window lose their parent / groups */
-	ws_surface_free(w->backing); ws_surface_free(w->under); ws_surface_free(w->shadow); ws_surface_free(w->front); free(w->shape); free(w->gclip); free(w->evshape); free(w->cap_excl); free(w->mesh);
+	ws_surface_free(w->backing); ws_surface_free(w->under); ws_surface_free(w->shadow); ws_surface_free(w->front); ws_surface_free(w->scrim_px); free(w->shape); free(w->gclip); free(w->evshape); free(w->cap_excl); free(w->mesh);
 	bump(s);
 	if (w->shm[0]) ws_shm_unlink(w->shm);
 	*w = s->win[--s->n];
@@ -1111,6 +1112,31 @@ void ws_server_clear_damage(ws_server *s) { for (size_t i = 0; i < s->n; i++) { 
 void ws_server_desktop_color(ws_server *s, float rgb[3]) { (void)s; rgb[0] = rgb[1] = rgb[2] = 37.0f / 255.0f; }
 void ws_draw_cursor(ws_server *s, ws_surface *screen) { if (ws_cursor_visible(s)) draw_cursor(s, screen); }
 
+/* the desktop picture for the GL compositor: a copy with the scrim of the menu bar applied to its top rows (the scrim is in the pixels, not in the window shader: a branch in that shader changed how the
+ * glass of the windows above it is drawn on the VM's GL, 2026-12-04).  The copy follows the damage of the picture. */
+static void scrim_row(uint8_t *d, const uint8_t *src, int w, int y)
+{
+	memcpy(d, src, (size_t)w * 4);
+	if (y >= WS_SCRIM_HEIGHT) return;
+	for (int x = 0; x < w; x++, d += 4) {
+		float l = (d[0] + d[1] + d[2]) * (1.0f / 765.0f), a = ws_menubar_scrim((float)y, l) * 255.0f;
+		if (a <= 0) continue;
+		for (int k = 0; k < 3; k++) { float v = d[k] - a + 0.5f; d[k] = v < 0 ? 0 : (uint8_t)v; }
+	}
+}
+static void scrim_copy(window *w, ws_visit *vis)
+{
+	const ws_surface *src = vis->pixels;
+	int fresh = !w->scrim_px || w->scrim_px->w != src->w || w->scrim_px->h != src->h;
+	int r0 = 0, r1 = src->h;
+	if (fresh) { ws_surface_free(w->scrim_px); w->scrim_px = ws_surface_new(src->w, src->h); if (!w->scrim_px) return; }
+	else if (!w->full_dmg) { if (!w->has_dmg) goto done; r0 = w->dmg.y < 0 ? 0 : w->dmg.y; r1 = w->dmg.y + w->dmg.h > src->h ? src->h : w->dmg.y + w->dmg.h; }
+	for (int y = r0; y < r1; y++) scrim_row(w->scrim_px->px + (size_t)y * w->scrim_px->stride, src->px + (size_t)y * src->stride, src->w, w->frame.y + y);
+done:
+	vis->pixels = w->scrim_px; vis->buffer_id = 0;
+	if (fresh) vis->full_damage = 1;
+}
+
 void ws_server_walk(ws_server *s, ws_visit_fn fn, void *ctx)
 {
 	window **v = malloc((s->n + 1) * sizeof *v);
@@ -1133,6 +1159,7 @@ void ws_server_walk(ws_server *s, ws_visit_fn fn, void *ctx)
 		vis.brightness = w->brightness; vis.mesh = w->mesh; vis.mcols = w->mcols; vis.mrows = w->mrows;
 		vis.invert = w->filter == 2; vis.has_xf = w->has_xf; memcpy(vis.xf, w->xf, sizeof vis.xf);
 		vis.damage = w->dmg; vis.has_damage = w->has_dmg; vis.full_damage = w->full_dmg;
+		if (WS_DESKTOP_PICTURE_LEVEL(w->level) && w->alpha >= 1.0f && !w->mesh && !w->has_xf && vis.pixels && vis.pixels->px && vis.pixels->h > 0) scrim_copy(w, &vis);
 		fn(ctx, &vis);
 	}
 	free(v);
