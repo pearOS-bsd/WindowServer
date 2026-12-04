@@ -1775,6 +1775,8 @@ int main(int argc, char **argv)
 			}
 		}
 #endif
+		int served = 0, bursts = 0; struct timespec burst_t0; clock_gettime(CLOCK_MONOTONIC, &burst_t0);
+	serve_ready:
 		for (int i = 0; i < n; i++) {
 			int fd = (int)out[i].ident;
 			if (vnc_ls >= 0 && out[i].filter == EVFILT_READ && fd == vnc_ls) { int cfd = wsd_vnc_accept(); if (cfd >= 0) { EV_SET(&ev, cfd, EVFILT_READ, EV_ADD, 0, 0, NULL); kevent(kq, &ev, 1, NULL, 0, NULL); } continue; }
@@ -1817,6 +1819,18 @@ int main(int argc, char **argv)
 			int fds[WS_IPC_MAX_FDS], nfds = 0;
 			ssize_t len = ws_ipc_recv(fd, rbuf, sizeof rbuf, fds, &nfds);
 			if (len <= 0 || dispatch(c, rbuf, (size_t)len, fds, nfds) < 0) { drop_conn(srv, c, cals); dirty = 1; }
+			served++;
+		}
+		/* A client's requests come one after the other (each waits for its reply: the three that a client of the Mac sends for every event of an event tap, a layer commit and its completion, ...) and
+		 * this loop composes a frame between two passes (100 to 500 ms on the GPU test VM), so each request used to wait a whole frame behind the one before it: the Dock handled one tap event
+		 * a second and a click came a minute late behind the pointer motion (docs/development/FINDER-E2E.md, Run 9).  The window server of the Mac answers on threads of its own while it composes; here
+		 * the requests that follow the last one are taken first (a short look at the sockets, 3 ms, up to 24 passes or 60 ms) and the frame is composed when they stop coming. */
+		if (served && bursts < 24) {
+			struct timespec nb, bz = { 0, 3 * 1000 * 1000 }; clock_gettime(CLOCK_MONOTONIC, &nb);
+			if ((nb.tv_sec - burst_t0.tv_sec) * 1000 + (nb.tv_nsec - burst_t0.tv_nsec) / 1000000 < 60) {
+				int nn = kevent(kq, NULL, 0, out, 16, &bz);
+				if (nn > 0) { n = nn; served = 0; bursts++; goto serve_ready; }
+			}
 		}
 		{ int pcx, pcy; ws_cursor_pos(srv, &pcx, &pcy); sls_scoreboard_set_cursor(pcx, pcy); sls_scoreboard_set_input(ws_server_buttons(srv), ws_server_modifier_flags(srv)); }   /* the cursor, the buttons and the modifiers in the event scoreboard that SkyLight clients read */
 		sls_menubar_refresh(w, h);                                                 /* the bar of the active application (it may have changed with the key window) */
