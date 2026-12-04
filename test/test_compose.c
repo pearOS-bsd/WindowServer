@@ -36,6 +36,13 @@ static void test_shadow_props(void)
 	  memset(&l, 0, sizeof l); ws_server_walk(srv, on_visit, &l);
 	  const ws_surface *sh = l.v[0].shadow; int px = 100 - l.v[0].shadow_x, py = 100 - l.v[0].shadow_y;
 	  CHECK(l.v[0].shadow_gen != gen && sh->px[(size_t)(py + 200 + 4) * sh->stride + (size_t)(px + 150) * 4 + 3] < 70); }
+	{ /* the render window that shows the content of the client's window (just above it in its ordering group, same frame) is cut to the radius of the client's window */
+	  ws_wid rw = ws_create_window(srv, (ws_rect){ 100, 100, 300, 200 }), other = ws_create_window(srv, (ws_rect){ 100, 100, 300, 190 });
+	  ws_order_window(srv, rw, WS_ABOVE, a); ws_order_window(srv, other, WS_ABOVE, a);
+	  CHECK(ws_window_set_ordering_parent(srv, rw, 1, a) == 0 && ws_window_set_ordering_parent(srv, other, 1, a) == 0);
+	  memset(&l, 0, sizeof l); ws_server_walk(srv, on_visit, &l);
+	  int cr_rw = -1, cr_other = -1; for (int i = 0; i < l.n; i++) { if (l.ids[i] == rw) cr_rw = l.v[i].corner_radius; if (l.ids[i] == other) cr_other = l.v[i].corner_radius; }
+	  CHECK(cr_rw == 26 && cr_other == 0); }
 	CHECK(ws_window_set_shadow_props(srv, a, 0, NULL) == 0);
 	memset(&l, 0, sizeof l); ws_server_walk(srv, on_visit, &l);
 	CHECK(l.v[0].shadow == NULL && l.v[0].corner_radius == 26);                                      /* no shadow, the shape stays */

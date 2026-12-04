@@ -58,7 +58,7 @@ typedef struct {
 	ws_rect *evshape; int nev;   /* SetWindowEventShape: where the window takes events, when different from where it is drawn */
 } window;
 #define EFFA(w) ((w)->alpha * (w)->sys_alpha)
-#define EFF_CR(w) ((w)->corner_radius ? (w)->corner_radius : ((w)->shadow_on ? (w)->shadow_cr : 0))   /* the corner radius of the window shape: the corner mask of the window (SetWindowCornerMask), else the one of its shadow settings */
+#define OWN_CR(w) ((w)->corner_radius ? (w)->corner_radius : ((w)->shadow_on ? (w)->shadow_cr : 0))   /* the corner radius of the window shape: the corner mask of the window (SetWindowCornerMask), else the one of its shadow settings */
 typedef struct { ws_wid id; ws_rect f; uint64_t h; } dsnap;   /* what a window looked like in the last frame composed on the tracked surface: footprint (frame + shadow + effect margin) and a hash of everything that changes its pixels */
 
 struct ws_server {
@@ -159,6 +159,17 @@ static window *get(ws_server *s, ws_wid id)
 	for (size_t i = 0; i < s->n; i++) if (s->win[i].id == id) return &s->win[i];
 	return NULL;
 }
+/* the corner radius that the pixels of a window are cut to: its own (OWN_CR); the render window that shows the content of a client window (it lies just above the client's window in its ordering group, with
+ * the same frame) takes the radius of that window: AppKit sets the radius of the window it made, the pixels are in the render window */
+static int win_cr(ws_server *s, const window *w)
+{
+	int r = OWN_CR(w);
+	if (r || !w->ogparent) return r;
+	const window *p = get(s, w->ogparent);
+	if (p && p->frame.x == w->frame.x && p->frame.y == w->frame.y && p->frame.w == w->frame.w && p->frame.h == w->frame.h) return OWN_CR(p);
+	return 0;
+}
+#define EFF_CR(w) win_cr(s, (w))
 
 static ws_wid add_window(ws_server *s, ws_rect f, ws_surface *b, const char *shm);
 
@@ -1214,13 +1225,13 @@ static uint64_t fnv(uint64_t h, const void *p, size_t n) { const uint8_t *b = p;
 static int dm_off(void) { static int off = -1; if (off < 0) off = getenv("WSD_FULL_COMPOSE") != NULL; return off; }
 
 /* a hash of everything that decides how a window looks on the screen except the pixels of its content (their changes arrive as damage) */
-static uint64_t win_hash(const window *w, size_t idx, int is_act)
+static uint64_t win_hash(ws_server *s, const window *w, size_t idx, int is_act)
 {
 	struct { float shadow_dens; ws_rect fr; int level, filter, has_xf, ngclip, nglass, shadow_on, shadow_cr, corner_radius, appearance, blur_radius, blur_flag, committed, nshape, idx, is_act, has_mesh;
 	         float alpha, sys_alpha, brightness, resolution, blur_amount, xf[6]; uint32_t content_id; const void *content, *front, *backing; } k;
 	memset(&k, 0, sizeof k);
 	k.fr = w->frame; k.level = w->level; k.filter = w->filter; k.has_xf = w->has_xf; k.ngclip = w->ngclip; k.nglass = w->nglass; k.shadow_on = w->shadow_on; k.shadow_cr = w->shadow_cr; k.shadow_dens = 0; if (w->has_over) for (int i = 0; i < 2; i++) for (int q = 0; q < WS_SHADOW_OVER; q++) k.shadow_dens += w->shadow_over[i][q] * (float)(q + 1 + 7 * i);
-	k.corner_radius = w->corner_radius; k.appearance = w->appearance; k.blur_radius = w->blur_radius; k.blur_flag = w->blur_flag; k.committed = w->committed;
+	k.corner_radius = win_cr(s, w); k.appearance = w->appearance; k.blur_radius = w->blur_radius; k.blur_flag = w->blur_flag; k.committed = w->committed;
 	k.nshape = w->nshape; k.idx = (int)idx; k.is_act = is_act; k.has_mesh = w->mesh != NULL; k.alpha = w->alpha; k.sys_alpha = w->sys_alpha; k.brightness = w->brightness; k.resolution = w->resolution;
 	k.blur_amount = w->blur_amount; memcpy(k.xf, w->xf, sizeof k.xf); k.content_id = w->content_id; k.content = w->content; k.front = w->front; k.backing = w->backing;
 	uint64_t h = fnv(1469598103934665603ULL, &k, sizeof k);
@@ -1284,7 +1295,7 @@ static void compose_impl(ws_server *s, ws_surface *screen, int reference)
 	if (track) {
 		for (size_t i = 0; i < n; i++) {
 			int ia = v[i]->id == act || v[i]->appearance;
-			cur[i].id = v[i]->id; cur[i].h = win_hash(v[i], i, ia); cur[i].f = win_footprint(s, v[i], ia);
+			cur[i].id = v[i]->id; cur[i].h = win_hash(s, v[i], i, ia); cur[i].f = win_footprint(s, v[i], ia);
 			if (v[i]->mesh || v[i]->has_xf) full = 1;
 		}
 		if (!full) {
