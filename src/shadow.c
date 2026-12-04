@@ -169,3 +169,14 @@ ws_surface *ws_shadow_make(int w, int h, int cr, const ws_shadow_params *p, int 
 	if (out && pad_out) *pad_out = pad;
 	return out;
 }
+
+/* The uncovered area of the upper left quadrant of a corner mask is r * r * (1 - pi / 4) for a circular corner of radius r, whatever the size of the picture (capped by half of its width and height). */
+int ws_corner_radius_of_mask(const uint8_t *m, int w, int h)
+{
+	double a = 0;
+
+	if (!m || w < 2 || h < 2) return 0;
+	for (int y = 0; y < h / 2; y++) for (int x = 0; x < w / 2; x++) a += 1.0 - m[(size_t)y * w + x] / 255.0;
+	int r = (int)(sqrt(a / (1.0 - 3.14159265358979323846 / 4.0)) + 0.5), cap = (w < h ? w : h) / 2;
+	return r > cap ? cap : r;
+}

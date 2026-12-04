@@ -95,6 +95,7 @@ void ws_server_drop_content(ws_server *, const ws_surface *content);     /* a bu
 void ws_release_owner(ws_server *, uint32_t owner);                                  /* a connection went away */
 int ws_set_window_shadow(ws_server *, ws_wid, int corner_radius, int enabled);
 int ws_window_has_shadow(ws_server *, ws_wid);
+int ws_window_set_shadow_props(ws_server *, ws_wid, int on, const float over[6]);   /* SetWindowShadowProperties: radius, density, vertical offset (key, then non-key); < 0 = default */
 int ws_window_set_event_shape(ws_server *, ws_wid, const ws_rect *rects, int n);   /* window-relative; n = 0 clears */
 int ws_set_window_filter(ws_server *, ws_wid, int type);                  /* 2: CIColorInvert, 0 none */
 int ws_set_window_transform(ws_server *, ws_wid, const float m[6]);   /* a b c d tx ty about the window centre; identity clears */
@@ -300,5 +301,7 @@ ws_shadow_params ws_shadow_defaults(int active);
  * inner rim lies inside it. Built in nine parts from a cached prototype when large enough. */
 ws_surface *ws_shadow_make(int w, int h, int corner_radius, const ws_shadow_params *p, int *pad_out);
 int ws_write_ppm(const ws_surface *s, const char *path);
+/* The corner radius that a window corner mask (one byte of coverage per pixel; AppKit sends a small stretchable picture of one corner) stands for: 0 for none */
+int ws_corner_radius_of_mask(const uint8_t *m, int w, int h);
 
 #endif

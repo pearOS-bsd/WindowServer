@@ -12,6 +12,47 @@ static const uint8_t *at(const ws_surface *s, int x, int y) { return s->px + (si
 typedef struct { ws_wid ids[8]; int n; ws_visit v[8]; } walk_log;
 static void on_visit(void *ctx, const ws_visit *v) { walk_log *l = ctx; if (l->n < 8) { l->ids[l->n] = v->id; l->v[l->n] = *v; l->n++; } }
 
+/* SetWindowShadowProperties and the corner mask of a window (the transaction operations 70 and 72 of AppKit's windows): the window gets a shadow and a rounded shape */
+static void test_shadow_props(void)
+{
+	ws_server *srv = ws_server_new(600, 400);
+	ws_wid a = ws_create_window(srv, (ws_rect){ 100, 100, 300, 200 });
+	ws_order_window(srv, a, WS_ABOVE, 0);
+	walk_log l; memset(&l, 0, sizeof l);
+	ws_server_walk(srv, on_visit, &l);
+	CHECK(l.n == 1 && l.v[0].shadow == NULL && l.v[0].corner_radius == 0);              /* a window nobody asked a shadow for has none */
+	CHECK(ws_window_set_shadow_props(srv, a, 1, NULL) == 0 && ws_set_window_corner_radius(srv, a, 26) == 0);
+	memset(&l, 0, sizeof l); ws_server_walk(srv, on_visit, &l);
+	CHECK(l.v[0].shadow != NULL && l.v[0].corner_radius == 26 && l.v[0].shadow_x < 100 && l.v[0].shadow_y < 100 && l.v[0].shadow->w > 300 + 2 * 20);
+	{ /* below the window the shadow is dark, above it much lighter (offset), and the corner of the window shape is open (not covered by the window: the shadow layer is cut out of the window) */
+		const ws_surface *sh = l.v[0].shadow; int px = 100 - l.v[0].shadow_x, py = 100 - l.v[0].shadow_y;
+		int below = sh->px[(size_t)(py + 200 + 4) * sh->stride + (size_t)(px + 150) * 4 + 3], above = sh->px[(size_t)(py - 4) * sh->stride + (size_t)(px + 150) * 4 + 3];
+		CHECK(below > 90 && above < below / 3);
+		CHECK(sh->px[(size_t)(py + 200 + 90) * sh->stride + (size_t)(px + 150) * 4 + 3] < 12);            /* gone at 90 pixels */
+	}
+	uint32_t gen = l.v[0].shadow_gen;
+	{ float over[6] = { 10, 0.2f, 4, 10, 0.2f, 4 };
+	  CHECK(ws_window_set_shadow_props(srv, a, 1, over) == 0);                                          /* the client's density, radius and offset win over the defaults */
+	  memset(&l, 0, sizeof l); ws_server_walk(srv, on_visit, &l);
+	  const ws_surface *sh = l.v[0].shadow; int px = 100 - l.v[0].shadow_x, py = 100 - l.v[0].shadow_y;
+	  CHECK(l.v[0].shadow_gen != gen && sh->px[(size_t)(py + 200 + 4) * sh->stride + (size_t)(px + 150) * 4 + 3] < 70); }
+	CHECK(ws_window_set_shadow_props(srv, a, 0, NULL) == 0);
+	memset(&l, 0, sizeof l); ws_server_walk(srv, on_visit, &l);
+	CHECK(l.v[0].shadow == NULL && l.v[0].corner_radius == 26);                                      /* no shadow, the shape stays */
+	{ /* the radius of a corner mask: a picture of one corner (the quadrant of a circle of radius 26 in a 53 x 53 picture, stretched over the window) */
+		uint8_t m[53 * 53]; int w = 53;
+		for (int y = 0; y < w; y++) for (int x = 0; x < w; x++) {
+			double dx = x + 0.5 < 26 ? 26 - (x + 0.5) : 0, dy = y + 0.5 < 26 ? 26 - (y + 0.5) : 0, d = 26 - sqrt(dx * dx + dy * dy) + 0.5;
+			m[y * w + x] = (uint8_t)(255 * (d < 0 ? 0 : d > 1 ? 1 : d));
+		}
+		int r = ws_corner_radius_of_mask(m, w, w);
+		CHECK(r >= 25 && r <= 27);
+		memset(m, 255, sizeof m); CHECK(ws_corner_radius_of_mask(m, w, w) == 0);
+		CHECK(ws_corner_radius_of_mask(NULL, w, w) == 0 && ws_corner_radius_of_mask(m, 1, 1) == 0);
+	}
+	ws_server_free(srv);
+}
+
 /* the renderer interface used by the GL compositor: z-order walk and damage tracking */
 static void test_walk(void)
 {
@@ -512,7 +553,7 @@ int main(void)
 	CHECK(ws_write_ppm(scr, "out.ppm") == 0);
 	ws_surface_free(scr);
 	ws_server_free(srv);
-	test_walk(); test_glass(); test_menu_material();
+	test_walk(); test_shadow_props(); test_glass(); test_menu_material();
 	test_transform();
 	test_invert();
 	test_brightness();
