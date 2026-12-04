@@ -63,7 +63,7 @@ typedef struct {
 	uint32_t hostctx;	/* a CALayerHost ('H'): the render context whose root layer it shows (the status items that ControlCenter hosts, the wallpaper) */
 	int under_glass;	/* a vibrantColorMatrix layer drawn before the glass of its shape: the glass applies it to its backdrop, the painter leaves it out */	/* the layer's vibrantColorMatrix filter (inputColorMatrix, 4 x 5 row-major): what AppKit's glass without the SDF renderer uses (NSGlassEffectView on pearOS) */
 	uint32_t ctx;		/* the render context whose commit made the layer: it goes with it (ca_scene_context_release) */
-	uint64_t portal_src; int portal_hidden;	/* a CAPortalLayer (cls 'P'): the render id of its source layer; portal_hidden: this layer is the source of a portal (hidesSourceLayer) */
+	uint64_t portal_src; int portal_hidden, subgp;	/* a CAPortalLayer (cls 'P'): the render id of its source layer; portal_hidden: this layer is the source of a portal (hidesSourceLayer) */
 } layer_t;
 typedef struct { uint64_t id; img_t im; uint32_t ctx; } imgent_t;	/* ctx: the render context whose commit sent the image (it goes with it) */
 /* Nothing in the scene has a fixed size: a client keeps one render context for every window AppKit makes (the Cocoa Finder: one for each menu, sub-menu and pop-up it opens; docs/development/MENUS.md, 6); the roots,
@@ -1018,18 +1018,29 @@ static float *lanczos_resize(const img_t *im, int dw, int dh)
 static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth, int pflip, double ph);
 #define DEFER_MAX 64
 typedef struct { uint64_t id; double ox, oy, pbx, pby, op; int depth, pflip; double ph; } defer_t;
-static defer_t defer_q[DEFER_MAX]; static int defer_n; static uint64_t defer_now;	/* sources of portals, drawn after the tree (see paint_layer_f) */
-/* Which portal sources are drawn after the tree.  Not all: the portals of NSScrollPocket (PocketMask, PocketBlur, the luminance replays) take their sources as masks and replays that are invisible in place, and drawing those after the tree
- * painted black shapes.  The portal of NSGlassEffectView shows the contents of the glass (contentHolderView) above the backdrop; it sits in the glass's rounded shape (a parent with a corner radius, measured on the Finder's sidebar and
- * toolbar capsules: layers.txt of the Finder aid "layerdump"), so only portals with a rounded parent within three levels count. */
+static defer_t defer_q[DEFER_MAX]; static int defer_n, defer_strict; static uint64_t defer_now;	/* sources of portals, drawn after the tree (see paint_layer_f) */
+/* Which portal sources are drawn after the tree.  Not all: the portals of NSScrollPocket (PocketMask, PocketBlur, the luminance replays) take their sources as masks and replays that are invisible in place, and drawing those after the
+ * tree painted black shapes (the top of the sidebar).  The portal of NSGlassEffectView shows the contents of the glass (contentHolderView) above the backdrop; it sits in the same SwiftUI layer as the glass backdrop (glassBackground),
+ * at most three levels up (layers.txt of the Finder aid "layerdump": SwiftUI.SDFLayer > CALayer > CALayer > CAPortalLayer, with the CABackdropLayer a few siblings on).  So only a portal with an ancestor within three levels whose
+ * subtree has a glass backdrop counts; the pockets' portals are in the scroll view, which has none. */
 static uint64_t psrc_marked[DEFER_MAX]; static int npsrc_marked;
-static void portal_scan(uint64_t id, int cr_up, int depth)
+static int portal_gp(uint64_t id, int depth)		/* does the subtree have a layer with glass parameters (post-order, kept in subgp) */
+{
+	layer_t *l = find(id);
+	if (!l || depth > 64) return 0;
+	int g = l->gp != NULL;
+	for (int i = 0; i < l->nsubs; i++) if (portal_gp(l->subs[i], depth + 1)) g = 1;
+	l->subgp = g; return g;
+}
+static void portal_scan(uint64_t id, layer_t **anc, int depth)
 {
 	layer_t *l = find(id);
 	if (!l || depth > 64) return;
-	if (l->cls == 'P' && l->portal_src && cr_up && npsrc_marked < DEFER_MAX) { layer_t *ps = find(l->portal_src); if (ps) { ps->portal_hidden = 1; psrc_marked[npsrc_marked++] = l->portal_src; } }
-	int cu = l->cr > 0.5f ? 3 : (cr_up > 0 ? cr_up - 1 : 0);
-	for (int i = 0; i < l->nsubs; i++) portal_scan(l->subs[i], cu, depth + 1);
+	if (l->cls == 'P' && l->portal_src && npsrc_marked < DEFER_MAX) {
+		int near_gp = 0; for (int k = 0; k < 3; k++) if (anc[k] && anc[k]->subgp) near_gp = 1;
+		layer_t *ps = near_gp && anc[0] && anc[0]->cr > 0.5f ? find(l->portal_src) : NULL; if (ps) { ps->portal_hidden = 1; psrc_marked[npsrc_marked++] = l->portal_src; } }
+	layer_t *na[3] = { l, anc[0], anc[1] };
+	for (int i = 0; i < l->nsubs; i++) portal_scan(l->subs[i], na, depth + 1);
 }
 static void paint_layer(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth) { paint_layer_f(win, id, ox, oy, pbx, pby, op, depth, 0, 0); }
 static uint8_t *split_under; static int split_ustride, split_done;	/* ca_paint_root_split: the canvas so far moves there at the first glass backdrop */
@@ -1049,7 +1060,8 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 	int H = win->h;
 	if (!l || depth > 64) return;
 	int defer_base = defer_n;
-	if (depth == 0 && defer_n == 0) { for (int k = 0; k < npsrc_marked; k++) { layer_t *pl = find(psrc_marked[k]); if (pl) pl->portal_hidden = 0; } npsrc_marked = 0; portal_scan(id, 0, 0); }
+	if (depth == 0 && defer_n == 0 && access("/tmp/ca-nodefer", F_OK) == 0) { for (int k = 0; k < npsrc_marked; k++) { layer_t *pl = find(psrc_marked[k]); if (pl) pl->portal_hidden = 0; } npsrc_marked = 0; }	/* a test aid: no portal source drawn after the tree */
+	else if (depth == 0 && defer_n == 0) { for (int k = 0; k < npsrc_marked; k++) { layer_t *pl = find(psrc_marked[k]); if (pl) pl->portal_hidden = 0; } npsrc_marked = 0; portal_gp(id, 0); layer_t *na0[3] = { NULL, NULL, NULL }; portal_scan(id, na0, 0); }
 	if (l->portal_hidden && id != defer_now && depth > 0 && defer_n < DEFER_MAX) {	/* the source of a CAPortalLayer with hidesSourceLayer is not drawn where it is: the portal shows it, in the glass of NSGlassEffectView above the backdrop, and the layer here is drawn after the whole tree, above the glass (left in its place it went under the glass and was blurred with the backdrop: the text of the floating sidebar) */
 		defer_q[defer_n++] = (defer_t){ id, ox, oy, pbx, pby, op, depth, pflip, ph }; return; }
 	if (l->unk[2] & CA_HIDDEN) return;		/* a hidden layer and its sublayers are not drawn (AppKit hides the overlay scrollers' knob slot, the knob of a slider that is not tracked ...) */
@@ -1194,9 +1206,9 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 		l = find(id);
 		if (!l) { win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1; return; }
 	}
-	for (int i = 0; i < l->nsubs; i++) paint_layer_f(win, l->subs[i], x, y, l->dd[2], l->dd[3], op2 > 0 ? op2 : op, depth + 1, (depth > 0 && pflip) != ((l->unk[2] & CA_FLIPPED) != 0), l->h);	/* the flip accumulates down the tree (each geometryFlipped toggles its sublayers' coordinate system relative to its parent's): the clip view and the document view of a scroll view have none of their own but sit in the flipped scroll view */
+	for (int i = 0; i < l->nsubs; i++) paint_layer_f(win, l->subs[i], x, y, l->dd[2], l->dd[3], op2 > 0 ? op2 : (defer_strict ? 0 : op), depth + 1, (depth > 0 && pflip) != ((l->unk[2] & CA_FLIPPED) != 0), l->h);	/* the flip accumulates down the tree (each geometryFlipped toggles its sublayers' coordinate system relative to its parent's): the clip view and the document view of a scroll view have none of their own but sit in the flipped scroll view */
 	if (depth == 0) {		/* the portal sources of this tree (a source drawn here may name another: the loop runs until the queue is empty) */
-		for (int k = defer_base; k < defer_n; k++) { defer_t d = defer_q[k]; defer_now = d.id; paint_layer_f(win, d.id, d.ox, d.oy, d.pbx, d.pby, d.op, d.depth, d.pflip, d.ph); }
+		for (int k = defer_base; k < defer_n; k++) { defer_t d = defer_q[k]; defer_now = d.id; defer_strict = 1; paint_layer_f(win, d.id, d.ox, d.oy, d.pbx, d.pby, d.op, d.depth, d.pflip, d.ph); defer_strict = 0; }	/* strict: a layer with opacity 0 hides its sublayers (the scroll pockets' PocketMask is a black shape that is invisible this way; the painter's usual rule hands the parent's opacity on) */
 		defer_now = 0; defer_n = defer_base;
 	}
 	win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1;
