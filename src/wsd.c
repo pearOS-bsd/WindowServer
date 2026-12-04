@@ -1215,13 +1215,14 @@ static int deliver_to_process(conn *t, const uint8_t *rec, size_t n)
 /* PostNotificationToConnection (30123) and PostBroadcastNotification (30122), decompiled __X routines: the notification is pushed to the connection's event channel.
  * ToConnection: type@0x20, n@0x24 (<= 0x4000), data@0x28, then the target connection id (u32 after the padded data); size pad4(n) + 0x2c.
  * Broadcast: type@0x20, n@0x24, data@0x28; size pad4(n) + 0x28; delivered to every connection whose notification interests (SetConnectionNotifyInterests) list the type. Always 0. */
+int wsd_push_rc, wsd_push_errno;	/* TEMP tapdbg */
 static void push_notification(conn *t, uint32_t type, const uint8_t *data, uint32_t n)
 {
 	if (!t || t->efd < 0) { static int n; if (type == 0x54415044u && n < 10) { n++; fprintf(stderr, "wsd: tap notification dropped: %s\n", t ? "no event channel" : "no connection"); } return; }
 	wsx_notify_msg m; memset(&m, 0, sizeof m);
 	m.h.msgh_bits = MACH_MSG_TYPE_MOVE_SEND_ONCE; m.h.msgh_size = sizeof m; m.h.msgh_id = WSX_NOTIFY_PUSH;
 	m.ndr = WS_NDR; m.type = type; m.len = n > sizeof m.data ? (uint32_t)sizeof m.data : n; memcpy(m.data, data, m.len);
-	int sr = ws_ipc_send(t->efd, &(struct iovec){ &m, sizeof m }, 1, NULL, 0); { static int k; if (type == 0x54415044u && k < 10) { k++; fprintf(stderr, "wsd: tap notification to conn %u: send %d\n", t->id, sr); } }
+	int sr = ws_ipc_send(t->efd, &(struct iovec){ &m, sizeof m }, 1, NULL, 0); wsd_push_rc = sr; wsd_push_errno = sr ? errno : 0; { static int k; if (type == 0x54415044u && k < 10) { k++; fprintf(stderr, "wsd: tap notification to conn %u: send %d\n", t->id, sr); } }
 }
 void wsd_push_notification(uint32_t owner, uint32_t type, const uint8_t *data, uint32_t n) { push_notification(conn_by_id(owner), type, data, n); }
 
@@ -1490,6 +1491,17 @@ static int do_private(conn *c, const uint8_t *buf, size_t len)
 	return ws_ipc_send(c->fd, &v, 1, NULL, 0);
 }
 
+/* ReenableUpdateForConnectionSync (30038) carries a Mach semaphore of the client (the port descriptor: SkyLight's CGSUpdateManager::enable_updates_common waits on it for one second and logs "timed out waiting
+ * for updates to reenable" otherwise; DisposeDragWindow of CoreDrag does that at the end of every drag, the main thread of the application stood still for a second).  The real server signals it when the displays
+ * have been updated.  wsbridge gives the port as one end of a socketpair; a datagram (or the close) on this end makes it signal the semaphore. */
+int wsd_sema_fd = -1;
+void wsd_sema_signal(void)
+{
+	if (wsd_sema_fd < 0) return;
+	uint8_t z[0x28]; memset(z, 0, sizeof z);
+	(void)send(wsd_sema_fd, z, sizeof z, 0);
+	close(wsd_sema_fd); wsd_sema_fd = -1;
+}
 static int dispatch2(conn *c, uint8_t *buf, size_t len, int *fds, int nfds);
 static int dispatch(conn *c, uint8_t *buf, size_t len, int *fds, int nfds)
 {
@@ -1522,7 +1534,10 @@ static int dispatch2(conn *c, uint8_t *buf, size_t len, int *fds, int nfds)
 	mach_msg_header_t *h = (mach_msg_header_t *)buf;
 	if (h->msgh_id == WSX_BUFFER_IMPORT && h->msgh_size <= len) { h->msgh_local_port = c->id; return do_buffer_import(c, buf, len, fds, nfds); }
 	if (h->msgh_id == SLS_MSG_NewConnectionPort) { h->msgh_local_port = c->id; return do_new_connection(c, buf, len, fds, nfds); }
-	for (int i = 0; i < nfds; i++) close(fds[i]);                       /* every other request takes no descriptors */
+	if (wsd_sema_fd >= 0) wsd_sema_signal();                            /* a reenable that was never answered (its handler did not run): the client waits on that semaphore */
+	for (int i = 0; i < nfds; i++) {                                    /* every other request takes no descriptors; ReenableUpdateForConnectionSync takes the semaphore of the client */
+		if (i == 0 && h->msgh_id == SLS_MSG_ReenableUpdateForConnectionSync) wsd_sema_fd = fds[i]; else close(fds[i]);
+	}
 	if (h->msgh_size < sizeof *h || h->msgh_size > len) return reply_mig_error(c->fd, h, MIG_BAD_ARGUMENTS);
 	h->msgh_local_port = c->id;                                         /* the connection the request arrived on */
 	int trace = getenv("WSD_TRACE") != NULL;                           /* looked at on every request: wsd.env sets it while the server runs */

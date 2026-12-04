@@ -9,6 +9,8 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/time.h>
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
@@ -1186,6 +1188,16 @@ int main(void)
 		memset(m, 0, sizeof m); hdr(m, 0x28, 30038, 1); memcpy(m + 0x18, &one, 4); m[0x26] = 0x11; m[0x27] = 0; CHECK(rc(fd, m, 0x28) == 0); CHECK(rc(fd, m, 0x28) == 0); CHECK(rc(fd, m, 0x28) == 0);
 		m[0x26] = 0x12; CHECK(rc(fd, m, 0x28) == -300); m[0x26] = 0x11; hdr(m, 0x28, 30038, 0); CHECK(rc(fd, m, 0x28) == -304);
 		hdr(m, 0x24, 30038, 1); CHECK(rc(fd, m, 0x24) == -304); w32(m, 0x18, 2); hdr(m, 0x28, 30038, 1); w32(m, 0x18, 2); CHECK(rc(fd, m, 0x28) == -304);
+		{ /* the descriptor is a semaphore of the client (wsbridge makes it one end of a socketpair): the server writes a datagram to it once the updates are enabled and closes it (SkyLight waits for it one second) */
+			int sv[2], nf2 = 0, fds2[4]; uint8_t rep[0x100]; struct iovec v = { m, 0x28 };
+			CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv) == 0);
+			memset(m, 0, sizeof m); hdr(m, 0x28, 30038, 1); memcpy(m + 0x18, &one, 4); m[0x26] = 0x11; m[0x27] = 0;
+			CHECK(ws_ipc_send(fd, &v, 1, &sv[1], 1) == 0); close(sv[1]); CHECK(ws_ipc_recv(fd, rep, sizeof rep, fds2, &nf2) >= 0x24 && r32(rep, 0x20) == 0);
+			struct timeval tv = { 2, 0 }; setsockopt(sv[0], SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+			CHECK(recv(sv[0], rep, sizeof rep, 0) >= 24);                                 /* the datagram */
+			CHECK(recv(sv[0], rep, sizeof rep, 0) == 0);                                  /* then the server closed its end */
+			close(sv[0]);
+		}
 	}
 	{ /* SetWindowCursorRestrictionShape, SetZoomDisplay (decompiled) */
 		uint8_t m[0x100]; uint32_t one = 1; ws_win tw; CHECK(ws_win_create(c, (ws_rect){ 5, 5, 30, 30 }, 0, &tw) == 0);
