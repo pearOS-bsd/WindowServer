@@ -71,7 +71,7 @@ typedef struct { uint64_t id; img_t im; uint32_t ctx; } imgent_t;	/* ctx: the re
 #define LAY(s, i) ((s)->lch[(i) >> 8][(i) & 255])
 #define IMG(s, i) ((s)->ich[(i) >> 8][(i) & 255])
 struct root { uint32_t ctx; uint64_t id; uint8_t used, dirty; };	/* the root layer of a render context (op 7 of its first commit); a free slot (used == 0) is taken by the next context: the windows of the window server are indexed by the slot */
-struct scene { layer_t **lch; int nlch; int nlayers; imgent_t **ich; int nich; int nimages; int nskipped; uint32_t ctx; int nroots, nlive, caproots; struct root *roots; };	/* nroots: the length of the root table (free slots included), nlive: the roots in use */
+struct scene { layer_t **lch; int nlch; int nlayers; imgent_t **ich; int nich; int nimages; int nskipped; int gc_at; double new_bytes; uint32_t ctx; int nroots, nlive, caproots; struct root *roots; };	/* nroots: the length of the root table (free slots included), nlive: the roots in use */
 static struct scene *S, **scenes; static int nscenes, capscenes;		/* S: the scene that is being fed or painted */
 static uint32_t cur_ctx;			/* the context whose commit is being decoded: the layers and images it makes are its own */
 #define skipped (S->nskipped)
@@ -214,6 +214,7 @@ static void queue_register(uint64_t imgid, int msg, int desc)
 static void setimg(uint64_t id, img_t *im)
 {
 	dump_img(id, im);
+	S->new_bytes += (double)im->stride * im->h;
 	for (int i = 0; i < nIM; i++) if (IMG(S, i).id == id) { free(IMG(S, i).im.px); IMG(S, i).im = *im; IMG(S, i).ctx = cur_ctx; return; }
 	if (nIM >= S->nich * LCH) {		/* the table grows by one chunk; the chunks never move */
 		imgent_t **t = realloc(S->ich, ((size_t)S->nich + 1) * sizeof *t); imgent_t *c;
@@ -225,6 +226,28 @@ static void setimg(uint64_t id, img_t *im)
 	{ imgent_t *e = &IMG(S, nIM); e->id = id; e->im = *im; e->ctx = cur_ctx; nIM++; }
 }
 static img_t *getimg(uint64_t id) { for (int i = 0; i < nIM; i++) if (IMG(S, i).id == id) return &IMG(S, i).im; return NULL; }
+
+/* An image that no layer of the scene shows any more is freed: the Mac's render server keeps an image only as long as an object holds it.  A client that gives a layer a new backing store with a
+ * new id for every update (the Dock, the desktop and the status items of a Finder session: a picture of 1280 x 800 is 4 MB, 2.7 MB a second of them in the window server's memory while the
+ * screen only changed a little) filled the table for ever (the images of a context went with CASDeleteClient, which AppKit's windows never send), and getimg walks the table for every layer it paints:
+ * the window server slowed down with every minute, carender-stub waited for it and its queue (64 messages) overflowed.  Runs when 32 MB of images came since the last time or the table doubled. */
+static int cmp_u64(const void *a, const void *b) { uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b; return x < y ? -1 : x > y; }
+static void images_gc(void)
+{
+	if (!S || nIM < 16 || (S->new_bytes < 32.0 * 1024 * 1024 && nIM < S->gc_at)) return;
+	uint64_t *ids = malloc(((size_t)nL + 1) * sizeof *ids); int n = 0;
+	if (!ids) return;
+	for (int i = 0; i < nL; i++) if (LAY(S, i).used && LAY(S, i).img) ids[n++] = LAY(S, i).img;
+	qsort(ids, (size_t)n, sizeof *ids, cmp_u64);
+	for (int i = 0; i < nIM;) {
+		imgent_t *e = &IMG(S, i);
+		if (n && bsearch(&e->id, ids, (size_t)n, sizeof *ids, cmp_u64)) { i++; continue; }
+		free(e->im.px); *e = IMG(S, nIM - 1); nIM--;
+	}
+	free(ids);
+	while (S->nich > (nIM + LCH - 1) / LCH) free(S->ich[--S->nich]);
+	S->new_bytes = 0; S->gc_at = 2 * nIM + 64;
+}
 
 /* ---- decoder ---- */
 typedef struct { int kind; uint64_t id; int attached; const uint8_t *inl; size_t inl_n; shape_t *pshape; grad_t *grad; int w, h, bpp, stride; uint64_t imgid; char cls; double vec[4]; int nvec; float tint[4]; int has_tint; int32_t shape[4]; int has_shape; int order; int qcap; uint64_t bid; uint32_t bflags; int32_t bint[4]; int sdf_kind, sdf_merge; float sdf_smooth, sdf_gauss, sdf_off; uint8_t el_mode, el_op; uint32_t hostctx; } contents_t;	/* kind: 0 none, 1 image, 2 reference */
@@ -700,6 +723,7 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 		else { static int nunk; if (nunk++ < 200) fprintf(stderr, "ca_scene: context %u: unknown command %#x at %zu of %zu: the rest of the commit is dropped\n", (unsigned)msg_ctx, op, r.p - 1, r.n); break; }
 	}
 	for (int k = 0; S && k < S->nroots; k++) if (S->roots[k].used && S->roots[k].ctx == msg_ctx) S->roots[k].dirty = 1;	/* only the roots whose context committed are painted again (ca_scene_root_take_dirty) */
+	images_gc();
 	free(ool0);
 }
 

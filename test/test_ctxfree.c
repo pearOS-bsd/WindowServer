@@ -114,6 +114,21 @@ int main(void)
 		CHECK(bad == 0, "%d of 1500 images in the scene lost their pixels", bad);
 		ca_scene_context_release(A, 4000, &root);
 	}
+	/* a layer that gets a new image (a new id) for every update, as the backing stores of the Dock and the desktop do: the images that no layer shows go (they filled the table for ever: 2.7 MB of
+	 * resident memory a second in the window server of the GPU VM, and getimg walks the table for every layer it paints), the one that is shown stays with its pixels */
+	{
+		const uint32_t C = 7001, key = 5151; uint64_t rid = ((uint64_t)C << 20) + 1; int sc = commit(key, C, rid);
+		S = scenes[sc]; cur_ctx = C; layer_t *l = get(rid);
+		for (int k = 1; k <= 700; k++) {
+			img_t im; im.w = 128; im.h = 128; im.bpp = 4; im.stride = 512; im.px = malloc(512 * 128); memset(im.px, k & 0xff, 512 * 128);
+			S = scenes[sc]; cur_ctx = C; l->img = 0x9000000 + k; setimg(l->img, &im);
+			if (k % 25 == 0) commit(key, C, rid);
+		}
+		commit(key, C, rid);
+		{ int nl, ni; ca_scene_info(sc, &nl, &ni); CHECK(ni < 100, "%d images in the scene after 700 updates of one layer (want a few)", ni); }
+		S = scenes[sc]; { img_t *g = getimg(l->img); CHECK(g && g->px && g->px[0] == (uint8_t)(700 & 0xff), "the image that the layer shows is still there with its pixels"); }
+		ca_scene_context_release(key, C, &root);
+	}
 	/* the client goes: everything goes */
 	ca_scene_drop(sa);
 	{ int nl, ni; ca_scene_info(sa, &nl, &ni); CHECK(nl == 0 && ni == 0 && ca_scene_nroots(sa) == 0, "a dropped scene: %d layers, %d images, %d roots", nl, ni, ca_scene_nroots(sa)); }
