@@ -306,10 +306,13 @@ int ws_write_ppm(const ws_surface *s, const char *path);
 /* The corner radius that a window corner mask (one byte of coverage per pixel; AppKit sends a small stretchable picture of one corner) stands for: 0 for none */
 /* The scrim of the menu bar (macOS 26, measured on the real Finder desktop of the Mac VM against the same wallpaper without it): the bright parts of the desktop picture under the menu bar are pulled down
  * so that the menu titles stay legible, strongest in the bar and fading over the next 54 pixels; dark parts are left alone.  The same amount comes off all three channels:
- * amount(y, luma) = fade(y) * min(0.75 * (luma - 0.43), 0.205), luma = (r + g + b) / 3 of the picture (0..1), fade = 1 down to y 6, a cubic to 0 at y 60.  GLSL twin: FS in compositor_gl.c. */
+ * amount(y, luma) = fade(y) * min(0.64 * (luma - 0.392), 0.2235), luma = (r + g + b) / 3 of the picture (0..1), fade = 1 down to y 6, a cubic to 0 at y 60.  GLSL twin: FS in compositor_gl.c. */
 #define WS_SCRIM_HEIGHT 60
 #define WS_DESKTOP_PICTURE_LEVEL(l) ((l) < -2147483603 && (l) > -2147483640)
 float ws_menubar_scrim(float y, float luma);
+/* The scrim exists for the light ink: over a picture bright enough for the dark ink (SkyLight sls_menubar.c: average luma >= 194) the real bar lightens the picture instead and nothing darkens it (measured on the Mac VM,
+ * uniform greys 195..250: bar 209..250, no gradient below the bar).  Returns 1 when the setting changed (the caller damages the picture). */
+int ws_menubar_scrim_enable(int on);
 int ws_corner_radius_of_mask(const uint8_t *m, int w, int h);
 
 #endif

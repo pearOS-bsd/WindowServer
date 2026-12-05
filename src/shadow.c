@@ -181,13 +181,18 @@ int ws_corner_radius_of_mask(const uint8_t *m, int w, int h)
 	return r > cap ? cap : r;
 }
 
+static int scrim_on = 1;
+int ws_menubar_scrim_enable(int on) { int was = scrim_on; scrim_on = on ? 1 : 0; return was != scrim_on; }
+
 float ws_menubar_scrim(float y, float luma)
 {
 	float t = (y - 6.0f) / 54.0f, f, a;
 
-	if (y >= (float)WS_SCRIM_HEIGHT) return 0;
+	if (!scrim_on || y >= (float)WS_SCRIM_HEIGHT) return 0;
 	f = t <= 0 ? 1.0f : ((1.781f * t - 2.781f) * t + 0.008f) * t + 0.992f;
-	a = 0.75f * (luma - 0.43f);
-	if (a > 0.205f) a = 0.205f;
+	/* refitted 2026-12-05 on uniform grey pictures of the Mac VM (rows 0..6, luma 100/150/180/190/193 -> amount 0 / .1255 / .200 / .2196 / .2235: slope 0.64 from 0.392, ceiling .2235);
+	 * the first fit (0.75 * (luma - 0.43), ceiling .205) came from the cloud picture and is as good there (mean abs error 1.56 against 1.59 of 255, noise of the scaling 1.3) */
+	a = 0.64f * (luma - 0.392f);
+	if (a > 0.2235f) a = 0.2235f;
 	return a > 0 && f > 0 ? a * f : 0;
 }
