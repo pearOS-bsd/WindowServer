@@ -63,6 +63,8 @@ typedef struct {
 	uint32_t hostctx;	/* a CALayerHost ('H'): the render context whose root layer it shows (the status items that ControlCenter hosts, the wallpaper) */
 	int under_glass;	/* a vibrantColorMatrix layer drawn before the glass of its shape: the glass applies it to its backdrop, the painter leaves it out */	/* the layer's vibrantColorMatrix filter (inputColorMatrix, 4 x 5 row-major): what AppKit's glass without the SDF renderer uses (NSGlassEffectView on pearOS) */
 	uint32_t ctx;		/* the render context whose commit made the layer: it goes with it (ca_scene_context_release) */
+	int vblur;	/* the layer has a variableBlur filter (atom 737): a CABackdropLayer whose sublayers (NSBlurryAlleywayView's blurMask gradient and its destOut cut-out) only describe where the blur applies, they are not drawn */
+	int destout;	/* the layer's compositingFilter is destOut (atom 188 of QuartzCore's alphabetical atom table, read from the Mac with CAInternAtom): it only removes what is below it in its group (AppKit's NSBlurryAlleywayView cuts the sidebar's hole out of its blur backdrop with an opaque black layer); the painter has no group buffers, so the layer is not drawn (drawn as source-over it was a black block under the floating sidebar and darkened the window rim and the glass) */
 	int plusl;	/* the layer's compositingFilter is plusL (atom 564, plus-lighter: AppKit's bezels of the toolbar and the buttons): its pixels ADD to what is below */
 	int rec;	/* a record of the layer was stored: later records are merged by their group mask (apply_pod) */
 	uint64_t portal_src; uint32_t portal_fl; uint64_t portal_flush; int portal_hidden, portal_defer, subgp;	/* a CAPortalLayer (cls 'P'): the render id of its source layer; portal_hidden: this layer is the source of a portal (hidesSourceLayer) */
@@ -422,10 +424,12 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 	case 0x3e: { uint32_t n = u32(r); const uint8_t *vp = raw(r, 8ULL * n); if (ct && vp && n >= 4) { memcpy(ct->vec, vp, 32); ct->nvec = 4; } break; }		/* CA::Render::Vector: u32 count, then count doubles */
 	case 0x34: { uint32_t fl = u32(r); if ((fl & 3) == 0) { uint64_t n = u64(r); if (n != 0xffffffffULL && n != ~0ULL) { const uint8_t *ip = raw(r, n); if (ct && ip) { ct->inl = ip; ct->inl_n = (size_t)n; } } else if (ct) ct->attached = 1; } else { uint64_t a0 = u64(r), a1 = u64(r); if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: object 0x34 flags %#x: %llx %llx\n", fl, (unsigned long long)a0, (unsigned long long)a1); if (ct) ct->attached = 2; } break; }
 	case 0x12: {		/* CA::Render::Filter::decode: flags; bit 8: the name atom alone; else a kind (0: a CF object), the name atom, an object and the array of its inputs (KeyValue 0x1d: atom, value) */
-		uint32_t fl = u32(r); if ((fl >> 8) & 1) { int nm = read_atom(r); if (nm == 564 && g_flayer) { layer_t *lp = get(g_flayer); if (lp) lp->plusl = 1; } if (nm == 283 && g_flayer) { layer_t *lg = get(g_flayer); if (lg && !lg->gp) { lg->gp = calloc(100, sizeof *lg->gp); lg->gset = calloc(100, 1); } } break; }	/* the name alone: a glassBackground with QuartzCore's defaults */
+		uint32_t fl = u32(r); if ((fl >> 8) & 1) { int nm = read_atom(r); if (nm == 564 && g_flayer) { layer_t *lp = get(g_flayer); if (lp) lp->plusl = 1; } if (nm == 188 && g_flayer) { layer_t *ld = get(g_flayer); if (ld) ld->destout = 1; } if (nm == 737 && g_flayer) { layer_t *lv = get(g_flayer); if (lv) lv->vblur = 1; } if (nm == 283 && g_flayer) { layer_t *lg = get(g_flayer); if (lg && !lg->gp) { lg->gp = calloc(100, sizeof *lg->gp); lg->gset = calloc(100, 1); } } break; }	/* the name alone: a glassBackground with QuartzCore's defaults */
 		{ uint8_t kind = u8(r); if (kind == 0) { skip_cf(r, 0); break; } if (kind != 1) { r->err = 1; break; } }
 		int name = read_atom(r); skip_obj(r, depth + 1, NULL);
 		if (name == 564 && g_flayer) { layer_t *lp = get(g_flayer); if (lp) lp->plusl = 1; }
+		if (name == 188 && g_flayer) { layer_t *ld = get(g_flayer); if (ld) ld->destout = 1; }
+		if (name == 737 && g_flayer) { layer_t *lv = get(g_flayer); if (lv) lv->vblur = 1; }
 		if (name == 283 && g_flayer) { layer_t *lg = get(g_flayer); if (lg && !lg->gp) { lg->gp = calloc(100, sizeof *lg->gp); lg->gset = calloc(100, 1); } }	/* a glassBackground filter with no inputs set (the Dock's bar) is QuartzCore's defaults: still a glass with parameters (none set) */
 		float m[20]; int have = 0;
 		if (u8(r)) {
@@ -1118,6 +1122,7 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 	if (l->portal_hidden && id != defer_now && depth > 0) {	/* the source of a CAPortalLayer with hidesSourceLayer is not drawn where it is.  The portal of NSGlassEffectView shows it above the glass backdrop: it is drawn after the whole tree, above the glass (left in its place it went under the glass and was blurred with the backdrop: the text of the floating sidebar); the sources of the other portals are not drawn at all (see portal_scan) */
 		if (l->portal_defer && defer_n < DEFER_MAX) defer_q[defer_n++] = (defer_t){ id, ox, oy, pbx, pby, op, depth, pflip, ph, l->portal_flush, 0 };
 		return; }
+	if (l->destout) return;		/* see layer_t.destout */
 	if (l->unk[2] & CA_HIDDEN) return;		/* a hidden layer and its sublayers are not drawn (AppKit hides the overlay scrollers' knob slot, the knob of a slider that is not tracked ...) */
 	{ static const char *cw; static int cwi = -2; if (cwi == -2) { cw = getenv("CA_TREE_CANVAS"); cwi = cw ? atoi(cw) : -1; }	/* CA_TREE_CANVAS=W: the geometry of the trees painted on a canvas W wide; the file /tmp/ca-tree-canvas (a width, read again at every root) does the same without a restart of the window server */
 	  if (depth == 0 && !cw) { FILE *tf = fopen("/tmp/ca-tree-canvas", "r"); int v = 0; if (tf) { if (fscanf(tf, "%d", &v) != 1) v = 0; fclose(tf); } cwi = v > 0 ? v : -1; }
@@ -1261,7 +1266,7 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 		l = find(id);
 		if (!l) { win->plusl = saved_pl; win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1; return; }
 	}
-	for (int i = 0; i < l->nsubs; i++) paint_layer_f(win, l->subs[i], x, y, l->dd[2], l->dd[3], op2, depth + 1, (depth > 0 && pflip) != ((l->unk[2] & CA_FLIPPED) != 0), l->h);	/* the flip accumulates down the tree (each geometryFlipped toggles its sublayers' coordinate system relative to its parent's): the clip view and the document view of a scroll view have none of their own but sit in the flipped scroll view */
+	for (int i = 0; i < l->nsubs && !l->vblur; i++) paint_layer_f(win, l->subs[i], x, y, l->dd[2], l->dd[3], op2, depth + 1, (depth > 0 && pflip) != ((l->unk[2] & CA_FLIPPED) != 0), l->h);	/* the flip accumulates down the tree (each geometryFlipped toggles its sublayers' coordinate system relative to its parent's): the clip view and the document view of a scroll view have none of their own but sit in the flipped scroll view */
 	/* the sources queued for the portal of this glass (the layer that holds the portal and the glass backdrop: SwiftUI's SDFLayer) go on top of it, before the layers that come after it in the tree (the traffic lights, the toolbar) */
 	for (int k = 0; k < defer_n && depth > 0; k++) if (defer_q[k].flush == id && !defer_q[k].done) { defer_q[k].done = 1; paint_deferred(win, defer_q[k]); }
 	if (depth == 0) {		/* the portal sources of this tree that no glass layer took (a source drawn here may name another: the loop runs until the queue is empty) */
