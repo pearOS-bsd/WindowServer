@@ -213,6 +213,7 @@ typedef struct {
 	ws_rect frame;
 	float alpha;
 	int corner_radius;              /* from the window's shadow settings; 0 if none */
+	int no_stroke;                  /* the window has the shadow properties of AppKit (SetWindowShadowProperties): its edge is the rim of the shadow, no extra dark 1 px stroke */
 	int level;                      /* the window level (the desktop picture: the menu bar scrim darkens it, see ws_menubar_scrim) */
 	int active;                     /* the window that gets the active shadow */
 	const ws_surface *pixels;       /* committed bound content if any, else the backing store (CPU view) */
