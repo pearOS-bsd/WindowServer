@@ -469,7 +469,7 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 		}
 		for (int i = 0; i < 7; i++) u8(r);
 		texture_tail(r, 0);
-		if (ct) { ct->kind = 1; ct->w = (int)tt_a; ct->h = (int)tt_b; ct->bpp = 4; ct->stride = ((int)tt_a * 4 + 15) & ~15; ct->attached = shm ? 2 : 0; }
+		if (ct) { ct->kind = 1; ct->w = (int)tt_a; ct->h = (int)tt_b; ct->bpp = 4; ct->stride = ((int)tt_a * 4 + 15) & ~15; ct->attached = shm && tt_a && tt_b ? 2 : 0; }	/* a Surface of 0 x 0 has no memory behind it, so no port descriptor belongs to it: the layer of NSScrollPocket's mask carries one (src 1, size 0 x 0); it took the port of the next layer that had pixels, and every picture after it (the labels of the Finder's sidebar, 40 of 72 in a window) went to the layer before its own */
 		break; }
 	case 0x17: {
 		uint32_t flags_i = u32(r); uint8_t fmt = u8(r); uint8_t np = u8(r); uint32_t w = u32(r), h = u32(r); uint64_t row0 = 0;
