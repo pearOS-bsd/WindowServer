@@ -177,6 +177,16 @@ static void dump_img(uint64_t id, const img_t *im)
 		fprintf(f, "%d %d %d\n", im->w, im->h, im->stride); fwrite(im->px, 1, (size_t)im->stride * (im->h - 1) + (size_t)im->w * 8, f); fclose(f);
 		return;
 	}
+	if (im->bpp == 2) {	/* grey + alpha (GA8): the grey channel as .grey.pgm, the alpha channel as .alpha.pgm */
+		for (int ch = 0; ch < 2; ch++) {
+			snprintf(p, sizeof p, "%s/img-%llx-%d.%s.pgm", dir, (unsigned long long)id, n, ch ? "alpha" : "grey");
+			FILE *f = fopen(p, "wb"); if (!f) continue;
+			fprintf(f, "P5\n%d %d\n255\n", im->w, im->h);
+			for (int y = 0; y < im->h; y++) for (int x = 0; x < im->w; x++) fputc(im->px[(size_t)y * im->stride + (size_t)x * 2 + ch], f);
+			fclose(f);
+		}
+		n++; return;
+	}
 	snprintf(p, sizeof p, "%s/img-%llx-%d.%s", dir, (unsigned long long)id, n++, im->bpp == 1 ? "pgm" : "ppm");
 	FILE *f = fopen(p, "wb"); if (!f) return;
 	fprintf(f, "%s\n%d %d\n255\n", im->bpp == 1 ? "P5" : "P6", im->w, im->h);
