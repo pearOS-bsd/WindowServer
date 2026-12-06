@@ -63,6 +63,7 @@ typedef struct {
 	uint32_t hostctx;	/* a CALayerHost ('H'): the render context whose root layer it shows (the status items that ControlCenter hosts, the wallpaper) */
 	int under_glass;	/* a vibrantColorMatrix layer drawn before the glass of its shape: the glass applies it to its backdrop, the painter leaves it out */	/* the layer's vibrantColorMatrix filter (inputColorMatrix, 4 x 5 row-major): what AppKit's glass without the SDF renderer uses (NSGlassEffectView on pearOS) */
 	uint32_t ctx;		/* the render context whose commit made the layer: it goes with it (ca_scene_context_release) */
+	int plusd;	/* the layer's compositingFilter is plusD (atom 562, plus-darker) */
 	int vblur;	/* the layer has a variableBlur filter (atom 737): a CABackdropLayer whose sublayers (NSBlurryAlleywayView's blurMask gradient and its destOut cut-out) only describe where the blur applies, they are not drawn */
 	int destout;	/* the layer's compositingFilter is destOut (atom 188 of QuartzCore's alphabetical atom table, read from the Mac with CAInternAtom): it only removes what is below it in its group (AppKit's NSBlurryAlleywayView cuts the sidebar's hole out of its blur backdrop with an opaque black layer); the painter has no group buffers, so the layer is not drawn (drawn as source-over it was a black block under the floating sidebar and darkened the window rim and the glass) */
 	int plusl;	/* the layer's compositingFilter is plusL (atom 564, plus-lighter: AppKit's bezels of the toolbar and the buttons): its pixels ADD to what is below */
@@ -424,11 +425,12 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 	case 0x3e: { uint32_t n = u32(r); const uint8_t *vp = raw(r, 8ULL * n); if (ct && vp && n >= 4) { memcpy(ct->vec, vp, 32); ct->nvec = 4; } break; }		/* CA::Render::Vector: u32 count, then count doubles */
 	case 0x34: { uint32_t fl = u32(r); if ((fl & 3) == 0) { uint64_t n = u64(r); if (n != 0xffffffffULL && n != ~0ULL) { const uint8_t *ip = raw(r, n); if (ct && ip) { ct->inl = ip; ct->inl_n = (size_t)n; } } else if (ct) ct->attached = 1; } else { uint64_t a0 = u64(r), a1 = u64(r); if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: object 0x34 flags %#x: %llx %llx\n", fl, (unsigned long long)a0, (unsigned long long)a1); if (ct) ct->attached = 2; } break; }
 	case 0x12: {		/* CA::Render::Filter::decode: flags; bit 8: the name atom alone; else a kind (0: a CF object), the name atom, an object and the array of its inputs (KeyValue 0x1d: atom, value) */
-		uint32_t fl = u32(r); if ((fl >> 8) & 1) { int nm = read_atom(r); if (nm == 564 && g_flayer) { layer_t *lp = get(g_flayer); if (lp) lp->plusl = 1; } if (nm == 188 && g_flayer) { layer_t *ld = get(g_flayer); if (ld) ld->destout = 1; } if (nm == 737 && g_flayer) { layer_t *lv = get(g_flayer); if (lv) lv->vblur = 1; } if (nm == 283 && g_flayer) { layer_t *lg = get(g_flayer); if (lg && !lg->gp) { lg->gp = calloc(100, sizeof *lg->gp); lg->gset = calloc(100, 1); } } break; }	/* the name alone: a glassBackground with QuartzCore's defaults */
+		uint32_t fl = u32(r); if ((fl >> 8) & 1) { int nm = read_atom(r); if (nm == 564 && g_flayer) { layer_t *lp = get(g_flayer); if (lp) lp->plusl = 1; } if (nm == 188 && g_flayer) { layer_t *ld = get(g_flayer); if (ld) ld->destout = 1; } if (nm == 562 && g_flayer) { layer_t *lq = get(g_flayer); if (lq) lq->plusd = 1; } if (nm == 737 && g_flayer) { layer_t *lv = get(g_flayer); if (lv) lv->vblur = 1; } if (nm == 283 && g_flayer) { layer_t *lg = get(g_flayer); if (lg && !lg->gp) { lg->gp = calloc(100, sizeof *lg->gp); lg->gset = calloc(100, 1); } } break; }	/* the name alone: a glassBackground with QuartzCore's defaults */
 		{ uint8_t kind = u8(r); if (kind == 0) { skip_cf(r, 0); break; } if (kind != 1) { r->err = 1; break; } }
 		int name = read_atom(r); skip_obj(r, depth + 1, NULL);
 		if (name == 564 && g_flayer) { layer_t *lp = get(g_flayer); if (lp) lp->plusl = 1; }
 		if (name == 188 && g_flayer) { layer_t *ld = get(g_flayer); if (ld) ld->destout = 1; }
+		if (name == 562 && g_flayer) { layer_t *lq = get(g_flayer); if (lq) lq->plusd = 1; }
 		if (name == 737 && g_flayer) { layer_t *lv = get(g_flayer); if (lv) lv->vblur = 1; }
 		if (name == 283 && g_flayer) { layer_t *lg = get(g_flayer); if (lg && !lg->gp) { lg->gp = calloc(100, sizeof *lg->gp); lg->gset = calloc(100, 1); } }	/* a glassBackground filter with no inputs set (the Dock's bar) is QuartzCore's defaults: still a glass with parameters (none set) */
 		float m[20]; int have = 0;
@@ -903,6 +905,15 @@ static void blend_pm(ca_canvas *win, int x, int y, double r, double g, double b,
 	double k = win->plusl ? 1.0 : 1.0 - a, v[4] = { p[0] * k + b * 255, p[1] * k + g * 255, p[2] * k + r * 255, p[3] * k + a * 255 };
 	for (int q = 0; q < 4; q++) p[q] = (uint8_t)(v[q] > 255 ? 255 : v[q] < 0 ? 0 : v[q] + 0.5);
 }
+/* plus-darker (compositingFilter plusD, atom 562) of a premultiplied source (colour s, alpha sa, 0..1) at coverage cov over the canvas: D + S - sa per colour channel, floored at 0 (CoreAnimation's CA_FILTER_PLUS_DARKER).  Measured on the traffic lights of the Mac: the 0.5 pt border of ThemeWidgetView in the circle's own colour darkens the rim of the red button from (255, 92, 95) to (253, 50, 55). */
+static void blend_plusd(ca_canvas *win, int x, int y, double r, double g, double b, double sa, double cov)
+{
+	if (x < 0 || y < 0 || x >= win->w || y >= win->h) return;
+	if (win->clip && (x < win->cx0 || x >= win->cx1 || y < win->cy0 || y >= win->cy1)) return;
+	uint8_t *p = win->px + (size_t)y * win->stride + x * 4;
+	double v[3] = { p[0] + (b - sa) * 255 * cov, p[1] + (g - sa) * 255 * cov, p[2] + (r - sa) * 255 * cov };
+	for (int q = 0; q < 3; q++) p[q] = (uint8_t)(v[q] > 255 ? 255 : v[q] < 0 ? 0 : v[q] + 0.5);
+}
 /* the geometry of a layer as CoreAnimation has it (CA::Render::Layer::compute_frame_offset, decompiled): position (dd[0], dd[1]), bounds origin (dd[2], dd[3]), bounds size (dd[4], dd[5]); the anchor point is (0, 0) when bit 0
  * of the byte at offset 0x33 of the object (the high byte of unk[3]) is set, (0.5, 0.5) otherwise.  compute_frame_offset, position - (anchor * size + bounds origin), maps the layer's own space to its parent's; the
  * rectangle of the layer (its bounds, which start at the bounds origin in its own space) is therefore at position - anchor * size in the parent, and a point q of the parent's space is at the parent's frame origin
@@ -1177,7 +1188,19 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 				if (cov > 0) { double ia = a > 0 ? 1.0 / a : 0; int fr = (int)(l->col[0] * ia * 255 + 0.5), fg = (int)(l->col[1] * ia * 255 + 0.5), fb = (int)(l->col[2] * ia * 255 + 0.5); blend(win, bx + i, by + j, fr > 255 ? 255 : fr, fg > 255 ? 255 : fg, fb > 255 ? 255 : fb, (int)(a * op2 * cov * 255)); }
 			}
 		}
-		if (l->bw > 0 && l->bcol[3] > 0) {		/* the border: inside the bounds, along the rounded rectangle (signed distance of the pixel centre to its edge), one pixel of anti-aliasing */
+		if (l->bw > 0 && access("/tmp/ca-debug-bd", F_OK) == 0) { FILE *df = fopen("/tmp/ca-bd.log", "a"); if (df) { fprintf(df, "layer %llx %gx%g cr %g bw %g bcol %g %g %g %g %g col %g %g %g %g plusd %d plusl %d op %g unk0 %08x\n", (unsigned long long)id, l->w, l->h, l->cr, l->bw, l->bcol[0], l->bcol[1], l->bcol[2], l->bcol[3], l->bcol[4], l->col[0], l->col[1], l->col[2], l->col[3], l->plusd, l->plusl, op2, l->unk[0]); fclose(df); } }
+		if (l->bw > 0 && l->bcol[3] > 0 && l->plusd) {		/* a border composited with plus-darker (the rim of the traffic lights: 13.5 x 13.5 at 0.25, 0.5 wide): at its exact, fractional place; the pixel's share of the band is the overlap of the pixel's extent along the edge normal with the band inside the edge.  The Mac's rim is 0.8 of that area (red button: (253, 50, 55) where the area gives (255, 39, 42)) */
+			double fx0 = x, fy0 = H - (y + l->h); int px0 = (int)floor(fx0), py0 = (int)floor(fy0); double ox = fx0 - px0, oy = fy0 - py0;
+			double hx = l->w / 2.0, hy = l->h / 2.0, cr_ = l->cr > 0 ? l->cr : 0;
+			if (cr_ > hx) cr_ = hx; if (cr_ > hy) cr_ = hy;
+			for (int j = 0; j < (int)ceil(oy + l->h); j++) for (int i = 0; i < (int)ceil(ox + l->w); i++) {
+				double qx = fabs(i + 0.5 - ox - hx) - hx + cr_, qy = fabs(j + 0.5 - oy - hy) - hy + cr_, mx = qx > 0 ? qx : 0, my = qy > 0 ? qy : 0;
+				double sd = sqrt(mx * mx + my * my) + (qx > qy ? (qx < 0 ? qx : 0) : (qy < 0 ? qy : 0)) - cr_;
+				double hi = sd + 0.5 < 0 ? sd + 0.5 : 0, lo = sd - 0.5 > -l->bw ? sd - 0.5 : -l->bw, cv = hi - lo;
+				if (cv > 0) blend_plusd(win, px0 + i, py0 + j, l->bcol[0] * op2, l->bcol[1] * op2, l->bcol[2] * op2, l->bcol[3] * op2, cv * 0.8);
+			}
+		}
+		else if (l->bw > 0 && l->bcol[3] > 0) {		/* the border: inside the bounds, along the rounded rectangle (signed distance of the pixel centre to its edge), one pixel of anti-aliasing */
 			double cr_ = l->cr > 0 ? l->cr : 0, hx = iw / 2.0, hy = ih / 2.0, ia = 1.0 / l->bcol[3];
 			if (cr_ > hx) cr_ = hx; if (cr_ > hy) cr_ = hy;
 			int br_ = (int)(l->bcol[0] * ia * 255 + 0.5), bg_ = (int)(l->bcol[1] * ia * 255 + 0.5), bb_ = (int)(l->bcol[2] * ia * 255 + 0.5);
