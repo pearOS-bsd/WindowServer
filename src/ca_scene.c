@@ -63,6 +63,7 @@ typedef struct {
 	uint32_t hostctx;	/* a CALayerHost ('H'): the render context whose root layer it shows (the status items that ControlCenter hosts, the wallpaper) */
 	int under_glass;	/* a vibrantColorMatrix layer drawn before the glass of its shape: the glass applies it to its backdrop, the painter leaves it out */	/* the layer's vibrantColorMatrix filter (inputColorMatrix, 4 x 5 row-major): what AppKit's glass without the SDF renderer uses (NSGlassEffectView on pearOS) */
 	uint32_t ctx;		/* the render context whose commit made the layer: it goes with it (ca_scene_context_release) */
+	int plusl;	/* the layer's compositingFilter is plusL (atom 564, plus-lighter: AppKit's bezels of the toolbar and the buttons): its pixels ADD to what is below */
 	uint64_t portal_src; int portal_hidden, subgp;	/* a CAPortalLayer (cls 'P'): the render id of its source layer; portal_hidden: this layer is the source of a portal (hidesSourceLayer) */
 } layer_t;
 typedef struct { uint64_t id; img_t im; uint32_t ctx; } imgent_t;	/* ctx: the render context whose commit sent the image (it goes with it) */
@@ -420,9 +421,10 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 	case 0x3e: { uint32_t n = u32(r); const uint8_t *vp = raw(r, 8ULL * n); if (ct && vp && n >= 4) { memcpy(ct->vec, vp, 32); ct->nvec = 4; } break; }		/* CA::Render::Vector: u32 count, then count doubles */
 	case 0x34: { uint32_t fl = u32(r); if ((fl & 3) == 0) { uint64_t n = u64(r); if (n != 0xffffffffULL && n != ~0ULL) { const uint8_t *ip = raw(r, n); if (ct && ip) { ct->inl = ip; ct->inl_n = (size_t)n; } } else if (ct) ct->attached = 1; } else { uint64_t a0 = u64(r), a1 = u64(r); if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: object 0x34 flags %#x: %llx %llx\n", fl, (unsigned long long)a0, (unsigned long long)a1); if (ct) ct->attached = 2; } break; }
 	case 0x12: {		/* CA::Render::Filter::decode: flags; bit 8: the name atom alone; else a kind (0: a CF object), the name atom, an object and the array of its inputs (KeyValue 0x1d: atom, value) */
-		uint32_t fl = u32(r); if ((fl >> 8) & 1) { int nm = read_atom(r); if (nm == 283 && g_flayer) { layer_t *lg = get(g_flayer); if (lg && !lg->gp) { lg->gp = calloc(100, sizeof *lg->gp); lg->gset = calloc(100, 1); } } break; }	/* the name alone: a glassBackground with QuartzCore's defaults */
+		uint32_t fl = u32(r); if ((fl >> 8) & 1) { int nm = read_atom(r); if (nm == 564 && g_flayer) { layer_t *lp = get(g_flayer); if (lp) lp->plusl = 1; } if (nm == 283 && g_flayer) { layer_t *lg = get(g_flayer); if (lg && !lg->gp) { lg->gp = calloc(100, sizeof *lg->gp); lg->gset = calloc(100, 1); } } break; }	/* the name alone: a glassBackground with QuartzCore's defaults */
 		{ uint8_t kind = u8(r); if (kind == 0) { skip_cf(r, 0); break; } if (kind != 1) { r->err = 1; break; } }
 		int name = read_atom(r); skip_obj(r, depth + 1, NULL);
+		if (name == 564 && g_flayer) { layer_t *lp = get(g_flayer); if (lp) lp->plusl = 1; }
 		if (name == 283 && g_flayer) { layer_t *lg = get(g_flayer); if (lg && !lg->gp) { lg->gp = calloc(100, sizeof *lg->gp); lg->gset = calloc(100, 1); } }	/* a glassBackground filter with no inputs set (the Dock's bar) is QuartzCore's defaults: still a glass with parameters (none set) */
 		float m[20]; int have = 0;
 		if (u8(r)) {
@@ -845,13 +847,14 @@ static float half(uint16_t h)
 	else o = (s << 31) | ((e + 112) << 23) | (m << 13);
 	float f; memcpy(&f, &o, 4); return f;
 }
-typedef struct { uint8_t *px; int w, h, stride; int clip, cx0, cy0, cx1, cy1; } ca_canvas;	/* clip: the painting is limited to the rectangle cx0, cy0 .. cx1, cy1 (canvas pixels, rows from the top): the masksToBounds layers on the way down the tree */
+typedef struct { uint8_t *px; int w, h, stride; int clip, cx0, cy0, cx1, cy1; int plusl; } ca_canvas;	/* clip: the painting is limited to the rectangle cx0, cy0 .. cx1, cy1 (canvas pixels, rows from the top): the masksToBounds layers on the way down the tree */
 static void blend(ca_canvas *win, int x, int y, int r, int g, int b, int a)
 {
 	if (x < 0 || y < 0 || x >= win->w || y >= win->h || a <= 0) return;
 	if (win->clip && (x < win->cx0 || x >= win->cx1 || y < win->cy0 || y >= win->cy1)) return;
 	uint8_t *p = win->px + (size_t)y * win->stride + x * 4;
 	if (a > 255) a = 255;
+	if (win->plusl) { int v[4] = { p[0] + b * a / 255, p[1] + g * a / 255, p[2] + r * a / 255, p[3] + a }; for (int q = 0; q < 4; q++) p[q] = (uint8_t)(v[q] > 255 ? 255 : v[q]); return; }
 	p[0] = (uint8_t)((p[0] * (255 - a) + b * a) / 255); p[1] = (uint8_t)((p[1] * (255 - a) + g * a) / 255); p[2] = (uint8_t)((p[2] * (255 - a) + r * a) / 255); p[3] = (uint8_t)(a + p[3] * (255 - a) / 255);
 }
 /* premultiplied source over the canvas (premultiplied BGRA): r, g, b, a in 0..1, the colour already multiplied by the alpha; an alpha of 0 with a colour adds it */
@@ -860,7 +863,7 @@ static void blend_pm(ca_canvas *win, int x, int y, double r, double g, double b,
 	if (x < 0 || y < 0 || x >= win->w || y >= win->h) return;
 	if (win->clip && (x < win->cx0 || x >= win->cx1 || y < win->cy0 || y >= win->cy1)) return;
 	uint8_t *p = win->px + (size_t)y * win->stride + x * 4;
-	double k = 1.0 - a, v[4] = { p[0] * k + b * 255, p[1] * k + g * 255, p[2] * k + r * 255, p[3] * k + a * 255 };
+	double k = win->plusl ? 1.0 : 1.0 - a, v[4] = { p[0] * k + b * 255, p[1] * k + g * 255, p[2] * k + r * 255, p[3] * k + a * 255 };
 	for (int q = 0; q < 4; q++) p[q] = (uint8_t)(v[q] > 255 ? 255 : v[q] < 0 ? 0 : v[q] + 0.5);
 }
 /* the geometry of a layer as CoreAnimation has it (CA::Render::Layer::compute_frame_offset, decompiled): position (dd[0], dd[1]), bounds origin (dd[2], dd[3]), bounds size (dd[4], dd[5]); the anchor point is (0, 0) when bit 0
@@ -1080,6 +1083,7 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 	if (pflip && depth > 0) fy = flipped_y(ph, fy, pby, l->h);
 	double x = depth == 0 ? 0 : ox + fx - pbx, y = depth == 0 ? 0 : oy + fy - (pflip ? 0 : pby), o = (l->unk[0] & 0xff) / 255.0, a = l->any_col ? l->col[3] : 0.0;	/* measured against the layer tree of the same window on the Mac (SwiftUI/tests/hello, TREE lines): the opacity is the byte at pod + 0x14 (0xff = 1.0; 0x1a = the CAChameleonLayer's 0.1), the colour floats are the background colour PREMULTIPLIED (white at alpha 0.098 is 0.098 0.098 0.098 0.098) and the fifth float is not the opacity (it is 0 for translucent fills, 1 for opaque ones) */
 	double op2 = op * (o > 0 ? (o > 1 ? 1 : o) : 0);
+	int saved_pl = win->plusl; if (l->plusl) win->plusl = 1;
 	int saved_clip = win->clip, scx0 = win->cx0, scy0 = win->cy0, scx1 = win->cx1, scy1 = win->cy1;
 	if ((l->unk[2] & CA_MASKS_TO_BOUNDS) && depth > 0 && l->w > 0 && l->h > 0) {		/* masksToBounds: what this layer and its sublayers draw is cut at its bounds (a scroll view's clip view: the rows scrolled out of view) */
 		int x0 = (int)floor(x), y0 = (int)floor(H - (y + l->h)), x1 = (int)ceil(x + l->w), y1 = (int)ceil(H - y);
@@ -1204,14 +1208,14 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 			S = scenes[k]; if (getenv("CA_HOST_DEBUG")) { layer_t *hr = find(S->roots[j].id); if (hr) fprintf(stderr, "ca_scene: host %u at %g,%g (layer %gx%g, canvas %dx%d): root %gx%g dd %g %g %g %g unk2 %#x nsubs %d\n", hc, x, y, l->w, l->h, win->w, win->h, hr->w, hr->h, hr->dd[0], hr->dd[1], hr->dd[2], hr->dd[3], hr->unk[2], hr->nsubs); for (int q = 0; q < hr->nsubs && q < 2; q++) { layer_t *hc2 = find(hr->subs[q]); if (hc2) fprintf(stderr, "ca_scene:   sub %gx%g dd %g %g %g %g unk %#x %#x %#x %#x nsubs %d\n", hc2->w, hc2->h, hc2->dd[0], hc2->dd[1], hc2->dd[2], hc2->dd[3], hc2->unk[0], hc2->unk[1], hc2->unk[2], hc2->unk[3], hc2->nsubs); } } paint_layer_f(win, S->roots[j].id, x, y, 0, 0, op2, depth + 1, 0, 0); S = sv;
 		}
 		l = find(id);
-		if (!l) { win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1; return; }
+		if (!l) { win->plusl = saved_pl; win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1; return; }
 	}
 	for (int i = 0; i < l->nsubs; i++) paint_layer_f(win, l->subs[i], x, y, l->dd[2], l->dd[3], op2 > 0 ? op2 : (defer_strict ? 0 : op), depth + 1, (depth > 0 && pflip) != ((l->unk[2] & CA_FLIPPED) != 0), l->h);	/* the flip accumulates down the tree (each geometryFlipped toggles its sublayers' coordinate system relative to its parent's): the clip view and the document view of a scroll view have none of their own but sit in the flipped scroll view */
 	if (depth == 0) {		/* the portal sources of this tree (a source drawn here may name another: the loop runs until the queue is empty) */
 		for (int k = defer_base; k < defer_n; k++) { defer_t d = defer_q[k]; defer_now = d.id; defer_strict = 1; paint_layer_f(win, d.id, d.ox, d.oy, d.pbx, d.pby, d.op, d.depth, d.pflip, d.ph); defer_strict = 0; }	/* strict: a layer with opacity 0 hides its sublayers (the scroll pockets' PocketMask is a black shape that is invisible this way; the painter's usual rule hands the parent's opacity on) */
 		defer_now = 0; defer_n = defer_base;
 	}
-	win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1;
+	win->plusl = saved_pl; win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1;
 }
 static void paint_scene(ca_canvas *win)
 {
