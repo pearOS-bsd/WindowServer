@@ -59,7 +59,7 @@ typedef struct {
 	float (*gp)[4]; unsigned char *gset;
 	float gblur;	/* the inputRadius of the layer's gaussianBlur filter (atom 280, key 400), 0 none */	/* the layer's glassBackground filter (a CABackdropLayer of Liquid Glass): key 0x14d + i -> up to 4 numbers (malloc'd) */
 	int vcm; float vcmM[20];
-	double anc[2]; int has_anc;	/* the anchor point of a layer with an extension block (ext + 0xc0: two doubles, the second 16-byte record; CA::Render::Layer::compute_frame_offset and set_anchor_point, disassembled) */
+	double anc[2]; int has_anc, geo_seen;	/* the anchor point of a layer with an extension block (ext + 0xc0: two doubles, the second 16-byte record; CA::Render::Layer::compute_frame_offset and set_anchor_point, disassembled) */
 	uint32_t hostctx;	/* a CALayerHost ('H'): the render context whose root layer it shows (the status items that ControlCenter hosts, the wallpaper) */
 	int under_glass;	/* a vibrantColorMatrix layer drawn before the glass of its shape: the glass applies it to its backdrop, the painter leaves it out */	/* the layer's vibrantColorMatrix filter (inputColorMatrix, 4 x 5 row-major): what AppKit's glass without the SDF renderer uses (NSGlassEffectView on pearOS) */
 	uint32_t ctx;		/* the render context whose commit made the layer: it goes with it (ca_scene_context_release) */
@@ -616,6 +616,7 @@ static void do_layer(rd *r, int depth, uint64_t id)
 			}
 		}
 	}
+	double anc_new[2] = { 0.5, 0.5 }; int anc_in = 0;	/* the anchor of this record's extension block: applied at the end, by the group mask of the record */
 	uint64_t g_saved = g_flayer; g_flayer = id;
 	{
 	uint8_t ext = u8(r);
@@ -631,7 +632,7 @@ static void do_layer(rd *r, int depth, uint64_t id)
 		skip_arr(r, depth, NULL, NULL);
 		skip_obj(r, depth + 1, NULL); skip_obj(r, depth + 1, NULL);
 		skip_arr(r, depth, NULL, NULL);
-		{ const uint8_t *ra = raw(r, 16), *rb = raw(r, 16); if (ra && rb && id && !r->err) { layer_t *lr = get(id); if (lr) { memcpy(lr->rectA, ra, 16); memcpy(lr->rectB, rb, 16); lr->has_rects = 1; memcpy(lr->anc, rb, 16); lr->has_anc = lr->anc[0] == lr->anc[0] && lr->anc[1] == lr->anc[1]; if (getenv("CA_DEBUG_ANC")) { double a4[4]; memcpy(a4, ra, 16); fprintf(stderr, "ca_scene: ext rects of layer %llx: A %g %g B %g %g\n", (unsigned long long)id, a4[0], a4[1], lr->anc[0], lr->anc[1]); } } } }
+		{ const uint8_t *ra = raw(r, 16), *rb = raw(r, 16); if (ra && rb && id && !r->err) { layer_t *lr = get(id); if (lr) { memcpy(lr->rectA, ra, 16); memcpy(lr->rectB, rb, 16); lr->has_rects = 1; memcpy(anc_new, rb, 16); anc_in = anc_new[0] == anc_new[0] && anc_new[1] == anc_new[1]; if (getenv("CA_DEBUG_ANC")) { double a4[4]; memcpy(a4, ra, 16); fprintf(stderr, "ca_scene: ext rects of layer %llx: A %g %g B %g %g\n", (unsigned long long)id, a4[0], a4[1], anc_new[0], anc_new[1]); } } } }
 		{ uint64_t e0 = u64(r), e1 = u64(r); const uint8_t *e2 = raw(r, 0x14); if (getenv("CA_DEBUG_EXT") && e2) { double d0, d1; float f[5]; memcpy(&d0, &e0, 8); memcpy(&d1, &e1, 8); memcpy(f, e2, 20); fprintf(stderr, "ca_scene: ext tail of layer %llx: %g %g | %g %g %g %g %g\n", (unsigned long long)id, d0, d1, f[0], f[1], f[2], f[3], f[4]); } }
 		const uint8_t *sof = raw(r, 8);
 		uint32_t srb = u32(r); if (id && !r->err && sof) { layer_t *ls = get(id); if (ls) { memcpy(ls->shoff, sof, 8); memcpy(&ls->shrad, &srb, 4); ls->has_sh = 1; } }	/* shadowOffset (two floats) and shadowRadius, measured: 4 6 / 8 for .shadow(radius: 8, x: 4, y: 6); the shadow opacity is the byte at pod + 0x15 (0xff = 1.0) */
@@ -643,6 +644,14 @@ static void do_layer(rd *r, int depth, uint64_t id)
 	}
 	}
 	g_flayer = g_saved;
+	{	/* The anchor point is part of the geometry group of a record (bit 4 of the u32 after the object; CA::Render::Layer::copy_properties, disassembled, QuartzCore 26.7.2: the group copies the bounds, the flags
+		 * of the layer and the anchor of the extension block, and when the new record has no extension block it sets the old one's anchor from the bit 0x01000000 of the flag word, 0 or 0.5).  A record of
+		 * another group that has an extension block (a border, a shadow, a corner radius changed) carries the anchor the client's temporary layer was made with, not the layer's: taking it moved the layer
+		 * (a border on the panel layer of Spotlight shifted the window by its margin).  A layer's first record is taken whole. */
+		uint32_t mask = 0xffffffffu; if (!r->err && depth == 0 && r->p + 4 <= r->n) memcpy(&mask, r->b + r->p, 4);
+		layer_t *la = id && !r->err ? find(id) : NULL;
+		if (la && ((mask & 0x10) || !la->geo_seen)) { if (mask & 0x10) la->geo_seen = 1; if (anc_in) { memcpy(la->anc, anc_new, 16); la->has_anc = 1; } else if (mask & 0x10) la->has_anc = 0; }
+	}
 }
 
 int ca_resynced(void) { int n = 0; for (int i = 0; i < nscenes; i++) n += scenes[i]->nskipped; return n; }
