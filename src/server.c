@@ -1062,15 +1062,18 @@ static void draw_cursor(ws_server *s, ws_surface *scr)
 }
 
 /* The luminance (0 dark .. 1 light) of the two outermost rows and columns of a window's pixels (premultiplied BGRA), sampled: what the "ContentAware" rim of a window's shadow (com.apple.WindowShadowContentAwareActive, set by AppKit) looks at.  Measured on the Mac (FINDER-GLASS.md, window chrome): the 1 px ring just outside a window is 94 % black around a dark window (edge luminance 0.16) and 19 % around a light one (0.99); the inner white rim is 0.2 to 0.3 in both. */
-static float edge_luma(const ws_surface *sf)
+static float edge_luma(const ws_surface *sf, const ws_surface *under)
 {
+	/* a glass window keeps what lies below its first glass in 'under' (same size): the edge of the window is often only there */
+#define EL_PIX(q0, qs) { const uint8_t *q = (q0); if (q[3] < 200 && under && under->px && under->w == sf->w && under->h == sf->h) q = under->px + ((q0) - sf->px) / (ptrdiff_t)sf->stride * under->stride + (((q0) - sf->px) % (ptrdiff_t)sf->stride); if (q[3] < 200) continue; sum += (0.0722 * q[0] + 0.7152 * q[1] + 0.2126 * q[2]) / q[3]; n++; }
 	if (!sf || !sf->px || sf->w < 8 || sf->h < 8) return -1.0f;
 	double sum = 0; int n = 0;
 	for (int d = 0; d < 2; d++) {
-		for (int x = 16; x < sf->w - 16; x += 7) for (int side = 0; side < 2; side++) { const uint8_t *q = sf->px + (size_t)(side ? sf->h - 1 - d : d) * sf->stride + (size_t)x * 4; if (q[3] < 200) continue; sum += (0.0722 * q[0] + 0.7152 * q[1] + 0.2126 * q[2]) / q[3]; n++; }
-		for (int y = 16; y < sf->h - 16; y += 7) for (int side = 0; side < 2; side++) { const uint8_t *q = sf->px + (size_t)y * sf->stride + (size_t)(side ? sf->w - 1 - d : d) * 4; if (q[3] < 200) continue; sum += (0.0722 * q[0] + 0.7152 * q[1] + 0.2126 * q[2]) / q[3]; n++; }
+		for (int x = 16; x < sf->w - 16; x += 7) for (int side = 0; side < 2; side++) EL_PIX(sf->px + (size_t)(side ? sf->h - 1 - d : d) * sf->stride + (size_t)x * 4, 0)
+		for (int y = 16; y < sf->h - 16; y += 7) for (int side = 0; side < 2; side++) EL_PIX(sf->px + (size_t)y * sf->stride + (size_t)(side ? sf->w - 1 - d : d) * 4, 0)
 	}
 	return n ? (float)(sum / n) : -1.0f;
+#undef EL_PIX
 }
 
 static void ensure_shadow(ws_server *s, window *w, int active)
@@ -1089,7 +1092,7 @@ static void ensure_shadow(ws_server *s, window *w, int active)
 		if (o[4] >= 0) p.inner_rim_density = o[4];
 		{		/* content aware: the ring follows the window's edge luminance (see edge_luma), quantised so that the cached shadow is rebuilt only when it changes by a step */
 			const ws_surface *px = (w->content && w->committed) ? (w->front ? w->front : w->content) : w->backing;
-			float L = edge_luma(px);
+			float L = edge_luma(px, w->has_under ? w->under : NULL);
 			if (L >= 0) {
 				lkey = 1 + (int)(L * 6.0f + 0.5f); L = (lkey - 1) / 6.0f;
 				float rr = p.rim_density / 0.6f * (1.08f - 0.9f * L);
