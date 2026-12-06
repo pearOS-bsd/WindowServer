@@ -670,8 +670,9 @@ static void do_layer(rd *r, int depth, uint64_t id)
 	}
 	}
 	g_flayer = g_saved;
+	uint32_t mask;
 	{	/* the record's block goes in last: the u32 after the object (the extension block is behind us) is its group mask; a record that did not decode to its end has no readable mask: with geometry it is a whole record */
-		uint32_t mask = d[4] > 0 && d[5] > 0 ? 0xffffffffu : 0x1u;
+		mask = d[4] > 0 && d[5] > 0 ? 0xffffffffu : 0x1u;
 		if (!r->err && depth == 0 && r->p + 4 <= r->n) memcpy(&mask, r->b + r->p, 4);
 		apply_pod(l, pod, d, col, mask);
 	}
