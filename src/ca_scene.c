@@ -64,6 +64,7 @@ typedef struct {
 	int under_glass;	/* a vibrantColorMatrix layer drawn before the glass of its shape: the glass applies it to its backdrop, the painter leaves it out */	/* the layer's vibrantColorMatrix filter (inputColorMatrix, 4 x 5 row-major): what AppKit's glass without the SDF renderer uses (NSGlassEffectView on pearOS) */
 	uint32_t ctx;		/* the render context whose commit made the layer: it goes with it (ca_scene_context_release) */
 	int plusl;	/* the layer's compositingFilter is plusL (atom 564, plus-lighter: AppKit's bezels of the toolbar and the buttons): its pixels ADD to what is below */
+	int rec;	/* a record of the layer was stored: later records are merged by their group mask (apply_pod) */
 	uint64_t portal_src; uint32_t portal_fl; uint64_t portal_flush; int portal_hidden, portal_defer, subgp;	/* a CAPortalLayer (cls 'P'): the render id of its source layer; portal_hidden: this layer is the source of a portal (hidesSourceLayer) */
 } layer_t;
 typedef struct { uint64_t id; img_t im; uint32_t ctx; } imgent_t;	/* ctx: the render context whose commit sent the image (it goes with it) */
@@ -530,6 +531,36 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 	default: r->err = 1;
 	}
 }
+/* A record of a layer that the context has already got is a delta: the u32 after the object is the mask of the property groups the record carries (CA::Render::Context::set_object(id, gen, object, mask) makes
+ * the new Layer, then CA::Render::Layer::copy_properties(new, old, mask) takes every group whose bit is CLEAR from the old layer; both disassembled, QuartzCore 26.7.2).  The groups of the 0x58 byte block (pod):
+ *   bit 3  (0x8)     opacity (byte 0x14), hidden (bit 0x400 of the word at 0x1c), position (doubles 0, 1)
+ *   bit 4  (0x10)    the byte at 0x16, masksToBounds / geometryFlipped / bits 0x2d 0x2e 0x2f 0x33 of the word at 0x1c, the zero anchor flag (0x01000000 of the word at 0x20), bounds (doubles 2 .. 5)
+ *   bit 2  (0x4)     the mask layer flag (0x200 of the word at 0x1c)
+ *   bit 15 (0x8000)  the background colour (5 floats), the byte at 0x17, the rest of the flag words
+ *   bit 13 (0x2000)  the shadow opacity (byte 0x15), the shadow flags (0xff00 of the word at 0x20)
+ * The other groups (contents 0x1, sublayers 0x2, transforms, filters, ...) are not in the block.  Bits that no group owns come from the record.  A contents-only record (an implicit animation of "contents": ControlCenter's
+ * clock) has mask 1: nothing of the block is taken from it. */
+static void apply_pod(layer_t *l, const uint8_t *pod, const double *d, const float *col, uint32_t mask)
+{
+	uint32_t nu[5]; memcpy(nu, pod + 0x14, 20);
+	if (!l->rec) {		/* the first record of the layer: all of it */
+		l->rec = 1;
+		l->px_ = d[0]; l->py_ = d[1]; l->w = d[4]; l->h = d[5]; memcpy(l->dd, d, 6 * sizeof *d); memcpy(l->unk, nu, 20);
+		memcpy(l->col, col, 5 * sizeof *col);
+		l->any_col = col[0] != 0 || col[1] != 0 || col[2] != 0 || col[3] != 0 || col[4] != 0;
+		return;
+	}
+	uint32_t old[5] = { 0, 0, 0, 0, 0 };		/* the bits of the block that stay as they are: the groups whose bit is clear */
+	if (!(mask & 0x8)) { old[0] |= 0x000000ff; old[2] |= 0x400; }
+	if (!(mask & 0x10)) { old[0] |= 0x00ff0000; old[2] |= 0x100 | 0x800 | 0x2000 | 0x4000 | 0x8000 | 0x80000; old[3] |= 0x01000000; }
+	if (!(mask & 0x4)) old[2] |= 0x200;
+	if (!(mask & 0x8000)) { old[0] |= 0xff000000; old[1] |= 0x7fffffff; old[2] |= 0xf | 0x1000 | 0x70000; old[3] |= 0xfe000000 | 0xff | 0xff0000; }
+	if (!(mask & 0x2000)) { old[0] |= 0xff00; old[3] |= 0xff00; }
+	for (int k = 0; k < 5; k++) l->unk[k] = (nu[k] & ~old[k]) | (l->unk[k] & old[k]);
+	if (mask & 0x8) { l->px_ = d[0]; l->py_ = d[1]; l->dd[0] = d[0]; l->dd[1] = d[1]; }
+	if (mask & 0x10) { l->w = d[4]; l->h = d[5]; memcpy(l->dd + 2, d + 2, 4 * sizeof *d); }
+	if (mask & 0x8000) { memcpy(l->col, col, 5 * sizeof *col); l->any_col = col[0] != 0 || col[1] != 0 || col[2] != 0 || col[3] != 0 || col[4] != 0; }
+}
 static void do_layer(rd *r, int depth, uint64_t id)
 {
 	u32(r);
@@ -548,17 +579,6 @@ static void do_layer(rd *r, int depth, uint64_t id)
 	if (!l) return;
 	double d[6]; memcpy(d, pod + 0x28, sizeof d);
 	float col[5]; memcpy(col, pod, sizeof col);
-	if (d[4] > 0 && d[5] > 0) {		/* a record with geometry; a later record that only changes the contents (an implicit animation of "contents": ControlCenter updating its clock) carries a zero block and must not reset the layer */
-		l->px_ = d[0]; l->py_ = d[1]; l->w = d[4]; l->h = d[5]; memcpy(l->dd, d, sizeof d); memcpy(l->unk, pod + 0x14, 20);
-		memcpy(l->col, col, sizeof col);
-		l->any_col = col[0] != 0 || col[1] != 0 || col[2] != 0 || col[3] != 0 || col[4] != 0;
-	}
-	else {	/* a record without geometry changes some properties only: bit 0x80000 of word 8 of the block says whether the layer has a background colour (on every record seen: set exactly when the
-		 * colour is not zero).  The Dock sets backgroundColor = nil when an icon arrives: without this its placeholder tile stayed under every icon */
-		uint32_t w8; memcpy(&w8, pod + 0x20, 4);
-		if (!(w8 & 0x80000)) { memset(l->col, 0, sizeof l->col); l->any_col = 0; }
-		else if (col[0] != 0 || col[1] != 0 || col[2] != 0 || col[3] != 0) { memcpy(l->col, col, sizeof col); l->any_col = 1; }
-	}
 	if (hassubs) { l->nsubs = ns; memcpy(l->subs, subs, sizeof(uint64_t) * ns); }
 	if (ct.kind) {
 		if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: layer %llx contents: kind %d image %llx attached %d %dx%d bpp %d stride %d (ool %d taken %d of %d)\n", (unsigned long long)id, ct.kind, (unsigned long long)ct.imgid, ct.attached, ct.w, ct.h, ct.bpp, ct.stride, cur_ool_msg, ool_taken, n_ool);
@@ -644,11 +664,15 @@ static void do_layer(rd *r, int depth, uint64_t id)
 	}
 	}
 	g_flayer = g_saved;
+	{	/* the record's block goes in last: the u32 after the object (the extension block is behind us) is its group mask; a record that did not decode to its end has no readable mask: with geometry it is a whole record */
+		uint32_t mask = d[4] > 0 && d[5] > 0 ? 0xffffffffu : 0x1u;
+		if (!r->err && depth == 0 && r->p + 4 <= r->n) memcpy(&mask, r->b + r->p, 4);
+		apply_pod(l, pod, d, col, mask);
+	}
 	{	/* The anchor point is part of the geometry group of a record (bit 4 of the u32 after the object; CA::Render::Layer::copy_properties, disassembled, QuartzCore 26.7.2: the group copies the bounds, the flags
 		 * of the layer and the anchor of the extension block, and when the new record has no extension block it sets the old one's anchor from the bit 0x01000000 of the flag word, 0 or 0.5).  A record of
 		 * another group that has an extension block (a border, a shadow, a corner radius changed) carries the anchor the client's temporary layer was made with, not the layer's: taking it moved the layer
 		 * (a border on the panel layer of Spotlight shifted the window by its margin).  A layer's first record is taken whole. */
-		uint32_t mask = 0xffffffffu; if (!r->err && depth == 0 && r->p + 4 <= r->n) memcpy(&mask, r->b + r->p, 4);
 		layer_t *la = id && !r->err ? find(id) : NULL;
 		if (la && ((mask & 0x10) || !la->geo_seen)) { if (mask & 0x10) la->geo_seen = 1; if (anc_in) { memcpy(la->anc, anc_new, 16); la->has_anc = 1; } else if (mask & 0x10) la->has_anc = 0; }
 	}
@@ -1237,7 +1261,7 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 		l = find(id);
 		if (!l) { win->plusl = saved_pl; win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1; return; }
 	}
-	for (int i = 0; i < l->nsubs; i++) paint_layer_f(win, l->subs[i], x, y, l->dd[2], l->dd[3], op2 > 0 ? op2 : (defer_strict ? 0 : op), depth + 1, (depth > 0 && pflip) != ((l->unk[2] & CA_FLIPPED) != 0), l->h);	/* the flip accumulates down the tree (each geometryFlipped toggles its sublayers' coordinate system relative to its parent's): the clip view and the document view of a scroll view have none of their own but sit in the flipped scroll view */
+	for (int i = 0; i < l->nsubs; i++) paint_layer_f(win, l->subs[i], x, y, l->dd[2], l->dd[3], op2, depth + 1, (depth > 0 && pflip) != ((l->unk[2] & CA_FLIPPED) != 0), l->h);	/* the flip accumulates down the tree (each geometryFlipped toggles its sublayers' coordinate system relative to its parent's): the clip view and the document view of a scroll view have none of their own but sit in the flipped scroll view */
 	/* the sources queued for the portal of this glass (the layer that holds the portal and the glass backdrop: SwiftUI's SDFLayer) go on top of it, before the layers that come after it in the tree (the traffic lights, the toolbar) */
 	for (int k = 0; k < defer_n && depth > 0; k++) if (defer_q[k].flush == id && !defer_q[k].done) { defer_q[k].done = 1; paint_deferred(win, defer_q[k]); }
 	if (depth == 0) {		/* the portal sources of this tree that no glass layer took (a source drawn here may name another: the loop runs until the queue is empty) */
