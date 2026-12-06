@@ -1280,13 +1280,27 @@ static void glass_walk(uint64_t id, double ox, double oy, double pbx, double pby
 }
 /* the elements of one CASDFLayer become one shape when there are two or more (LayerNode::prepare_sublayers_if_needed, decompiled: try_inline_sdf_element_layer inlines only a
  * layer with exactly one analytic union element; any other is an SDFElementGroupNode: the elements are drawn into a distance field with sdf_union (smoothness) and the glass reads it) */
+/* Two elements of one CASDFLayer melt only when the smooth union has something to blend: ShaderUtils::sdf_union mixes the two distances where they differ by less than kk <= k, and the
+ * smooth minimum lowers the field by at most k / 4 (at the point equidistant from both), so a gap wider than k / 2 stays a gap.  The toolbar of a Liquid Glass window is one
+ * NSGlassEffectContainerView (smoothness 0, spacing 0) with a capsule per item group: these are separate glass shapes (Apple's shader each, none of the compositor's melted
+ * material), only elements that touch or overlap (or lie within k / 2) are one shape.  Measured on the Finder toolbar: gaps of 8 to 18 points, smoothness 0. */
+static double glass_gap(const ca_glass *a, const ca_glass *b)
+{
+	double gx = fmax(0.0, fmax((double)a->x, (double)b->x) - fmin((double)(a->x + a->w), (double)(b->x + b->w))), gy = fmax(0.0, fmax((double)a->y, (double)b->y) - fmin((double)(a->y + a->h), (double)(b->y + b->h)));
+	return sqrt(gx * gx + gy * gy);
+}
 static int glass_group(ca_glass *out, int n)
 {
-	int m = 0;
+	int m = 0, comp[256]; if (n > 256) n = 256;
+	for (int i = 0; i < n; i++) comp[i] = i;
+	for (int i = 0; i < n; i++) if (out[i].sdf) for (int j = 0; j < i; j++) if (out[j].sdf == out[i].sdf && glass_gap(&out[i], &out[j]) <= (double)out[i].smooth * 0.5) {	/* union-find by relabelling */
+		int cj = comp[j], ci = comp[i]; for (int q = 0; q < n; q++) if (comp[q] == ci) comp[q] = cj; }
+	int rep[256];	/* the output slot of a component (index of the first element in the output), -1 none */
+	for (int i = 0; i < n; i++) rep[i] = -1;
 	for (int i = 0; i < n; i++) {
-		int j, first = -1;
-		if (out[i].sdf) for (j = 0; j < m; j++) if (out[j].sdf == out[i].sdf) { first = j; break; }
-		if (first < 0) { out[m] = out[i]; if (out[m].sdf) { out[m].nel = 1; out[m].el[0][0] = out[i].x; out[m].el[0][1] = out[i].y; out[m].el[0][2] = out[i].w; out[m].el[0][3] = out[i].h; out[m].el[0][4] = out[i].radius; } m++; continue; }
+		int first = -1;
+		if (out[i].sdf && rep[comp[i]] >= 0) first = rep[comp[i]];
+		if (first < 0) { ca_glass cur = out[i]; out[m] = cur; if (out[m].sdf) { out[m].nel = 1; out[m].el[0][0] = cur.x; out[m].el[0][1] = cur.y; out[m].el[0][2] = cur.w; out[m].el[0][3] = cur.h; out[m].el[0][4] = cur.radius; rep[comp[i]] = m; } m++; continue; }
 		ca_glass *g = &out[first];
 		if (g->nel < 8) { int *e = g->el[g->nel++]; e[0] = out[i].x; e[1] = out[i].y; e[2] = out[i].w; e[3] = out[i].h; e[4] = out[i].radius; }
 		int x1 = g->x + g->w > out[i].x + out[i].w ? g->x + g->w : out[i].x + out[i].w, y1 = g->y + g->h > out[i].y + out[i].h ? g->y + g->h : out[i].y + out[i].h;
