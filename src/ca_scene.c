@@ -460,7 +460,9 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 				} else skip_obj(r, depth + 1, NULL);
 			}
 		}
-		if (!r->err && name == 741 && have && g_flayer) { layer_t *lf = get(g_flayer); if (lf) { lf->vcm = 1; memcpy(lf->vcmM, m, sizeof m); }
+		if (!r->err && have && g_flayer && access("/tmp/ca-debug-filters", F_OK) == 0) { FILE *df = fopen("/tmp/ca-filters.log", "a"); if (df) { fprintf(df, "filter atom %d of layer %llx matrix:", name, (unsigned long long)g_flayer); for (int q = 0; q < 20; q++) fprintf(df, " %.4g", m[q]); fprintf(df, "\n"); fclose(df); } }	/* a debugging aid (touch /tmp/ca-debug-filters): which filters carry an inputColorMatrix */
+		/* 742 is vibrantColorMatrixSourceOver (the next atom after vibrantColorMatrix, 741, in QuartzCore's alphabetical table: a guess, /tmp/ca-debug-filters tells): the compositingFilter of the unemphasized selection of a source list (NSTableRowSidebarSelectionView: an opaque black layer, the matrix makes the light grey pill of the Mac) */
+		if (!r->err && (name == 741 || name == 742) && have && g_flayer) { layer_t *lf = get(g_flayer); if (lf) { lf->vcm = 1; memcpy(lf->vcmM, m, sizeof m); }
 			if (getenv("CA_DEBUG_VCM")) { fprintf(stderr, "ca_scene: vibrantColorMatrix of %llx:", (unsigned long long)g_flayer); for (int q = 0; q < 20; q++) fprintf(stderr, " %.4g", m[q]); fprintf(stderr, "\n"); } }
 		if (getenv("CA_DEBUG_EXT")) fprintf(stderr, "ca_scene: filter atom %d of layer %llx%s\n", name, (unsigned long long)g_flayer, have ? " (colour matrix)" : "");
 		break; }
