@@ -1169,8 +1169,8 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 				int al = (int)(so * ax * ay * 255); if (al > 0) blend(win, bx + i, by + j, 0, 0, 0, al);
 			}
 		}
-		if (a <= 0 && l->any_col && !l->vcm && !l->plusl && o > 0.04 && o < 0.11 && l->col[0] + l->col[1] + l->col[2] > 0.3 && iw > 0 && ih > 0) {
-			/* CAChameleonLayer ("desktop tint" of the window material: opacity 0.1, 0.05 in the sidebar; colour with alpha 0 = premultiplied, i.e. it ADDS light).  The render server tints it with the desktop picture; the Mac's
+		if (a <= 0 && !l->any_col && !l->vcm && !l->plusl && !l->img && !l->cls && l->nsubs <= 0 && o > 0.04 && o < 0.11 && iw >= 100 && ih >= 40) {
+			/* CAChameleonLayer ("desktop tint" of the window material: opacity 0.1, 0.05 in the sidebar and toolbar).  Its colour has alpha 0, so the premultiplied record is all zero: it is recognised as a large leaf with an opacity of 0.05..0.1 and neither colour nor contents.  The render server tints it with the desktop picture; the Mac's
 			 * result is a neutral lift: the Dark window fill 30 shows as (42, 41, 42) everywhere (content, toolbar, status strip, list stripes 40 -> 52), the picture's mean level 0.47 at opacity 0.1 (pixel pass, Mac VM 26.7.2). */
 			double t = 0.47 * op2;
 			for (int j = 0; j < ih; j++) for (int i = 0; i < iw; i++) blend_pm(win, bx + i, by + j, t, t, t, 0);
