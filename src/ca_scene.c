@@ -1293,11 +1293,12 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 			}
 		}
 		if (l->cls == 'C') cham_seen = 1;
-		if (l->cls == 'C' && cham_have) {	/* CAChameleonLayer ('desktop tint' of NSVisualEffectView's materials): CA::OGL::render_subclass(ChameleonLayer) draws a solid background of the render context's chameleon colour (CARenderContextSetChameleonColor: the window server's tint of the desktop picture behind the window) at the layer's opacity, and nothing while the context has none.  Measured on the Mac (Dark, fill 0.1176 + tint at opacity 0.1 over the clouds picture): window background 42 / 41 / 42 = 30 + 0.1 * (the picture's mean 151 / 150 / 154 - 30) */
+		int cham_pic = l->cls == 'C' && access("/tmp/ca-cham-picture", F_OK) == 0;
+		if (cham_pic && cham_have) {	/* the colour of the desktop picture itself (glass/glassfit; a debugging aid: touch /tmp/ca-cham-picture): on the VM the picture's mean gives Dark 40 / 40 / 41, the Mac 42 / 41 / 42, pixel's neutral level below 42 / 42 / 42.  CAChameleonLayer ('desktop tint' of NSVisualEffectView's materials): CA::OGL::render_subclass(ChameleonLayer) draws a solid background of the render context's chameleon colour (CARenderContextSetChameleonColor: the window server's tint of the desktop picture behind the window) at the layer's opacity, and nothing while the context has none.  Measured on the Mac (Dark, fill 0.1176 + tint at opacity 0.1 over the clouds picture): window background 42 / 41 / 42 = 30 + 0.1 * (the picture's mean 151 / 150 / 154 - 30) */
 			int fr = (int)(cham_rgb[0] * 255 + 0.5), fg = (int)(cham_rgb[1] * 255 + 0.5), fb = (int)(cham_rgb[2] * 255 + 0.5), fa = (int)(op2 * 255 + 0.5);
 			for (int j = 0; j < ih; j++) for (int i = 0; i < iw; i++) blend(win, bx + i, by + j, fr, fg, fb, fa);
 		}
-		else if (a <= 0 && !l->any_col && !l->vcm && !l->plusl && !l->img && !l->cls && l->nsubs <= 0 && o > 0.04 && o < 0.11 && iw >= 100 && ih >= 40) {
+		else if ((l->cls == 'C' && !cham_pic) || (a <= 0 && !l->any_col && !l->vcm && !l->plusl && !l->img && !l->cls && l->nsubs <= 0 && o > 0.04 && o < 0.11 && iw >= 100 && ih >= 40)) {	/* the default: pixel's neutral lift, for a decoded chameleon layer and for one recognised by its shape */
 			/* CAChameleonLayer ("desktop tint" of the window material: opacity 0.1, 0.05 in the sidebar and toolbar).  Its colour has alpha 0, so the premultiplied record is all zero: it is recognised as a large leaf with an opacity of 0.05..0.1 and neither colour nor contents.  The render server tints it with the desktop picture; the Mac's
 			 * result is a neutral lift: the Dark window fill 30 shows as (42, 41, 42) everywhere (content, toolbar, status strip, list stripes 40 -> 52), the picture's mean level 0.47 at opacity 0.1 (pixel pass, Mac VM 26.7.2). */
 			double t = 0.47 * op2;

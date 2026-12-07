@@ -28,10 +28,19 @@ static void scene(void)
 int main(void)
 {
 	const uint8_t *p = cv + ((size_t)20 * CW + 20) * 4;
+	unlink("/tmp/ca-cham-picture");
+	/* the default: pixel's neutral lift (0.47 x opacity), whatever the picture is: the Dark window background of the Mac, 42 */
 	src_on = 1; scene();
-	CHECK(abs(p[2] - 42) <= 1 && abs(p[1] - 42) <= 1 && abs(p[0] - 42) <= 1, "tint over the fill: %d %d %d (Mac: 42 41 42)", p[2], p[1], p[0]);
+	CHECK(abs(p[2] - 42) <= 1 && abs(p[1] - 42) <= 1 && abs(p[0] - 42) <= 1, "neutral tint over the fill: %d %d %d (Mac: 42 41 42)", p[2], p[1], p[0]);
 	src_on = 0; scene();
-	CHECK(p[2] == 30 && p[1] == 30 && p[0] == 30, "no chameleon colour: the layer paints nothing: %d %d %d", p[2], p[1], p[0]);
+	CHECK(abs(p[2] - 42) <= 1 && abs(p[1] - 42) <= 1 && abs(p[0] - 42) <= 1, "neutral tint without a picture colour: %d %d %d", p[2], p[1], p[0]);
+	/* the colour of the desktop picture (touch /tmp/ca-cham-picture): the fill 30 + 0.1 x (151 150 154 - 30) = 42 41 42, and nothing while the context has no colour */
+	{ FILE *f = fopen("/tmp/ca-cham-picture", "w"); if (f) fclose(f); }
+	src_on = 1; scene();
+	CHECK(abs(p[2] - 42) <= 1 && abs(p[1] - 41) <= 1 && abs(p[0] - 42) <= 1, "picture tint over the fill: %d %d %d (Mac: 42 41 42)", p[2], p[1], p[0]);
+	src_on = 0; scene();
+	CHECK(p[2] == 30 && p[1] == 30 && p[0] == 30, "picture mode, no chameleon colour: the layer paints nothing: %d %d %d", p[2], p[1], p[0]);
+	unlink("/tmp/ca-cham-picture");
 	ca_reset();
 	if (fail) { printf("%d check(s) failed\n", fail); return 1; }
 	printf("test_chameleon: ok\n");
