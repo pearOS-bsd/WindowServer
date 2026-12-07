@@ -905,9 +905,12 @@ static void draw_mesh(gl_compositor *c, const ws_visit *v, GLuint tex, float uvx
 static void visit(void *ctx, const ws_visit *v)
 {
 	gl_compositor *c = ctx;
-	if (v->blur_radius > 0) blur_backdrop(c, v);
-	sdf_glass(c, v);
-	glass_pass(c, v);
+	/* a window moved by its transform (WindowManager's "click wallpaper to reveal desktop" slides windows with SetWindowTransform): its blur, the content below its glass and its glass travel with the picture.  Drawn
+	 * at the frame they stayed behind as a ghost of the window (white content with the icons, empty glass shapes).  A translation moves them; another transform (a zoom) draws no glass. */
+	int moved = v->has_xf && (v->xf[4] != 0 || v->xf[5] != 0 || fabsf(v->xf[0] - 1) > 0.05f);
+	ws_visit vx = *v; int fx = 1;
+	if (v->has_xf) { if (fabsf(v->xf[0] - 1) < 1e-3f && fabsf(v->xf[3] - 1) < 1e-3f && fabsf(v->xf[1]) < 1e-3f && fabsf(v->xf[2]) < 1e-3f) { vx.frame.x += (int)floorf(v->xf[4] + 0.5f); vx.frame.y += (int)floorf(v->xf[5] + 0.5f); } else fx = 0; }
+	if (fx) { if (vx.blur_radius > 0) blur_backdrop(c, &vx); sdf_glass(c, &vx); glass_pass(c, &vx); }
 	int swap = 1; float uvx = 1, uvy = 1;
 	GLuint tex = window_texture(c, v, &swap, &uvx, &uvy);
 	if (tex && v->alpha > 0.0f) {
@@ -919,7 +922,7 @@ static void visit(void *ctx, const ws_visit *v)
 		glUniform1i(c->u_invert, 0); glUniform1f(c->u_bright, 1.0f);
 		if (v->has_xf) { glUniform4f(c->u_xf, 0, 0, 0, 0); glUniform2f(c->u_xt, 0, 0); }
 	}
-	if (v->shadow && v->alpha > 0.0f) {                                          /* the shadow layer lies above its window: it is cut out of the window shape */
+	if (v->shadow && v->alpha > 0.0f && !moved) {                                          /* a window moved by its transform has no shadow at its frame (the software compositor does the same); the shadow layer lies above its window: it is cut out of the window shape */
 		GLuint st = shadow_texture(c, v);
 		if (st) draw_quad(c, (float)v->shadow_x, (float)v->shadow_y, (float)v->shadow->w, (float)v->shadow->h, st, 1, 1, v->alpha, 0, 0, 1);
 	}
