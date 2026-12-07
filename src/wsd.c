@@ -744,7 +744,7 @@ static int do_simple(conn *c, const uint8_t *buf, size_t len)
 		if (len < 0x34) return reply_simple(c->fd, h, MIG_BAD_ARGUMENTS);
 		uint32_t wid; float fx, fy; memcpy(&wid, buf + 0x20, 4); memcpy(&fx, buf + 0x24, 4); memcpy(&fy, buf + 0x28, 4);
 		if (!holds_rights(c, wid)) return reply_simple(c->fd, h, CGS_ERROR_FAILURE);
-		ws_rect f; int gx = -1, gy = -1; if (!ws_window_frame(srv, wid, &f)) { gx = (int)fx - f.x; gy = (int)fy - f.y; }
+		ws_rect f; int gx = -1, gy = -1; if (!ws_window_frame(srv, wid, &f)) { gx = (int)fx; gy = (int)fy; }		/* the point is the mouse down in the window (419,29 for a click at 600,94 on a window at 180,64: top left origin): the window keeps that point under the pointer; with it taken as a screen point (minus the window's origin) it was always out of the window and the grab was where the pointer was when the message arrived, 7 pixels late */
 		int rc = ws_server_begin_window_drag(srv, wid, gx, gy);
 		if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer: drag of window %u at %g,%g: %s\n", wid, fx, fy, rc ? "refused (button not down)" : "started");
 		return reply_simple(c->fd, h, 0);		/* the answer is not part of the Mac's routine (a message without a reply), but wsbridge reads the answer of every request that has no reply port and drops it (forward(): it blocks in recvmsg until WindowServer answers): without it the front of the client stood still, no wake, no request got through, the Finder's menus and test aids were dead after the first title bar click */
