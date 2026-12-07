@@ -1169,8 +1169,14 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 				int al = (int)(so * ax * ay * 255); if (al > 0) blend(win, bx + i, by + j, 0, 0, 0, al);
 			}
 		}
+		if (a <= 0 && l->any_col && !l->vcm && !l->plusl && o > 0.04 && o < 0.11 && l->col[0] + l->col[1] + l->col[2] > 0.3 && iw > 0 && ih > 0) {
+			/* CAChameleonLayer ("desktop tint" of the window material: opacity 0.1, 0.05 in the sidebar; colour with alpha 0 = premultiplied, i.e. it ADDS light).  The render server tints it with the desktop picture; the Mac's
+			 * result is a neutral lift: the Dark window fill 30 shows as (42, 41, 42) everywhere (content, toolbar, status strip, list stripes 40 -> 52), the picture's mean level 0.47 at opacity 0.1 (pixel pass, Mac VM 26.7.2). */
+			double t = 0.47 * op2;
+			for (int j = 0; j < ih; j++) for (int i = 0; i < iw; i++) blend_pm(win, bx + i, by + j, t, t, t, 0);
+		}
 		if (a > 0) {
-			double cr = l->cr > 0 ? l->cr : 0, hm = (l->w < l->h ? l->w : l->h) / 2.0;	/* cornerRadius: the fill is a rounded rectangle (the radius is at most half the short side) */
+			double cr = isnan(l->cr) ? (l->w < l->h ? l->w : l->h) / 2.0 : l->cr > 0 ? l->cr : 0, hm = (l->w < l->h ? l->w : l->h) / 2.0;	/* cornerRadius: the fill is a rounded rectangle (the radius is at most half the short side; NaN, as the legacy scroller knob has it, is a capsule) */
 			if (cr > hm) cr = hm;
 			for (int j = 0; j < ih; j++) for (int i = 0; i < iw; i++) {
 				double cov = 1.0;
@@ -1192,7 +1198,7 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 		if (l->bw > 0 && access("/tmp/ca-debug-bd", F_OK) == 0) { FILE *df = fopen("/tmp/ca-bd.log", "a"); if (df) { fprintf(df, "layer %llx %gx%g cr %g bw %g bcol %g %g %g %g %g col %g %g %g %g plusd %d plusl %d op %g unk0 %08x\n", (unsigned long long)id, l->w, l->h, l->cr, l->bw, l->bcol[0], l->bcol[1], l->bcol[2], l->bcol[3], l->bcol[4], l->col[0], l->col[1], l->col[2], l->col[3], l->plusd, l->plusl, op2, l->unk[0]); fclose(df); } }
 		if (l->bw > 0 && l->bcol[3] > 0 && l->plusd) {		/* a border composited with plus-darker (the rim of the traffic lights: 13.5 x 13.5 at 0.25, 0.5 wide): at its exact, fractional place; the pixel's share of the band is the overlap of the pixel's extent along the edge normal with the band inside the edge.  The Mac's rim is 0.8 of that area (red button: (253, 50, 55) where the area gives (255, 39, 42)) */
 			double fx0 = x, fy0 = H - (y + l->h); int px0 = (int)floor(fx0), py0 = (int)floor(fy0); double ox = fx0 - px0, oy = fy0 - py0;
-			double hx = l->w / 2.0, hy = l->h / 2.0, cr_ = l->cr > 0 ? l->cr : 0;
+			double hx = l->w / 2.0, hy = l->h / 2.0, cr_ = isnan(l->cr) ? (hx < hy ? hx : hy) : l->cr > 0 ? l->cr : 0;
 			if (cr_ > hx) cr_ = hx; if (cr_ > hy) cr_ = hy;
 			for (int j = 0; j < (int)ceil(oy + l->h); j++) for (int i = 0; i < (int)ceil(ox + l->w); i++) {
 				double qx = fabs(i + 0.5 - ox - hx) - hx + cr_, qy = fabs(j + 0.5 - oy - hy) - hy + cr_, mx = qx > 0 ? qx : 0, my = qy > 0 ? qy : 0;
@@ -1202,7 +1208,7 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 			}
 		}
 		else if (l->bw > 0 && l->bcol[3] > 0) {		/* the border: inside the bounds, along the rounded rectangle (signed distance of the pixel centre to its edge), one pixel of anti-aliasing */
-			double cr_ = l->cr > 0 ? l->cr : 0, hx = iw / 2.0, hy = ih / 2.0, ia = 1.0 / l->bcol[3];
+			double cr_ = isnan(l->cr) ? (iw < ih ? iw : ih) / 2.0 : l->cr > 0 ? l->cr : 0, hx = iw / 2.0, hy = ih / 2.0, ia = 1.0 / l->bcol[3];
 			if (cr_ > hx) cr_ = hx; if (cr_ > hy) cr_ = hy;
 			int br_ = (int)(l->bcol[0] * ia * 255 + 0.5), bg_ = (int)(l->bcol[1] * ia * 255 + 0.5), bb_ = (int)(l->bcol[2] * ia * 255 + 0.5);
 			if (br_ > 255) br_ = 255; if (bg_ > 255) bg_ = 255; if (bb_ > 255) bb_ = 255;
