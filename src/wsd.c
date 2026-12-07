@@ -826,6 +826,9 @@ static int do_simple(conn *c, const uint8_t *buf, size_t len)
 		if (!simple_ok(h, len, sizeof(sls_find_req))) return reply_simple(c->fd, h, MIG_BAD_ARGUMENTS);
 		const sls_find_req *q = (const void *)buf;
 		uint32_t hit = ws_find_window(srv, q->x, q->y);        /* q->wid and the other fields are not understood yet */
+		/* a window of the Core Animation path (the glass Finder: SDK 26) is shown by a render window, owner 0, in front of the client's own window (wswins: 163 over 162).  The Mac's server has no such window and answers with the
+		 * client's: a drag asks here for the window under the pointer (CoreDrag GetDragTarget) and needs one of its own application, else no drop target is found and the drop never happens (e2e s12 in the glass layout) */
+		{ ws_wid b = hit ? sls_render_bound_window(hit) : 0; if (b) hit = b; }
 		sls_find_reply r; memset(&r, 0, sizeof r);
 		{ mach_msg_header_t rh; fill_reply_header(&rh, h, sizeof r, 0); memcpy(&r.h, &rh, sizeof rh); }
 		r.ndr = WS_NDR; r.wid = hit; r.owner = hit ? ws_window_owner(srv, hit) : 0;
