@@ -1140,14 +1140,18 @@ void ws_server_clear_damage(ws_server *s) { for (size_t i = 0; i < s->n; i++) { 
  * sampled every 8th pixel.  Measured on the Mac: the mean of the clouds picture under the Finder window, 151 / 150 / 154, at a layer opacity of 0.1 over the fill 30 gives its window background 42 / 41 / 42. */
 int ws_server_chameleon_color(ws_server *s, float rgb[3])
 {
+	static struct timespec last; static float cache[3]; static int have, valid;		/* the mean is looked at again at most four times a second: the painter asks at every frame for every context with a chameleon layer */
+	struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now);
+	if (valid && (now.tv_sec - last.tv_sec) * 1000 + (now.tv_nsec - last.tv_nsec) / 1000000 < 250) { if (have) memcpy(rgb, cache, sizeof cache); return have; }
+	last = now; valid = 1; have = 0;
 	for (size_t i = s->n; i-- > 0;) {
 		window *w = &s->win[i];
 		if (!WS_DESKTOP_PICTURE_LEVEL(w->level) || !w->on_screen || !w->backing || !w->backing->px || w->backing->w < 16 || w->backing->h < 16) continue;
 		const ws_surface *b = w->backing; double sum[3] = { 0, 0, 0 }; long n = 0;
 		for (int y = 4; y < b->h; y += 8) for (int x = 4; x < b->w; x += 8) { const uint8_t *q = (const uint8_t *)b->px + (size_t)y * b->stride + x * 4; if (q[3] == 0) continue; sum[0] += q[2] * 255.0 / q[3]; sum[1] += q[1] * 255.0 / q[3]; sum[2] += q[0] * 255.0 / q[3]; n++; }
 		if (n < 16) continue;
-		for (int k = 0; k < 3; k++) rgb[k] = (float)(sum[k] / n / 255.0);
-		return 1;
+		for (int k = 0; k < 3; k++) cache[k] = rgb[k] = (float)(sum[k] / n / 255.0);
+		have = 1; return 1;
 	}
 	return 0;
 }
