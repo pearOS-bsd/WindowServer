@@ -721,6 +721,15 @@ static int do_simple(conn *c, const uint8_t *buf, size_t len)
 {
 	const mach_msg_header_t *h = (const mach_msg_header_t *)buf;
 	switch (h->msgh_id) {
+	case SLS_MSG_PackagesDragWindowRelativeToMouse: {          /* __XPackagesDragWindowRelativeToMouse (decompiled): wid@0x20, the point (two floats)@0x24 / @0x28, options u64@0x2c, size 0x34; a message that has no reply.  The window server drags the window with the pointer until the left button goes up and tells the application of each move (AppKit-defined event: window moved) */
+		if (len < 0x34) return 0;
+		uint32_t wid; float fx, fy; memcpy(&wid, buf + 0x20, 4); memcpy(&fx, buf + 0x24, 4); memcpy(&fy, buf + 0x28, 4);
+		if (!holds_rights(c, wid)) return 0;
+		ws_rect f; int gx = -1, gy = -1; if (!ws_window_frame(srv, wid, &f)) { gx = (int)fx - f.x; gy = (int)fy - f.y; }
+		int rc = ws_server_begin_window_drag(srv, wid, gx, gy);
+		if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer: drag of window %u at %g,%g: %s\n", wid, fx, fy, rc ? "refused (button not down)" : "started");
+		return 0;
+	}
 	case SLS_MSG_TerminateWindow: {
 		if (!simple_ok(h, len, sizeof(sls_terminate_req))) return reply_simple(c->fd, h, MIG_BAD_ARGUMENTS);
 		const sls_terminate_req *q = (const void *)buf;
@@ -1690,6 +1699,7 @@ int main(int argc, char **argv)
 	wsd_screen_w = w; wsd_screen_h = h;
 	signal(SIGPIPE, SIG_IGN);
 	srv = ws_server_new(w, h); if (getenv("WSD_SPLASH")) ws_server_set_splash(srv, 1);
+	ws_server_set_window_moved_cb(srv, wsd_tell_window_moved);
 	screen = ws_surface_new(w, h);
 	if (!srv || !screen) { fprintf(stderr, "WindowServer: out of memory\n"); return 1; }
 	if (!strcmp(renderer, "gl")) {
