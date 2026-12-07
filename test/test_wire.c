@@ -386,8 +386,8 @@ int main(void)
 	sls_alpha_req al; memset(&al, 0, sizeof al); hdr(&al.h, sizeof al, SLS_MSG_SetWindowListAlpha, 0); al.ndr = WS_NDR; al.wid = w1; { float f = 0.5f; memcpy(&al.alpha_bits, &f, 4); }
 	CHECK(rc_of(a, &al, sizeof al, SLS_MSG_SetWindowListAlpha + 100) == 0);
 	/* AppKit's own request is 44 bytes (a word after the alpha, 0): the fade steps of QLPreviewPanel; it used to be refused (MIG_BAD_ARGUMENTS) and the alpha stayed 1 */
-	{ struct { sls_alpha_req r; uint32_t extra; } al44; memset(&al44, 0, sizeof al44); hdr(&al44.r.h, sizeof al44, SLS_MSG_SetWindowListAlpha, 0); al44.r.ndr = WS_NDR; al44.r.wid = w1; { float f = 0.25f; memcpy(&al44.r.alpha_bits, &f, 4); }
-	  CHECK(rc_of(a, &al44, sizeof al44, SLS_MSG_SetWindowListAlpha + 100) == 0); }
+	{ union { sls_alpha_req r; uint8_t raw[48]; } al44; memset(&al44, 0, sizeof al44); hdr(&al44.r.h, 44, SLS_MSG_SetWindowListAlpha, 0); al44.r.ndr = WS_NDR; al44.r.wid = w1; { float f = 0.25f; memcpy(&al44.r.alpha_bits, &f, 4); }
+	  CHECK(rc_of(a, &al44, 44, SLS_MSG_SetWindowListAlpha + 100) == 0); }       /* 44 bytes whatever sizeof sls_alpha_req is (wid, alpha, a word) */
 
 	/* real FindWindow (30014): the window moved, so it is found at the new origin and reports its owner */
 	sls_find_req fq; memset(&fq, 0, sizeof fq); hdr(&fq.h, sizeof fq, SLS_MSG_FindWindow, 0); fq.ndr = WS_NDR; fq.x = 450; fq.y = 520;
@@ -406,7 +406,7 @@ int main(void)
 		CHECK(xchg(a, &g, sizeof g, &er, sizeof er, NULL, NULL) == (int)sizeof er && er.retcode == CGS_ERROR_FAILURE && er.h.msgh_size == 0x24);   /* unknown window: 1000, short reply */
 		g.h.msgh_id = SLS_MSG_GetWindowAlpha; g.wid = w1;
 		CHECK(xchg(a, &g, sizeof g, &vr, sizeof vr, NULL, NULL) == (int)sizeof vr && vr.retcode == 0);
-		{ float f; memcpy(&f, &vr.value, 4); CHECK(f == 0.5f); }
+		{ float f; memcpy(&f, &vr.value, 4); CHECK(f == 0.25f); }       /* the 44 byte fade step set it after the 40 byte request */
 		g.wid = 99999;                                                                      /* alpha of an unknown window: success with 0 */
 		CHECK(xchg(a, &g, sizeof g, &vr, sizeof vr, NULL, NULL) == (int)sizeof vr && vr.retcode == 0 && vr.value == 0);
 		g.h.msgh_id = SLS_MSG_GetWindowFrameBounds; g.wid = w1;
