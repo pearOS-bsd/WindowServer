@@ -59,6 +59,8 @@ typedef struct {
 	float (*gp)[4]; unsigned char *gset;
 	float gblur;	/* the inputRadius of the layer's gaussianBlur filter (atom 280, key 400), 0 none */	/* the layer's glassBackground filter (a CABackdropLayer of Liquid Glass): key 0x14d + i -> up to 4 numbers (malloc'd) */
 	int vcm; float vcmM[20];
+	float cmat[20]; int has_cmat;	/* the inputColorMatrix of the layer's colorMatrix filter (key 364), any filter that carries one (the portal of NSScrollPocket's blur mask: alpha' = 1.25 alpha - 0.25) */
+	float vbr;	/* the inputRadius of the layer's variableBlur filter (atom 737, key 400), 0 not set */
 	double anc[2]; int has_anc, geo_seen;	/* the anchor point of a layer with an extension block (ext + 0xc0: two doubles, the second 16-byte record; CA::Render::Layer::compute_frame_offset and set_anchor_point, disassembled) */
 	uint32_t hostctx;	/* a CALayerHost ('H'): the render context whose root layer it shows (the status items that ControlCenter hosts, the wallpaper) */
 	int under_glass;	/* a vibrantColorMatrix layer drawn before the glass of its shape: the glass applies it to its backdrop, the painter leaves it out */	/* the layer's vibrantColorMatrix filter (inputColorMatrix, 4 x 5 row-major): what AppKit's glass without the SDF renderer uses (NSGlassEffectView on pearOS) */
@@ -450,6 +452,9 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 					} else if (name == 280 && key == 400 && r->p < r->n && r->b[r->p] == 0x3e && g_flayer) {		/* gaussianBlur inputRadius */
 						u8(r); uint32_t vn = u32(r); const uint8_t *vp = raw(r, 8ULL * vn);
 						layer_t *lf = get(g_flayer); if (vp && vn >= 1 && lf) { double d; memcpy(&d, vp, 8); lf->gblur = (float)d; }
+					} else if (name == 737 && key == 400 && r->p < r->n && r->b[r->p] == 0x3e && g_flayer) {		/* variableBlur inputRadius */
+						u8(r); uint32_t vn = u32(r); const uint8_t *vp = raw(r, 8ULL * vn);
+						layer_t *lf = get(g_flayer); if (vp && vn >= 1 && lf) { double d; memcpy(&d, vp, 8); lf->vbr = (float)d; }
 					} else if (key == 364 && r->p < r->n && r->b[r->p] == 0x3e) {		/* inputColorMatrix: a Vector of 20 numbers */
 						u8(r); uint32_t vn = u32(r); const uint8_t *vp = raw(r, 8ULL * vn);
 						if (vp && vn == 20) { for (int q = 0; q < 20; q++) { double d; memcpy(&d, vp + 8 * q, 8); m[q] = (float)d; } have = 1; }
@@ -460,6 +465,7 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 				} else skip_obj(r, depth + 1, NULL);
 			}
 		}
+		if (!r->err && have && g_flayer && name != 741 && name != 742) { layer_t *lm = get(g_flayer); if (lm) { memcpy(lm->cmat, m, sizeof m); lm->has_cmat = 1; } }
 		if (!r->err && have && g_flayer && access("/tmp/ca-debug-filters", F_OK) == 0) { FILE *df = fopen("/tmp/ca-filters.log", "a"); if (df) { fprintf(df, "filter atom %d of layer %llx matrix:", name, (unsigned long long)g_flayer); for (int q = 0; q < 20; q++) fprintf(df, " %.4g", m[q]); fprintf(df, "\n"); fclose(df); } }	/* a debugging aid (touch /tmp/ca-debug-filters): which filters carry an inputColorMatrix */
 		/* 742 is vibrantColorMatrixSourceOver (the next atom after vibrantColorMatrix, 741, in QuartzCore's alphabetical table: a guess, /tmp/ca-debug-filters tells): the compositingFilter of the unemphasized selection of a source list (NSTableRowSidebarSelectionView: an opaque black layer, the matrix makes the light grey pill of the Mac) */
 		if (!r->err && (name == 741 || name == 742) && have && g_flayer) { layer_t *lf = get(g_flayer); if (lf) { lf->vcm = 1; memcpy(lf->vcmM, m, sizeof m); }
@@ -1121,6 +1127,103 @@ static void paint_deferred(ca_canvas *win, defer_t d)
 	defer_now = d.id; defer_strict = 1; paint_layer_f(win, d.id, d.ox, d.oy, d.pbx, d.pby, d.op, d.depth, d.pflip, d.ph);
 	defer_now = sn; defer_strict = ss;
 }
+/* ---- NSScrollPocket: the soft edge of macOS 26 (Finder scroll views under the toolbar and at the top of the sidebar) -------------------------------------------------------------------------
+ * AppKit puts, over the scroll view, a CABackdropLayer "PocketBlur" (filter variableBlur, inputSourceSublayerName = its sublayer, a CAPortalLayer of the layer "PocketMask" whose colorMatrix is alpha' = 1.25 alpha - 0.25)
+ * and a "LuminanceAdjustment" layer (BackgroundReplay opacity 0.85, destIn the same mask).  "PocketMask" is a view whose BlurContainer carries a gaussianBlur filter (inputRadius 20 in the toolbar's pocket, 15 in the sidebar's)
+ * over a black ShapeView that covers the upper part of the mask: the blurred rectangle is the gradient (1 at the top, 0 at the bottom, the same width of the layer).  Measured on the Mac (macOS 26.7.2, Finder icon view
+ * under the toolbar, Dark, 23 frames of a slow scroll; docs/development/FINDER-PIXEL-DIFF.md "Scroll pocket"): a white icon under the toolbar keeps 1 - 0.86 * Phi((45 - y) / 13.5) of its brightness (y = rows below the top of the window:
+ * half way at the middle of the toolbar's lower half, 0.14 left at the top; the replay covers 0.85 of it with the background of the window) and its vertical edges are 0.8 px wide below y = 53 (sharp), 6.2 px (10-90 %) at y = 30: a blur whose
+ * radius grows with the mask (sigma 2.4 px at most, sqrt of the sharpened mask).  The gaussianBlur radius is 3/2 of the sigma the fit gives (20 -> 13.5). */
+static uint64_t force_op1;	/* the source of a portal is shown with its own opacity ignored (the portal does not match the opacity): the layer whose mask is being painted */
+static void layer_frame(layer_t *l, double *fx, double *fy)
+{
+	double ax = (l->unk[3] >> 24) & 1 ? 0.0 : 0.5, ay = ax;
+	if (l->has_anc && !((l->unk[3] >> 24) & 1)) { ax = l->anc[0]; ay = l->anc[1]; }
+	*fx = l->dd[0] - ax * l->w; *fy = l->dd[1] - ay * l->h;
+}
+/* separable gaussian of an interleaved float picture a[h][w][ch] (sigma in pixels); norm: the weights are normalised inside the picture (the edge pixels repeat: inputNormalizeEdges), else the outside is transparent */
+static void gauss_f(float *a, int w, int h, int ch, double sg, int norm)
+{
+	if (sg < 0.05 || w < 1 || h < 1) return;
+	int rad = (int)ceil(sg * 3.0); if (rad < 1) rad = 1;
+	float *k = malloc((size_t)(2 * rad + 1) * sizeof *k), *t = malloc((size_t)w * h * ch * sizeof *t);
+	if (!k || !t) { free(k); free(t); return; }
+	double sum = 0; for (int i = -rad; i <= rad; i++) { k[i + rad] = (float)exp(-0.5 * i * i / (sg * sg)); sum += k[i + rad]; }
+	for (int i = 0; i < 2 * rad + 1; i++) k[i] = (float)(k[i] / sum);
+	for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) for (int c = 0; c < ch; c++) {
+		double v = 0, ws = 0;
+		for (int i = -rad; i <= rad; i++) { int xx = x + i; if (xx < 0 || xx >= w) continue; v += k[i + rad] * a[((size_t)y * w + xx) * ch + c]; ws += k[i + rad]; }
+		t[((size_t)y * w + x) * ch + c] = (float)(norm && ws > 0 ? v / ws : v);
+	}
+	for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) for (int c = 0; c < ch; c++) {
+		double v = 0, ws = 0;
+		for (int i = -rad; i <= rad; i++) { int yy = y + i; if (yy < 0 || yy >= h) continue; v += k[i + rad] * t[((size_t)yy * w + x) * ch + c]; ws += k[i + rad]; }
+		a[((size_t)y * w + x) * ch + c] = (float)(norm && ws > 0 ? v / ws : v);
+	}
+	free(k); free(t);
+}
+/* the layers with a gaussianBlur filter (not the backdrops: their blur feeds the glass): the sublayers are painted into a picture of their own, blurred and put over the canvas */
+static void blur_sublayers(ca_canvas *win, layer_t *l, double x, double y, int bx, int by, int iw, int ih, double op2, int depth, int pflip)
+{
+	double sg = l->gblur * 2.0 / 3.0; int pad = (int)ceil(sg * 3.0) + 1, tw = iw + 2 * pad, th = ih + 2 * pad;
+	if (tw * th > 4000000 || tw < 1 || th < 1) return;
+	uint8_t *px = calloc((size_t)tw * th, 4); float *f = malloc((size_t)tw * th * 4 * sizeof *f);
+	if (!px || !f) { free(px); free(f); return; }
+	ca_canvas tc = { px, tw, th, tw * 4, 0, 0, 0, 0, 0, 0 };
+	(void)x; (void)y;
+	for (int i = 0; i < l->nsubs; i++) paint_layer_f(&tc, l->subs[i], pad, pad, l->dd[2], l->dd[3], 1.0, depth + 1, (depth > 0 && pflip) != ((l->unk[2] & CA_FLIPPED) != 0), l->h);
+	for (size_t i = 0; i < (size_t)tw * th * 4; i++) f[i] = px[i] / 255.0f;
+	gauss_f(f, tw, th, 4, sg, 0);
+	for (int j = 0; j < th; j++) for (int i = 0; i < tw; i++) { const float *q = f + ((size_t)j * tw + i) * 4; blend_pm(win, bx - pad + i, by - pad + j, q[2] * op2, q[1] * op2, q[0] * op2, q[3] * op2); }
+	free(px); free(f);
+}
+/* The mask of a variableBlur backdrop that has a portal sublayer: the source of the portal painted into an alpha picture iw x ih (source at the origin).  Returns the alpha (0..1) in m, and the portal's colour matrix applied in ms. */
+static int pocket_mask(layer_t *bl, int iw, int ih, float *m, float *ms)
+{
+	layer_t *pl = NULL, *src = NULL;
+	for (int i = 0; i < bl->nsubs && !src; i++) { layer_t *c = find(bl->subs[i]); if (c && c->cls == 'P' && c->portal_src && (src = find(c->portal_src))) pl = c; }
+	if (!src) return 0;
+	uint8_t *px = calloc((size_t)iw * ih, 4); if (!px) return 0;
+	ca_canvas tc = { px, iw, ih, iw * 4, 0, 0, 0, 0, 0, 0 };
+	double fx, fy; layer_frame(src, &fx, &fy);
+	uint64_t sf = force_op1, sd = defer_now; force_op1 = src->id; defer_now = src->id;
+	paint_layer_f(&tc, src->id, -fx, -fy, 0, 0, 1.0, 1, 0, 0);
+	force_op1 = sf; defer_now = sd;
+	for (int i = 0; i < iw * ih; i++) {
+		float a = px[i * 4 + 3] / 255.0f; m[i] = a;
+		float v = pl->has_cmat ? pl->cmat[18] * a + pl->cmat[19] : a; ms[i] = v < 0 ? 0 : v > 1 ? 1 : v;
+	}
+	free(px); return 1;
+}
+/* What the pocket does to the canvas under it (premultiplied BGRA): the content is blurred with a radius that follows the sharpened mask and covered with the window's background (it fades out: the alpha goes down by 0.85 times the mask) */
+static void pocket_effect(ca_canvas *win, layer_t *bl, int bx, int by, int iw, int ih, double op)
+{
+	int x0 = bx < 0 ? 0 : bx, y0 = by < 0 ? 0 : by, x1 = bx + iw > win->w ? win->w : bx + iw, y1 = by + ih > win->h ? win->h : by + ih;
+	if (win->clip) { if (x0 < win->cx0) x0 = win->cx0; if (y0 < win->cy0) y0 = win->cy0; if (x1 > win->cx1) x1 = win->cx1; if (y1 > win->cy1) y1 = win->cy1; }
+	int w = x1 - x0, h = y1 - y0;
+	if (w < 1 || h < 1 || iw * ih > 4000000) return;
+	float *m = malloc((size_t)iw * ih * sizeof *m), *ms = malloc((size_t)iw * ih * sizeof *ms);
+	if (!m || !ms || !pocket_mask(bl, iw, ih, m, ms)) { free(m); free(ms); return; }
+	double smax = 2.6 * (bl->vbr > 0 ? bl->vbr : 1.0);
+	enum { NL = 5 };
+	float *lv[NL]; size_t n = (size_t)w * h * 4; int ok = 1;
+	for (int k = 0; k < NL; k++) lv[k] = NULL;
+	for (int k = 0; k < NL && ok; k++) {
+		lv[k] = malloc(n * sizeof(float)); if (!lv[k]) { ok = 0; break; }
+		for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) { const uint8_t *p = win->px + (size_t)(y0 + j) * win->stride + (size_t)(x0 + i) * 4; float *q = lv[k] + ((size_t)j * w + i) * 4; for (int c = 0; c < 4; c++) q[c] = p[c] / 255.0f; }
+		if (k > 0) gauss_f(lv[k], w, h, 4, smax * k / (NL - 1), 1);
+	}
+	if (ok) for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
+		size_t mi = (size_t)(y0 - by + j) * iw + (x0 - bx + i);
+		double t = sqrt(ms[mi] * op) * (NL - 1); int k0 = (int)t; if (k0 >= NL - 1) k0 = NL - 2; double u = t - k0;
+		const float *a = lv[k0] + ((size_t)j * w + i) * 4, *b = lv[k0 + 1] + ((size_t)j * w + i) * 4;
+		double cover = 1.0 - 0.85 * m[mi] * op; if (cover < 0) cover = 0;
+		uint8_t *p = win->px + (size_t)(y0 + j) * win->stride + (size_t)(x0 + i) * 4;
+		for (int c = 0; c < 4; c++) { double v = (a[c] + (b[c] - a[c]) * u) * cover * 255.0 + 0.5; p[c] = (uint8_t)(v > 255 ? 255 : v < 0 ? 0 : v); }
+	}
+	for (int k = 0; k < NL; k++) free(lv[k]);
+	free(m); free(ms);
+}
 static double flipped_y(double ph, double fy, double pby, double h) { return ph - (fy - pby + h); }
 /* pflip, ph: the parent has geometryFlipped (bit 0x800 of the word at pod offset 8: NSHostingView's backing layer has it, its children measure y from the top) and this height */
 static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth, int pflip, double ph)
@@ -1138,7 +1241,7 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 		if (l->portal_defer && defer_n < DEFER_MAX) defer_q[defer_n++] = (defer_t){ id, ox, oy, pbx, pby, op, depth, pflip, ph, l->portal_flush, 0 };
 		return; }
 	if (l->destout) return;		/* see layer_t.destout */
-	if (l->unk[2] & CA_HIDDEN) return;		/* a hidden layer and its sublayers are not drawn (AppKit hides the overlay scrollers' knob slot, the knob of a slider that is not tracked ...) */
+	if ((l->unk[2] & CA_HIDDEN) && id != force_op1) return;		/* a hidden layer and its sublayers are not drawn (AppKit hides the overlay scrollers' knob slot, the knob of a slider that is not tracked ...) */
 	{ static const char *cw; static int cwi = -2; if (cwi == -2) { cw = getenv("CA_TREE_CANVAS"); cwi = cw ? atoi(cw) : -1; }	/* CA_TREE_CANVAS=W: the geometry of the trees painted on a canvas W wide; the file /tmp/ca-tree-canvas (a width, read again at every root) does the same without a restart of the window server */
 	  if (depth == 0 && !cw) { FILE *tf = fopen("/tmp/ca-tree-canvas", "r"); int v = 0; if (tf) { if (fscanf(tf, "%d", &v) != 1) v = 0; fclose(tf); } cwi = v > 0 ? v : -1; }
 	  if (cwi > 0 && win->w == cwi) fprintf(stderr, "ca_tree: d%d %llx pos %g,%g bounds %g,%g %gx%g anchor %d words %08x %08x %08x %08x %08x pflip %d ph %g canvas %dx%d nsubs %d img %d\n", depth, (unsigned long long)id, l->dd[0], l->dd[1], l->dd[2], l->dd[3], l->w, l->h, l->has_anc, l->unk[0], l->unk[1], l->unk[2], l->unk[3], l->unk[4], pflip, ph, win->w, win->h, l->nsubs, l->img != 0); }
@@ -1152,7 +1255,7 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 	 * writes 0.5 0.5 into their extension: taken as the anchor, the capsule's glass went 640 x 56 up and left of its window) */
 	double ax = (l->unk[3] >> 24) & 1 ? 0.0 : 0.5, ay = ax; if (l->has_anc && !((l->unk[3] >> 24) & 1)) { ax = l->anc[0]; ay = l->anc[1]; } double fx = l->dd[0] - ax * l->w, fy = l->dd[1] - ay * l->h;	/* the frame of the layer in its parent: position - anchor * size (its own bounds origin moves its sublayers, not itself) */
 	if (pflip && depth > 0) fy = flipped_y(ph, fy, pby, l->h);
-	double x = depth == 0 ? 0 : ox + fx - pbx, y = depth == 0 ? 0 : oy + fy - (pflip ? 0 : pby), o = (l->unk[0] & 0xff) / 255.0, a = l->any_col ? l->col[3] : 0.0;	/* measured against the layer tree of the same window on the Mac (SwiftUI/tests/hello, TREE lines): the opacity is the byte at pod + 0x14 (0xff = 1.0; 0x1a = the CAChameleonLayer's 0.1), the colour floats are the background colour PREMULTIPLIED (white at alpha 0.098 is 0.098 0.098 0.098 0.098) and the fifth float is not the opacity (it is 0 for translucent fills, 1 for opaque ones) */
+	double x = depth == 0 ? 0 : ox + fx - pbx, y = depth == 0 ? 0 : oy + fy - (pflip ? 0 : pby), o = id == force_op1 ? 1.0 : (l->unk[0] & 0xff) / 255.0, a = l->any_col ? l->col[3] : 0.0;	/* measured against the layer tree of the same window on the Mac (SwiftUI/tests/hello, TREE lines): the opacity is the byte at pod + 0x14 (0xff = 1.0; 0x1a = the CAChameleonLayer's 0.1), the colour floats are the background colour PREMULTIPLIED (white at alpha 0.098 is 0.098 0.098 0.098 0.098) and the fifth float is not the opacity (it is 0 for translucent fills, 1 for opaque ones) */
 	double op2 = op * (o > 0 ? (o > 1 ? 1 : o) : 0);
 	int saved_pl = win->plusl; if (l->plusl) win->plusl = 1;
 	int saved_clip = win->clip, scx0 = win->cx0, scy0 = win->cy0, scx1 = win->cx1, scy1 = win->cy1;
@@ -1299,7 +1402,10 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 		l = find(id);
 		if (!l) { win->plusl = saved_pl; win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1; return; }
 	}
-	for (int i = 0; i < l->nsubs && !l->vblur; i++) paint_layer_f(win, l->subs[i], x, y, l->dd[2], l->dd[3], op2, depth + 1, (depth > 0 && pflip) != ((l->unk[2] & CA_FLIPPED) != 0), l->h);	/* the flip accumulates down the tree (each geometryFlipped toggles its sublayers' coordinate system relative to its parent's): the clip view and the document view of a scroll view have none of their own but sit in the flipped scroll view */
+	if (l->vblur && l->cls == 'B' && op2 > 0 && l->w > 0 && l->h > 0 && access("/tmp/ca-nopocket", F_OK) != 0) pocket_effect(win, l, (int)x, (int)(H - (y + l->h)), (int)l->w, (int)l->h, op2);		/* NSScrollPocket's blur: see pocket_effect */
+	int sub_blurred = 0;
+	if (l->gblur > 0 && l->cls != 'B' && !l->vblur && l->nsubs > 0 && op2 > 0 && depth > 0 && l->w > 0 && l->h > 0 && l->gblur < 200) { blur_sublayers(win, l, x, y, (int)x, (int)(H - (y + l->h)), (int)l->w, (int)l->h, op2, depth, pflip); sub_blurred = 1; }	/* a gaussianBlur filter of the layer: its sublayers are blurred as one picture */
+	for (int i = 0; i < l->nsubs && !l->vblur && !sub_blurred; i++) paint_layer_f(win, l->subs[i], x, y, l->dd[2], l->dd[3], op2, depth + 1, (depth > 0 && pflip) != ((l->unk[2] & CA_FLIPPED) != 0), l->h);	/* the flip accumulates down the tree (each geometryFlipped toggles its sublayers' coordinate system relative to its parent's): the clip view and the document view of a scroll view have none of their own but sit in the flipped scroll view */
 	/* the sources queued for the portal of this glass (the layer that holds the portal and the glass backdrop: SwiftUI's SDFLayer) go on top of it, before the layers that come after it in the tree (the traffic lights, the toolbar) */
 	for (int k = 0; k < defer_n && depth > 0; k++) if (defer_q[k].flush == id && !defer_q[k].done) { defer_q[k].done = 1; paint_deferred(win, defer_q[k]); }
 	if (depth == 0) {		/* the portal sources of this tree that no glass layer took (a source drawn here may name another: the loop runs until the queue is empty) */
