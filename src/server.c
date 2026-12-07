@@ -1061,9 +1061,22 @@ static void draw_cursor(ws_server *s, ws_surface *scr)
 	if (scr == s->dm_screen) ws_server_overdraw(s, (ws_rect){ s->cx - hx, s->cy - hy, img->w, img->h });       /* the next frame composes this place again */
 }
 
+/* The luminance (0 dark .. 1 light) of the two outermost rows and columns of a window's pixels (premultiplied BGRA), sampled: what the "ContentAware" rim of a window's shadow (com.apple.WindowShadowContentAwareActive, set by AppKit) looks at.  Measured on the Mac (FINDER-GLASS.md, window chrome): the 1 px ring just outside a window is 94 % black around a dark window (edge luminance 0.16) and 19 % around a light one (0.99); the inner white rim is 0.2 to 0.3 in both. */
+static float edge_luma(const ws_surface *sf)
+{
+	if (!sf || !sf->px || sf->w < 8 || sf->h < 8) return -1.0f;
+	double sum = 0; int n = 0;
+	for (int d = 0; d < 2; d++) {
+		for (int x = 16; x < sf->w - 16; x += 7) for (int side = 0; side < 2; side++) { const uint8_t *q = sf->px + (size_t)(side ? sf->h - 1 - d : d) * sf->stride + (size_t)x * 4; if (q[3] < 200) continue; sum += (0.0722 * q[0] + 0.7152 * q[1] + 0.2126 * q[2]) / q[3]; n++; }
+		for (int y = 16; y < sf->h - 16; y += 7) for (int side = 0; side < 2; side++) { const uint8_t *q = sf->px + (size_t)y * sf->stride + (size_t)(side ? sf->w - 1 - d : d) * 4; if (q[3] < 200) continue; sum += (0.0722 * q[0] + 0.7152 * q[1] + 0.2126 * q[2]) / q[3]; n++; }
+	}
+	return n ? (float)(sum / n) : -1.0f;
+}
+
 static void ensure_shadow(ws_server *s, window *w, int active)
 {
 	(void)s;
+	int lkey = 0;
 	ws_shadow_params p = ws_shadow_defaults(active);
 	if (w->shadow_on == 2) p = (ws_shadow_params){ 8.0f, 0.285f, 2.0f, 0.87f, 1.0f, 0.0f, 1.0f, 0 };       /* the shadow of a menu, measured on the Mac over a white backdrop: 11 % of darkness 2 px outside the edge falling to 1 % at 16 px (sigma 8, fitted), weaker above than at the sides (offset 2), a 1 px dark ring (33 of 255) at the edge */
 	active = w->shadow_on == 2 ? 2 + (active ? 1 : 0) : active;       /* the cache key tells the menu style from the window's */
@@ -1074,8 +1087,19 @@ static void ensure_shadow(ws_server *s, window *w, int active)
 		if (o[2] >= 0) p.vertical_offset = o[2];
 		if (o[3] >= 0) p.rim_density = o[3];
 		if (o[4] >= 0) p.inner_rim_density = o[4];
+		{		/* content aware: the ring follows the window's edge luminance (see edge_luma), quantised so that the cached shadow is rebuilt only when it changes by a step */
+			const ws_surface *px = (w->content && w->committed) ? (w->front ? w->front : w->content) : w->backing;
+			float L = edge_luma(px);
+			if (L >= 0) {
+				lkey = 1 + (int)(L * 6.0f + 0.5f); L = (lkey - 1) / 6.0f;
+				float rr = p.rim_density / 0.6f * (1.08f - 0.9f * L);
+				p.rim_density = rr < 0 ? 0 : rr > 0.97f ? 0.97f : rr;
+				p.inner_rim_density *= 2.5f;
+			}
+		}
 	}
 	int cr = EFF_CR(w);
+	active += lkey << 4;
 	if (!w->shadow || w->shadow_for_active != active || w->shadow_w != w->frame.w || w->shadow_h != w->frame.h || w->shadow_cr_built != cr) {
 		ws_surface_free(w->shadow);
 		w->shadow = ws_shadow_make(w->frame.w, w->frame.h, cr, &p, &w->shadow_pad);
@@ -1148,7 +1172,7 @@ void ws_server_walk(ws_server *s, ws_visit_fn fn, void *ctx)
 		if (w->shadow_on) ensure_shadow(s, w, WIN_ACTIVE(w, act));
 		ws_visit vis;
 		memset(&vis, 0, sizeof vis);
-		vis.id = w->id; vis.frame = w->frame; vis.alpha = EFFA(w); vis.corner_radius = EFF_CR(w); vis.level = w->level; vis.blur_radius = w->blur_radius; vis.active = WIN_ACTIVE(w, act);
+		vis.id = w->id; vis.frame = w->frame; vis.alpha = EFFA(w); vis.corner_radius = EFF_CR(w); vis.no_stroke = w->has_over; vis.level = w->level; vis.blur_radius = w->blur_radius; vis.active = WIN_ACTIVE(w, act);
 		vis.pixels = (w->content && w->committed) ? (w->front ? w->front : w->content) : w->backing;
 		vis.buffer_id = (w->content && w->committed) ? w->content_id : 0;
 		if (w->shadow_on && w->shadow && !w->mesh) {

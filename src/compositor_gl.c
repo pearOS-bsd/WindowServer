@@ -915,7 +915,7 @@ static void visit(void *ctx, const ws_visit *v)
 		if (v->has_xf) { glUniform4f(c->u_xf, v->xf[0], v->xf[1], v->xf[2], v->xf[3]); glUniform2f(c->u_xt, v->xf[4], v->xf[5]); }
 		if (v->mesh && v->mcols >= 2 && v->mrows >= 2) draw_mesh(c, v, tex, uvx, uvy, v->alpha, swap);
 		else draw_quad(c, (float)v->frame.x, (float)v->frame.y, (float)v->frame.w, (float)v->frame.h, tex, uvx, uvy, v->alpha,
-		          (float)v->corner_radius, v->corner_radius > 0 ? 1.0f : 0.0f, swap);
+		          (float)v->corner_radius, v->corner_radius > 0 && !v->no_stroke ? 1.0f : 0.0f, swap);
 		glUniform1i(c->u_invert, 0); glUniform1f(c->u_bright, 1.0f);
 		if (v->has_xf) { glUniform4f(c->u_xf, 0, 0, 0, 0); glUniform2f(c->u_xt, 0, 0); }
 	}
