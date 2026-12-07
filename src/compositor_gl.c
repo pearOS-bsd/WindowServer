@@ -209,7 +209,7 @@ static const char *FS =
 
 	"    c *= cover;\n"
 	"    float ring = clamp(1.0 - abs(d + 0.5), 0.0, 1.0);\n"                      /* a 1 px band just inside the edge */
-	"    vec4 b = vec4(0.0, 0.0, 0.0, 0.16) * ring * u_border * cover;\n"          /* subtle dark stroke, premultiplied */
+	"    vec4 b = vec4(0.2) * ring * u_border * cover;\n"                         /* the 1 px rim inside the edge: WHITE at 0.2 (premultiplied), measured on the Mac window in Dark: fill 42 -> 85 on the left, right and bottom edge rows, 102 on the top row; in Light it is invisible on the white fill (the black 0.16 stroke it replaces darkened the edge to 214) */
 	"    c = b + c * (1.0 - b.a);\n"
 	"    gl_FragColor = c * u_alpha;\n"                                            /* premultiplied output for glBlendFunc(ONE, ONE_MINUS_SRC_ALPHA) */
 	"}\n";
