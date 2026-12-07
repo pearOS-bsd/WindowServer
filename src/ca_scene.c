@@ -675,13 +675,13 @@ static void do_layer(rd *r, int depth, uint64_t id)
 		mask = d[4] > 0 && d[5] > 0 ? 0xffffffffu : 0x1u;
 		if (!r->err && depth == 0 && r->p + 4 <= r->n) memcpy(&mask, r->b + r->p, 4);
 		apply_pod(l, pod, d, col, mask);
-	}
-	{	/* The anchor point is part of the geometry group of a record (bit 4 of the u32 after the object; CA::Render::Layer::copy_properties, disassembled, QuartzCore 26.7.2: the group copies the bounds, the flags
+		{	/* The anchor point is part of the geometry group of a record (bit 4 of the u32 after the object; CA::Render::Layer::copy_properties, disassembled, QuartzCore 26.7.2: the group copies the bounds, the flags
 		 * of the layer and the anchor of the extension block, and when the new record has no extension block it sets the old one's anchor from the bit 0x01000000 of the flag word, 0 or 0.5).  A record of
 		 * another group that has an extension block (a border, a shadow, a corner radius changed) carries the anchor the client's temporary layer was made with, not the layer's: taking it moved the layer
 		 * (a border on the panel layer of Spotlight shifted the window by its margin).  A layer's first record is taken whole. */
 		layer_t *la = id && !r->err ? find(id) : NULL;
 		if (la && ((mask & 0x10) || !la->geo_seen)) { if (mask & 0x10) la->geo_seen = 1; if (anc_in) { memcpy(la->anc, anc_new, 16); la->has_anc = 1; } else if (mask & 0x10) la->has_anc = 0; }
+		}
 	}
 }
 
