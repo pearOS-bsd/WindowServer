@@ -1133,7 +1133,7 @@ static void paint_deferred(ca_canvas *win, defer_t d)
  * over a black ShapeView that covers the upper part of the mask: the blurred rectangle is the gradient (1 at the top, 0 at the bottom, the same width of the layer).  Measured on the Mac (macOS 26.7.2, Finder icon view
  * under the toolbar, Dark, 23 frames of a slow scroll; docs/development/FINDER-PIXEL-DIFF.md "Scroll pocket"): a white icon under the toolbar keeps 1 - 0.86 * Phi((45 - y) / 13.5) of its brightness (y = rows below the top of the window:
  * half way at the middle of the toolbar's lower half, 0.14 left at the top; the replay covers 0.85 of it with the background of the window) and its vertical edges are 0.8 px wide below y = 53 (sharp), 6.2 px (10-90 %) at y = 30: a blur whose
- * radius grows with the mask (sigma 2.4 px at most, sqrt of the sharpened mask).  The gaussianBlur radius is 3/2 of the sigma the fit gives (20 -> 13.5). */
+ * radius grows with the mask (sigma 2.4 px at most, sqrt of the sharpened mask).  The gaussianBlur radius 15 of the pocket gives sigma 13.5 in the fit: sigma = 0.9 radius. */
 static uint64_t force_op1;	/* the source of a portal is shown with its own opacity ignored (the portal does not match the opacity): the layer whose mask is being painted */
 static void layer_frame(layer_t *l, double *fx, double *fy)
 {
@@ -1165,7 +1165,7 @@ static void gauss_f(float *a, int w, int h, int ch, double sg, int norm)
 /* the layers with a gaussianBlur filter (not the backdrops: their blur feeds the glass): the sublayers are painted into a picture of their own, blurred and put over the canvas */
 static void blur_sublayers(ca_canvas *win, layer_t *l, double x, double y, int bx, int by, int iw, int ih, double op2, int depth, int pflip)
 {
-	double sg = l->gblur * 2.0 / 3.0; int pad = (int)ceil(sg * 3.0) + 1, tw = iw + 2 * pad, th = ih + 2 * pad;
+	double sg = l->gblur * 0.9; int pad = (int)ceil(sg * 3.0) + 1, tw = iw + 2 * pad, th = ih + 2 * pad;
 	if (tw * th > 4000000 || tw < 1 || th < 1) return;
 	uint8_t *px = calloc((size_t)tw * th, 4); float *f = malloc((size_t)tw * th * 4 * sizeof *f);
 	if (!px || !f) { free(px); free(f); return; }
@@ -1204,7 +1204,7 @@ static int has_pocket(layer_t *l)		/* a child that has a variableBlur backdrop w
 			for (int j = 0; j < d->nsubs; j++) { layer_t *p = find(d->subs[j]); if (p && p->cls == 'P' && p->portal_src) return 1; } } }
 	return 0;
 }
-/* What the pocket does to the canvas under it (premultiplied BGRA): the content is blurred with a radius that follows the sharpened mask and covered with the window's background (it fades out: the alpha goes down by 0.85 times the mask) */
+/* What the pocket does to the canvas under it (premultiplied BGRA): the content is blurred with a radius that follows the sharpened mask and covered with the window's background (0.72 times the mask: two replays of opacity 0.85 in a row, measured) */
 static void pocket_effect(ca_canvas *win, layer_t *bl, int bx, int by, int iw, int ih, double op)
 {
 	int x0 = bx < 0 ? 0 : bx, y0 = by < 0 ? 0 : by, x1 = bx + iw > win->w ? win->w : bx + iw, y1 = by + ih > win->h ? win->h : by + ih;
@@ -1226,7 +1226,7 @@ static void pocket_effect(ca_canvas *win, layer_t *bl, int bx, int by, int iw, i
 		size_t mi = (size_t)(y0 - by + j) * iw + (x0 - bx + i);
 		double t = sqrt(ms[mi] * op) * (NL - 1); int k0 = (int)t; if (k0 >= NL - 1) k0 = NL - 2; double u = t - k0;
 		const float *a = lv[k0] + ((size_t)j * w + i) * 4, *b = lv[k0 + 1] + ((size_t)j * w + i) * 4;
-		double kc = 0.85 * m[mi] * op; if (kc > 1) kc = 1;
+		double kc = 0.72 * m[mi] * op; if (kc > 1) kc = 1;
 		uint8_t *p = win->px + (size_t)(y0 + j) * win->stride + (size_t)(x0 + i) * 4;
 		const uint8_t *bgp = NULL; { int bx_ = x0 + i - pocket_bgx, by_ = y0 + j - pocket_bgy; if (pocket_bgpx && bx_ >= 0 && by_ >= 0 && bx_ < pocket_bgw && by_ < pocket_bgh) bgp = pocket_bgpx + ((size_t)by_ * pocket_bgw + bx_) * 4; }
 		for (int c = 0; c < 4; c++) { double v = ((a[c] + (b[c] - a[c]) * u) * (1.0 - kc) + (bgp ? bgp[c] / 255.0 * kc : 0.0)) * 255.0 + 0.5; p[c] = (uint8_t)(v > 255 ? 255 : v < 0 ? 0 : v); }
