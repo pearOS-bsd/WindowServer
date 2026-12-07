@@ -460,7 +460,9 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 				} else skip_obj(r, depth + 1, NULL);
 			}
 		}
-		if (!r->err && name == 741 && have && g_flayer) { layer_t *lf = get(g_flayer); if (lf) { lf->vcm = 1; memcpy(lf->vcmM, m, sizeof m); }
+		if (!r->err && have && g_flayer && access("/tmp/ca-debug-filters", F_OK) == 0) { FILE *df = fopen("/tmp/ca-filters.log", "a"); if (df) { fprintf(df, "filter atom %d of layer %llx matrix:", name, (unsigned long long)g_flayer); for (int q = 0; q < 20; q++) fprintf(df, " %.4g", m[q]); fprintf(df, "\n"); fclose(df); } }	/* a debugging aid (touch /tmp/ca-debug-filters): which filters carry an inputColorMatrix */
+		/* 742 is vibrantColorMatrixSourceOver (the next atom after vibrantColorMatrix, 741, in QuartzCore's alphabetical table: a guess, /tmp/ca-debug-filters tells): the compositingFilter of the unemphasized selection of a source list (NSTableRowSidebarSelectionView: an opaque black layer, the matrix makes the light grey pill of the Mac) */
+		if (!r->err && (name == 741 || name == 742) && have && g_flayer) { layer_t *lf = get(g_flayer); if (lf) { lf->vcm = 1; memcpy(lf->vcmM, m, sizeof m); }
 			if (getenv("CA_DEBUG_VCM")) { fprintf(stderr, "ca_scene: vibrantColorMatrix of %llx:", (unsigned long long)g_flayer); for (int q = 0; q < 20; q++) fprintf(stderr, " %.4g", m[q]); fprintf(stderr, "\n"); } }
 		if (getenv("CA_DEBUG_EXT")) fprintf(stderr, "ca_scene: filter atom %d of layer %llx%s\n", name, (unsigned long long)g_flayer, have ? " (colour matrix)" : "");
 		break; }
@@ -586,6 +588,7 @@ static void do_layer(rd *r, int depth, uint64_t id)
 	double d[6]; memcpy(d, pod + 0x28, sizeof d);
 	float col[5]; memcpy(col, pod, sizeof col);
 	if (hassubs) { l->nsubs = ns; memcpy(l->subs, subs, sizeof(uint64_t) * ns); }
+	else if (getenv("CA_DEBUG_SUBS") && l->nsubs > 0) fprintf(stderr, "ca_scene: record of layer %llx has no sublayers, the layer has %d (rec %d)\n", (unsigned long long)id, l->nsubs, l->rec);
 	if (ct.kind) {
 		if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: layer %llx contents: kind %d image %llx attached %d %dx%d bpp %d stride %d (ool %d taken %d of %d)\n", (unsigned long long)id, ct.kind, (unsigned long long)ct.imgid, ct.attached, ct.w, ct.h, ct.bpp, ct.stride, cur_ool_msg, ool_taken, n_ool);
 		l->img = ct.imgid; l->has_tint = ct.has_tint; memcpy(l->tint, ct.tint, 16); l->has_shape = ct.has_shape; memcpy(l->shape, ct.shape, 16);
@@ -747,7 +750,7 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 			}
 			else fprintf(stderr, "ca_scene: out of memory: the root of context %u of client %u is never painted\n", (unsigned)msg_ctx, (unsigned)S->ctx);
 		}
-		else if (op == 3 || op == 0x1a || op == 0x1c || op == 0x1d || op == 0x1e || op == 0xb || op == 0xc) u64(&r);
+		else if (op == 3 || op == 0x1a || op == 0x1c || op == 0x1d || op == 0x1e || op == 0x26 || op == 0xb || op == 0xc) u64(&r);		/* 0x26: a double like 0x1d and 0x1e (a time), the commit trailer of every small commit seen in captures: 1d + 8 bytes, 26 + 8 bytes, 1e + 8 bytes, 0; it dropped the rest of the commit */
 		else if (op == 9) { u8(&r); u8(&r); }
 		else if (op == 8) payload_cf(&r, S ? S->ctx : 0, msg_ctx);
 		else if (op == 10) skip_cf(&r, 0);
@@ -763,7 +766,7 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 			r.p = q; skipped++;
 		}
 		else if (op == 0x1f) u8(&r);
-		else { static int nunk; if (nunk++ < 200) fprintf(stderr, "ca_scene: context %u: unknown command %#x at %zu of %zu: the rest of the commit is dropped\n", (unsigned)msg_ctx, op, r.p - 1, r.n); break; }
+		else { static int nunk; if (nunk++ < 200) fprintf(stderr, "ca_scene: context %u: unknown command %#x at %zu of %zu: the rest of the commit is dropped\n", (unsigned)msg_ctx, op, r.p - 1, r.n); if (getenv("CA_DEBUG_UNK")) { for (size_t z = r.p > 16 ? r.p - 16 : 0; z < r.n && z < r.p + 24; z++) fprintf(stderr, " %02x", r.b[z]); fprintf(stderr, "\n"); } break; }
 	}
 	for (int k = 0; S && k < S->nroots; k++) if (S->roots[k].used && S->roots[k].ctx == msg_ctx) S->roots[k].dirty = 1;	/* only the roots whose context committed are painted again (ca_scene_root_take_dirty) */
 	images_gc();
