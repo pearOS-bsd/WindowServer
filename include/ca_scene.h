@@ -5,6 +5,8 @@
 #include <stdint.h>
 #include <stddef.h>
 typedef uint8_t *(*ca_ool_fn)(void *ctx, int msg, int desc, size_t *size);	/* the out-of-line data of descriptor desc of the msg-th complex message: malloc'd, or NULL */
+typedef int (*ca_chameleon_fn)(float rgb[3]);	/* the colour of the chameleon (the window server's tint of the desktop picture, 0..1 per channel): 1 when there is one */
+void ca_set_chameleon_source(ca_chameleon_fn fn);	/* a CAChameleonLayer paints this colour at its opacity (none: nothing, as the Mac's render server does without a chameleon colour); asked at every root painted */
 void ca_set_dir(const char *dir);
 void ca_set_ool_loader(ca_ool_fn fn, void *ctx);	/* default: files in the directory */
 void ca_reset(void);

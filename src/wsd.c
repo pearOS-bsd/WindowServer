@@ -11,6 +11,7 @@
 #include <sys/user.h>
 #include <sys/stat.h>
 #endif
+#include "ca_scene.h"
 #include "ws.h"
 #include "ws_backend.h"
 #include "ws_ipc.h"
@@ -61,6 +62,7 @@ static int uid_has_session(uid_t u) { sess_refresh(); for (int i = 0; i < sess_n
 #define MAXCONN 128
 
 ws_server *srv;
+static int chameleon_source(float rgb[3]) { return srv ? ws_server_chameleon_color(srv, rgb) : 0; }
 int wsd_screen_w = 1280, wsd_screen_h = 800;
 static ws_surface *screen;
 static int running = 1;
@@ -1690,6 +1692,7 @@ int main(int argc, char **argv)
 	wsd_screen_w = w; wsd_screen_h = h;
 	signal(SIGPIPE, SIG_IGN);
 	srv = ws_server_new(w, h); if (getenv("WSD_SPLASH")) ws_server_set_splash(srv, 1);
+	ca_set_chameleon_source(chameleon_source);
 	screen = ws_surface_new(w, h);
 	if (!srv || !screen) { fprintf(stderr, "WindowServer: out of memory\n"); return 1; }
 	if (!strcmp(renderer, "gl")) {
