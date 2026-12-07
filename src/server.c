@@ -74,7 +74,7 @@ struct ws_server {
 	ws_compositor *comp;
 	int cx, cy, buttons, cursor_visible;
 	uint32_t active_space; int reveal_top, reveal_bottom;       /* the space on the screen (0: the desktop); in a full-screen space the menu bar and the Dock come back while the pointer rests at the top / bottom edge */
-	ws_wid wdrag; int wdx, wdy; void (*moved_cb)(ws_wid);		/* a window the window server drags with the pointer (SLSPackagesDragWindowRelativeToMouse): its id, where in it the pointer holds it, who is told when it moved */
+	ws_wid wdrag; int wdx, wdy; void (*moved_cb)(ws_wid), (*drag_end_cb)(ws_wid);		/* a window the window server drags with the pointer (SLSPackagesDragWindowRelativeToMouse): its id, where in it the pointer holds it, who is told when it moved */
 	ws_wid grab, key_win; uint32_t active_owner; uint32_t key_pending[8]; int nkey_pending;	/* key_pending: the connections of an application that was activated with no window on the screen yet: its next window ordered in takes the keyboard */       /* the application that had key focus last: its menu bar is the one on the screen */
 	ws_event_sink sink; void *sink_ctx;
 	uint64_t gen;
@@ -868,6 +868,7 @@ void ws_server_decouple(ws_server *s, uint32_t owner, int on)
 }
 
 void ws_server_set_window_moved_cb(ws_server *s, void (*cb)(ws_wid)) { s->moved_cb = cb; }
+void ws_server_set_window_drag_end_cb(ws_server *s, void (*cb)(ws_wid)) { s->drag_end_cb = cb; }
 /* SLSPackagesDragWindowRelativeToMouse: from now on the window follows the pointer while the left button is down; (gx, gy): where in the window the pointer holds it (< 0: where the pointer is now).  0 or -1 (the button is not down) */
 int ws_server_begin_window_drag(ws_server *s, ws_wid id, int gx, int gy)
 {
@@ -899,7 +900,7 @@ void ws_server_mouse(ws_server *s, int x, int y, int buttons)
 				}
 			}
 			else s->wdrag = 0;
-		} else { ws_wid id = s->wdrag; s->wdrag = 0; if (s->moved_cb) s->moved_cb(id); }
+		} else { ws_wid id = s->wdrag; s->wdrag = 0; if (s->moved_cb) s->moved_cb(id); if (s->drag_end_cb) s->drag_end_cb(id); }
 	}
 	if (s->active_space) { int rt = y <= (s->reveal_top ? 32 : 1), rb = y >= s->h - (s->reveal_bottom ? 96 : 2); if (rt != s->reveal_top || rb != s->reveal_bottom) { s->reveal_top = rt; s->reveal_bottom = rb; bump(s); } }
 	if (moved) track_update(s, x, y);
