@@ -255,6 +255,7 @@ int ws_server_present_rect(const ws_server *, ws_rect *r);
 void ws_server_overdraw(ws_server *, ws_rect r);
 void ws_server_force_full(ws_server *);
 void ws_server_desktop_color(ws_server *, float rgb[3]);
+int ws_server_chameleon_color(ws_server *, float rgb[3]);	/* the mean colour of the desktop picture (the tint of CAChameleonLayers), 0 while there is none */
 /* system-wide frame rate (src/fps.c): every presented frame is reported, the rate is over the last second; ws_draw_fps puts "NN FPS | x.x ms" in the top right corner */
 void ws_fps_frame(double compose_ms);
 void ws_fps_rect(int screen_w, int *x, int *y, int *w, int *h);              /* the rectangle ws_draw_fps can draw in */
