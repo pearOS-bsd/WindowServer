@@ -445,7 +445,7 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 						layer_t *lf = get(g_flayer);
 						if (vp && lf) {
 							if (!lf->gp) { lf->gp = calloc(100, sizeof *lf->gp); lf->gset = calloc(100, 1); }
-							if (lf->gp && lf->gset) { for (uint32_t q = 0; q < vn && q < 4; q++) { double d; memcpy(&d, vp + 8 * q, 8); lf->gp[key - 0x14d][q] = (float)d; } lf->gset[key - 0x14d] = 1; }
+							if (lf->gp && lf->gset) { for (uint32_t q = 0; q < vn && q < 4; q++) { double d; memcpy(&d, vp + 8 * q, 8); lf->gp[key - 0x14d][q] = (float)d; if (getenv("CA_DEBUG_GKEYS")) fprintf(stderr, "ca_scene: gkey layer %llx %#x[%u] = %g\n", (unsigned long long)g_flayer, key, q, d); } lf->gset[key - 0x14d] = 1; }
 						}
 					} else if (name == 280 && key == 400 && r->p < r->n && r->b[r->p] == 0x3e && g_flayer) {		/* gaussianBlur inputRadius */
 						u8(r); uint32_t vn = u32(r); const uint8_t *vp = raw(r, 8ULL * vn);
@@ -504,7 +504,7 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 		if (ct) { ct->cls = 'S'; ct->sdf_kind = kind; ct->sdf_merge = mg != 0; memcpy(&ct->sdf_smooth, &sm, 4); memcpy(&ct->sdf_gauss, &ga, 4); memcpy(&ct->sdf_off, &eo, 4); }
 		break; }
 	case 0x40: u32(r); u64(r); skip_cf(r, 0); u8(r); break;		/* SeparatedOptions: i32, i64, a CF dictionary, i8 */
-	case 7: u32(r); break;		/* Object (QuartzCore decode_object: a bare Object: its flags) */
+	case 7: u32(r); if (ct) ct->cls = 'C'; break;		/* Object (QuartzCore decode_object: a bare Object: its flags): the render object of a CAChameleonLayer (CA::Render::ChameleonLayer has Object::encode as its encode, type 7; -[CAChameleonLayer _copyRenderLayer:] makes it with a zero colour) */
 	case 0x14: {		/* GradientLayer: Object flags, Gradient (vm_size_t n, i32 width = 5, i32 flags, n*5*4 bytes, locations n*4 if flags & 2, interpolations n*0x20-0x20 if flags & 4), 2 x 2 cgfloats, 2 x 2 cgfloats, atom, i32, a texture object if Object flags bit 11, colorspace */
 		uint32_t of = u32(r); uint64_t n = u64(r); u32(r); uint32_t fl = u32(r) & 0xff;
 		size_t gv = r->p; if (n) { raw(r, 20 * n); if (fl & 2) raw(r, 4 * n); if ((fl & 4) && n > 0) raw(r, 0x20 * n - 0x20); }
@@ -888,6 +888,8 @@ static float half(uint16_t h)
 	float f; memcpy(&f, &o, 4); return f;
 }
 typedef struct { uint8_t *px; int w, h, stride; int clip, cx0, cy0, cx1, cy1; int plusl; } ca_canvas;	/* clip: the painting is limited to the rectangle cx0, cy0 .. cx1, cy1 (canvas pixels, rows from the top): the masksToBounds layers on the way down the tree */
+static ca_chameleon_fn cham_src; static float cham_rgb[3]; static int cham_have;	/* the colour of the desktop tint (see ca_set_chameleon_source) */
+void ca_set_chameleon_source(ca_chameleon_fn fn) { cham_src = fn; }
 static void blend(ca_canvas *win, int x, int y, int r, int g, int b, int a)
 {
 	if (x < 0 || y < 0 || x >= win->w || y >= win->h || a <= 0) return;
@@ -1126,6 +1128,11 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 	int H = win->h;
 	if (!l || depth > 64) return;
 	int defer_base = defer_n;
+	if (depth == 0 && defer_n == 0) {	/* the chameleon colour of this paint: from the window server, or CA_CHAMELEON=r,g,b (0..255) in the offline tools */
+		const char *ce = getenv("CA_CHAMELEON"); int r8, g8, b8;
+		if (ce && sscanf(ce, "%d,%d,%d", &r8, &g8, &b8) == 3) { cham_rgb[0] = r8 / 255.0f; cham_rgb[1] = g8 / 255.0f; cham_rgb[2] = b8 / 255.0f; cham_have = 1; }
+		else cham_have = cham_src ? cham_src(cham_rgb) : 0;
+	}
 	if (depth == 0 && defer_n == 0) {		/* the portals of the tree are looked at again at every root: what they hide and what is painted after the tree.  On by default; the file /tmp/ca-nodefer (a debugging aid) switches it off */
 		for (int k = 0; k < npsrc_marked; k++) { layer_t *pl = find(psrc_marked[k]); if (pl) pl->portal_hidden = pl->portal_defer = 0; }
 		npsrc_marked = 0;
@@ -1168,6 +1175,10 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 				double ay = 0.5 * (erf((cy_ - 0) / (sg * 1.41421356)) - erf((cy_ - ih) / (sg * 1.41421356)));
 				int al = (int)(so * ax * ay * 255); if (al > 0) blend(win, bx + i, by + j, 0, 0, 0, al);
 			}
+		}
+		if (l->cls == 'C' && cham_have) {	/* CAChameleonLayer ('desktop tint' of NSVisualEffectView's materials): CA::OGL::render_subclass(ChameleonLayer) draws a solid background of the render context's chameleon colour (CARenderContextSetChameleonColor: the window server's tint of the desktop picture behind the window) at the layer's opacity, and nothing while the context has none.  Measured on the Mac (Dark, fill 0.1176 + tint at opacity 0.1 over the clouds picture): window background 42 / 41 / 42 = 30 + 0.1 * (the picture's mean 151 / 150 / 154 - 30) */
+			int fr = (int)(cham_rgb[0] * 255 + 0.5), fg = (int)(cham_rgb[1] * 255 + 0.5), fb = (int)(cham_rgb[2] * 255 + 0.5), fa = (int)(op2 * 255 + 0.5);
+			for (int j = 0; j < ih; j++) for (int i = 0; i < iw; i++) blend(win, bx + i, by + j, fr, fg, fb, fa);
 		}
 		if (a > 0) {
 			double cr = l->cr > 0 ? l->cr : 0, hm = (l->w < l->h ? l->w : l->h) / 2.0;	/* cornerRadius: the fill is a rounded rectangle (the radius is at most half the short side) */

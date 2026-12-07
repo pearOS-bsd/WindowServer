@@ -1136,6 +1136,21 @@ void ws_window_damage(ws_server *s, ws_wid id, const ws_rect *r)
 }
 
 void ws_server_clear_damage(ws_server *s) { for (size_t i = 0; i < s->n; i++) { s->win[i].has_dmg = 0; s->win[i].full_dmg = 0; } }
+/* the chameleon colour of the render contexts (CARenderContextSetChameleonColor: the tint a CAChameleonLayer paints, "desktop tinting" of the windows): the mean colour of the desktop picture,
+ * sampled every 8th pixel.  Measured on the Mac: the mean of the clouds picture under the Finder window, 151 / 150 / 154, at a layer opacity of 0.1 over the fill 30 gives its window background 42 / 41 / 42. */
+int ws_server_chameleon_color(ws_server *s, float rgb[3])
+{
+	for (size_t i = s->n; i-- > 0;) {
+		window *w = &s->win[i];
+		if (!WS_DESKTOP_PICTURE_LEVEL(w->level) || !w->on_screen || !w->backing || !w->backing->px || w->backing->w < 16 || w->backing->h < 16) continue;
+		const ws_surface *b = w->backing; double sum[3] = { 0, 0, 0 }; long n = 0;
+		for (int y = 4; y < b->h; y += 8) for (int x = 4; x < b->w; x += 8) { const uint8_t *q = (const uint8_t *)b->px + (size_t)y * b->stride + x * 4; if (q[3] == 0) continue; sum[0] += q[2] * 255.0 / q[3]; sum[1] += q[1] * 255.0 / q[3]; sum[2] += q[0] * 255.0 / q[3]; n++; }
+		if (n < 16) continue;
+		for (int k = 0; k < 3; k++) rgb[k] = (float)(sum[k] / n / 255.0);
+		return 1;
+	}
+	return 0;
+}
 void ws_server_desktop_color(ws_server *s, float rgb[3]) { (void)s; rgb[0] = rgb[1] = rgb[2] = 37.0f / 255.0f; }
 void ws_draw_cursor(ws_server *s, ws_surface *screen) { if (ws_cursor_visible(s)) draw_cursor(s, screen); }
 
