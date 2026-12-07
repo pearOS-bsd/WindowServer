@@ -1394,23 +1394,32 @@ static void compose_impl(ws_server *s, ws_surface *screen, int reference)
 		if (v[i]->mesh) {}       /* a window drawn through its mesh (the genie): its blur / glass stays out, else the backdrop of the unwarped rectangle stayed blurred (a blur spot) and every frame paid for it */
 		else if (v[i]->nglass > 0) {                                               /* the glass material (the Dock's bar, the menu bar, glass views): the window's shapes melt into one */
 			ws_surface *pre = NULL;
+			/* a window moved by its transform (WindowManager's "click wallpaper to reveal desktop" slides it with SetWindowTransform): its glass and the content below it travel with the picture; drawn at the
+			 * frame they stayed behind as a ghost of the window (white content with the icons, empty glass shapes).  A translation moves them; any other transform (a zoom) leaves out the glass and
+			 * draws the content below through the transform. */
+			float gtx = 0, gty = 0; int gxf = v[i]->has_xf;
+			if (gxf && fabsf(v[i]->xf[0] - 1) < 1e-3f && fabsf(v[i]->xf[3] - 1) < 1e-3f && fabsf(v[i]->xf[1]) < 1e-3f && fabsf(v[i]->xf[2]) < 1e-3f) { gtx = v[i]->xf[4]; gty = v[i]->xf[5]; gxf = 0; }
+			int gfx = (int)floorf(v[i]->frame.x + gtx + 0.5f), gfy = (int)floorf(v[i]->frame.y + gty + 0.5f);
 			if (v[i]->has_under && v[i]->under) {	/* the content below the glass first: the glass reads it */
 				int sb = 0; for (int q = 0; q < v[i]->nglass; q++) if (v[i]->glass[q].src_blur > 0) sb = 1;
 				if (sb && (pre = ws_surface_new(screen->w, screen->h))) for (int y = 0; y < screen->h; y++) memcpy(pre->px + (size_t)y * pre->stride, screen->px + (size_t)y * screen->stride, (size_t)screen->w * 4);	/* the screen before it: a gaussianBlur backdrop blurs only that */
 				if (s->comp->flush) s->comp->flush(s->comp);
 				{ int ucr = EFF_CR(v[i]); ws_surface *ur = ucr > 0 ? round_corners(v[i]->under, ucr) : NULL;	/* the content below the glass is cut to the window shape too */
-				  s->comp->over(s->comp, screen, v[i]->frame.x, v[i]->frame.y, ur ? ur : v[i]->under, EFFA(v[i]), all);
+				  if (gxf) { int uxo = 0, uyo = 0; ws_surface *xs2 = xform_surface(v[i], ur ? ur : v[i]->under, &uxo, &uyo); if (xs2) { s->comp->over(s->comp, screen, v[i]->frame.x + uxo, v[i]->frame.y + uyo, xs2, EFFA(v[i]), all); if (s->comp->flush) s->comp->flush(s->comp); ws_surface_free(xs2); } }
+				  else s->comp->over(s->comp, screen, gfx, gfy, ur ? ur : v[i]->under, EFFA(v[i]), all);
 				  if (ur) { if (s->comp->flush) s->comp->flush(s->comp); ws_surface_free(ur); } }
 				if (s->comp->flush) s->comp->flush(s->comp);
-				ws_glass_pre = pre; ws_glass_under = v[i]->under; ws_glass_under_x = v[i]->frame.x; ws_glass_under_y = v[i]->frame.y;
+				ws_glass_pre = pre; ws_glass_under = v[i]->under; ws_glass_under_x = gfx; ws_glass_under_y = gfy;
 			}
 			if (s->comp->flush) s->comp->flush(s->comp);
-			ws_glass_regions(screen, v[i]->glass, v[i]->nglass, v[i]->frame.x, v[i]->frame.y);
+			if (!gxf) ws_glass_regions(screen, v[i]->glass, v[i]->nglass, gfx, gfy);
 			ws_glass_pre = NULL; ws_glass_under = NULL; ws_surface_free(pre);
 		} else if (v[i]->blur_radius > 0) {                                          /* blur what is behind the window (sigma = radius / 2: an estimate) */
 			if (s->comp->flush) s->comp->flush(s->comp);
 			float sg = ws_blur_sigma(v[i]->blur_radius); int m = (int)ceilf(3.0f * sg);
-			ws_blur_region(screen, (ws_rect){ v[i]->frame.x - m, v[i]->frame.y - m, v[i]->frame.w + 2 * m, v[i]->frame.h + 2 * m }, v[i]->frame, sg);   /* the backdrop beyond the edges feeds the blur */
+			ws_rect bf = v[i]->frame; int bskip = 0;      /* a window moved by its transform (reveal desktop): the blur goes where the picture is; a transform that is not a translation draws no blur */
+			if (v[i]->has_xf) { if (fabsf(v[i]->xf[0] - 1) < 1e-3f && fabsf(v[i]->xf[3] - 1) < 1e-3f && fabsf(v[i]->xf[1]) < 1e-3f && fabsf(v[i]->xf[2]) < 1e-3f) { bf.x += (int)floorf(v[i]->xf[4] + 0.5f); bf.y += (int)floorf(v[i]->xf[5] + 0.5f); } else bskip = 1; }
+			if (!bskip) ws_blur_region(screen, (ws_rect){ bf.x - m, bf.y - m, bf.w + 2 * m, bf.h + 2 * m }, bf, sg);   /* the backdrop beyond the edges feeds the blur */
 		}
 		{
 			const ws_surface *px = (v[i]->content && v[i]->committed) ? (v[i]->front ? v[i]->front : v[i]->content) : v[i]->backing;

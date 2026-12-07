@@ -354,6 +354,32 @@ static void test_transform(void)
 	ws_surface_free(scr); ws_server_free(srv);
 }
 
+/* "Click wallpaper to reveal desktop": WindowManager slides a window with SetWindowTransform.  The content below the window's glass and the glass travel with the picture: nothing of the window stays at
+ * its frame (a ghost of white content and empty glass shapes did, glass/bugs) */
+static void test_transform_glass(void)
+{
+	ws_server *srv = ws_server_new(400, 200);
+	ws_surface *scr = ws_surface_new(400, 200);
+	ws_wid bg = ws_create_window(srv, (ws_rect){ 0, 0, 400, 200 }), w = ws_create_window(srv, (ws_rect){ 50, 40, 200, 100 });
+	ws_fill(ws_window_backing(srv, bg), (ws_rect){ 0, 0, 400, 200 }, 0, 0, 1, 1);
+	ws_order_window(srv, bg, WS_ABOVE, 0); ws_order_window(srv, w, WS_ABOVE, 0);
+	ws_surface *u = ws_window_under(srv, w, 200, 100); ws_fill(u, (ws_rect){ 0, 0, 200, 100 }, 1, 1, 1, 1);
+	ws_window_set_has_under(srv, w, 1);
+	ws_set_window_glass(srv, w, (ws_rect){ 10, 10, 100, 40 }, 12, 1);
+	ws_compose_scene(srv, scr);
+	CHECK(PX(100, 100) == 0xffffffffu);                                                  /* the content below the glass is at the frame */
+	float m[6] = { 1, 0, 0, 1, 120, 0 };
+	CHECK(ws_set_window_transform(srv, w, m) == 0);
+	ws_compose_scene(srv, scr);
+	CHECK(PX(100, 100) == 0xff0000ffu);                                                  /* the frame shows the backdrop again */
+	CHECK(PX(60, 50) == 0xff0000ffu && PX(150, 130) == 0xff0000ffu);                     /* no glass or content at the old place (the glass shape was at 60..160 x 50..90) */
+	CHECK(PX(220, 100) == 0xffffffffu);                                                  /* the content is where the picture is: 170..370 */
+	m[4] = 0; CHECK(ws_set_window_transform(srv, w, m) == 0);
+	ws_compose_scene(srv, scr);
+	CHECK(PX(100, 100) == 0xffffffffu);                                                  /* back */
+	ws_surface_free(scr); ws_server_free(srv);
+}
+
 /* backdrop blur: a half-transparent window with blur radius shows a blurred copy of what is behind it */
 static void test_blur(void)
 {
@@ -569,7 +595,7 @@ int main(void)
 	ws_surface_free(scr);
 	ws_server_free(srv);
 	test_walk(); test_shadow_props(); test_glass(); test_menu_material();
-	test_transform();
+	test_transform(); test_transform_glass();
 	test_invert();
 	test_brightness();
 	test_capture_exclude(); test_global_clip(); test_display_fade(); test_gamma();
