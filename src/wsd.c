@@ -356,6 +356,23 @@ static size_t evrec_to_datagram(const uint8_t *r, size_t n, uint8_t *o, size_t c
 }
 /* the window server moved a window of a Mac client itself (the status bar layout): its AppKit is told with an AppKit-defined event, subtype 4 (NSEventSubtypeWindowMoved), for that
  * window, as on the Mac (decompiled: -[NSWindow _internalHandleAppKitDefinedEvent:] -> -_windowMoved: -> NSCGSWindow -frame); without it NSStatusBarWindow keeps the frame it had. */
+/* the end of a drag the window server did (SLSPackagesDragWindowRelativeToMouse): AppKit's monitor of the drag (-[NSWindow _dragWindowRelativeToMouseDown:options:completionHandler:]) ends it on a mouse up or on an
+ * AppKit-defined event of subtype 0x15 (decompiled block); the button of the application's tracking went up inside the window server, so the application is told with that event, for the window */
+void wsd_tell_window_drag_end(uint32_t wid)
+{
+	conn *c = wsd_conn_by_id(ws_window_owner(srv, wid));
+	ws_rect f = { 0, 0, 0, 0 };
+	uint8_t rec[256], dg[384];
+	static uint32_t evno2 = 0x7b000;
+	if (!c || !c->mach || c->efd < 0) return;
+	ws_window_frame(srv, wid, &f);
+	size_t n = ws_evrec_make_appkit(rec, sizeof rec, 0x15, wid, (float)f.x, (float)f.y, 0, 0);
+	struct timespec tsp; clock_gettime(CLOCK_MONOTONIC, &tsp);
+	size_t dn = n ? evrec_to_datagram(rec, n, dg, sizeof dg, wid, ++evno2, (float)f.x, (float)f.y, (uint64_t)tsp.tv_sec * 1000000000ull + (uint64_t)tsp.tv_nsec) : 0;
+	if (dn) wsd_datagram_push(c, 0, dg, (uint32_t)dn);
+	if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer: drag of window %u ended: AppKit-defined event (subtype 0x15) to conn %u\n", wid, c->id);
+}
+
 void wsd_tell_window_moved(uint32_t wid)
 {
 	conn *c = wsd_conn_by_id(ws_window_owner(srv, wid));
@@ -723,6 +740,15 @@ static int do_simple(conn *c, const uint8_t *buf, size_t len)
 {
 	const mach_msg_header_t *h = (const mach_msg_header_t *)buf;
 	switch (h->msgh_id) {
+	case SLS_MSG_PackagesDragWindowRelativeToMouse: {          /* __XPackagesDragWindowRelativeToMouse (decompiled): wid@0x20, the point (two floats)@0x24 / @0x28, options u64@0x2c, size 0x34; no reply port (answered all the same, see below).  The window server drags the window with the pointer until the left button goes up and tells the application of each move (AppKit-defined event: window moved) */
+		if (len < 0x34) return reply_simple(c->fd, h, MIG_BAD_ARGUMENTS);
+		uint32_t wid; float fx, fy; memcpy(&wid, buf + 0x20, 4); memcpy(&fx, buf + 0x24, 4); memcpy(&fy, buf + 0x28, 4);
+		if (!holds_rights(c, wid)) return reply_simple(c->fd, h, CGS_ERROR_FAILURE);
+		ws_rect f; int gx = -1, gy = -1; if (!ws_window_frame(srv, wid, &f)) { gx = (int)fx - f.x; gy = (int)fy - f.y; }
+		int rc = ws_server_begin_window_drag(srv, wid, gx, gy);
+		if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer: drag of window %u at %g,%g: %s\n", wid, fx, fy, rc ? "refused (button not down)" : "started");
+		return reply_simple(c->fd, h, 0);		/* the answer is not part of the Mac's routine (a message without a reply), but wsbridge reads the answer of every request that has no reply port and drops it (forward(): it blocks in recvmsg until WindowServer answers): without it the front of the client stood still, no wake, no request got through, the Finder's menus and test aids were dead after the first title bar click */
+	}
 	case SLS_MSG_TerminateWindow: {
 		if (!simple_ok(h, len, sizeof(sls_terminate_req))) return reply_simple(c->fd, h, MIG_BAD_ARGUMENTS);
 		const sls_terminate_req *q = (const void *)buf;
@@ -1693,6 +1719,8 @@ int main(int argc, char **argv)
 	signal(SIGPIPE, SIG_IGN);
 	srv = ws_server_new(w, h); if (getenv("WSD_SPLASH")) ws_server_set_splash(srv, 1);
 	ca_set_chameleon_source(chameleon_source);
+	ws_server_set_window_moved_cb(srv, wsd_tell_window_moved);
+	ws_server_set_window_drag_end_cb(srv, wsd_tell_window_drag_end);
 	screen = ws_surface_new(w, h);
 	if (!srv || !screen) { fprintf(stderr, "WindowServer: out of memory\n"); return 1; }
 	if (!strcmp(renderer, "gl")) {
