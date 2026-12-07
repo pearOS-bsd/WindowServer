@@ -888,7 +888,16 @@ void ws_server_mouse(ws_server *s, int x, int y, int buttons)
 	if (s->wdrag) {		/* the window server drags the window (AppKit's title bar / toolbar drag): the window follows the pointer while the left button is down; its top never goes above the menu bar */
 		if (buttons & 1) {
 			window *dw = get(s, s->wdrag);
-			if (dw) { int nx = x - s->wdx, ny = y - s->wdy; if (ny < 30) ny = 30; if (nx != dw->frame.x || ny != dw->frame.y) { ws_move_window(s, s->wdrag, nx, ny); if (s->moved_cb) s->moved_cb(s->wdrag); } }
+			if (dw) {
+				int nx = x - s->wdx, ny = y - s->wdy; if (ny < 30) ny = 30;
+				if (nx != dw->frame.x || ny != dw->frame.y) {
+					int ddx_ = nx - (int)dw->frame.x, ddy_ = ny - (int)dw->frame.y;
+					ws_move_window(s, s->wdrag, nx, ny);
+					/* the render windows (owner 0, the window server's windows that show the client's layers: sls_render_bound_window) go with the window they show; the application moves them itself when it moves the window with SLSMoveWindow */
+					for (size_t i = 0; i < s->n; i++) { window *rw = &s->win[i]; if (rw->owner == 0 && rw->id != s->wdrag && sls_render_bound_window(rw->id) == s->wdrag) ws_move_window(s, rw->id, (int)rw->frame.x + ddx_, (int)rw->frame.y + ddy_); }
+					if (s->moved_cb) s->moved_cb(s->wdrag);
+				}
+			}
 			else s->wdrag = 0;
 		} else { ws_wid id = s->wdrag; s->wdrag = 0; if (s->moved_cb) s->moved_cb(id); }
 	}
