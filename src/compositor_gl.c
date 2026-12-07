@@ -716,8 +716,8 @@ static const char *FILL_FS =
 /* The rim light of regular glass: the SDF effect CASDFKeyFillHighlightEffect that NSGlassEffectView / SwiftUI put on every glass shape (the same object in Light and Dark: keyAngle -pi/4, fillAngle 3 pi/4, both spreads pi/2, amounts 0.5,
  * curvature 0.7; layer dump of the real Finder, Solarium/docs/FINDER-GLASS.md section 5b).  glass_background_sdf does not draw it (white on white hides it in Light; in Dark the Mac's capsules have a 1 px edge of 72 over a fill of 46).
  * Measured on the Mac (Dark, Back/Forward capsule, 18 px corner radius, sampled round the arc): the edge pixel is brightest where the outward normal points to angle - 3 pi/4 and + pi / 4 (the lights' angles are the direction along the
- * edge, so the lit normal is a quarter turn from them), 77 over 46 there, 70 on the four flat sides, 46 (no rim) where the normal points to - pi/4 and 3 pi/4: a cosine over the spread (pi/2) from each light's lit normal, w = max(0, n . kn) + max(0, n . fn).
- * The lit edge is one pixel wide (the row just inside the shape) and its alpha is 0.148 at w = 1 (31 levels of 209 over the fill). */
+ * edge, so the lit normal is a quarter turn from them): 77 over a fill of 46 there, 70 to 73 on the four flat sides (45 degrees off), 55 at 60 and 75 degrees, 46 (no rim) at 90 degrees: a ramp w = clamp(1.6 (1 - |delta| / (pi/2)), 0, 1)
+ * from the nearer lit normal.  The lit edge is one pixel wide (the row just inside the shape) and its alpha is 0.148 at w = 1 (31 levels of 209 over the fill). */
 static const char *RIM_FS =
 	"#version 300 es\n"
 	"precision highp float;\n"
@@ -733,7 +733,8 @@ static const char *RIM_FS =
 	"    float band = clamp(1.0 - abs(din - 0.5), 0.0, 1.0);\n"
 	"    if (band <= 0.0) { o = dst; return; }\n"
 	"    vec2 n = length(m) > 0.0 ? normalize(sign(q) * m) : (a.x > a.y ? vec2(sign(q.x), 0.0) : vec2(0.0, sign(q.y)));\n"
-	"    float w = max(0.0, dot(n, vec2(-0.70710678, -0.70710678))) + max(0.0, dot(n, vec2(0.70710678, 0.70710678)));\n"
+	"    float th = atan(n.y, n.x); float d1 = abs(mod(th + 2.35619449 + 3.14159265, 6.28318531) - 3.14159265), d2 = abs(mod(th - 0.78539816 + 3.14159265, 6.28318531) - 3.14159265);\n"
+	"    float w = clamp(1.6 * (1.0 - min(d1, d2) / 1.57079633), 0.0, 1.0);\n"
 	"    float al = clamp(u_amp * w * band, 0.0, 1.0);\n"
 	"    o = vec4(dst.rgb * (1.0 - al) + vec3(al), dst.a + al * (1.0 - dst.a));\n"
 	"}\n";
