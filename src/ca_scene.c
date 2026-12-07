@@ -1195,6 +1195,15 @@ static int pocket_mask(layer_t *bl, int iw, int ih, float *m, float *ms)
 	}
 	free(px); return 1;
 }
+/* The picture behind the scroll view (BackgroundReplay of the pocket's LuminanceAdjustment: what is behind the scroll view, not its content): the canvas as it was before the scroll view's sublayers were painted */
+static uint8_t *pocket_bgpx; static int pocket_bgx, pocket_bgy, pocket_bgw, pocket_bgh;
+static int has_pocket(layer_t *l)		/* a child that has a variableBlur backdrop with a portal in it: NSScrollPocket */
+{
+	for (int i = 0; i < l->nsubs; i++) { layer_t *c = find(l->subs[i]); if (!c) continue;
+		for (int k = 0; k < c->nsubs; k++) { layer_t *d = find(c->subs[k]); if (!d || !d->vblur || d->cls != 'B') continue;
+			for (int j = 0; j < d->nsubs; j++) { layer_t *p = find(d->subs[j]); if (p && p->cls == 'P' && p->portal_src) return 1; } } }
+	return 0;
+}
 /* What the pocket does to the canvas under it (premultiplied BGRA): the content is blurred with a radius that follows the sharpened mask and covered with the window's background (it fades out: the alpha goes down by 0.85 times the mask) */
 static void pocket_effect(ca_canvas *win, layer_t *bl, int bx, int by, int iw, int ih, double op)
 {
@@ -1217,9 +1226,10 @@ static void pocket_effect(ca_canvas *win, layer_t *bl, int bx, int by, int iw, i
 		size_t mi = (size_t)(y0 - by + j) * iw + (x0 - bx + i);
 		double t = sqrt(ms[mi] * op) * (NL - 1); int k0 = (int)t; if (k0 >= NL - 1) k0 = NL - 2; double u = t - k0;
 		const float *a = lv[k0] + ((size_t)j * w + i) * 4, *b = lv[k0 + 1] + ((size_t)j * w + i) * 4;
-		double cover = 1.0 - 0.85 * m[mi] * op; if (cover < 0) cover = 0;
+		double kc = 0.85 * m[mi] * op; if (kc > 1) kc = 1;
 		uint8_t *p = win->px + (size_t)(y0 + j) * win->stride + (size_t)(x0 + i) * 4;
-		for (int c = 0; c < 4; c++) { double v = (a[c] + (b[c] - a[c]) * u) * cover * 255.0 + 0.5; p[c] = (uint8_t)(v > 255 ? 255 : v < 0 ? 0 : v); }
+		const uint8_t *bgp = NULL; { int bx_ = x0 + i - pocket_bgx, by_ = y0 + j - pocket_bgy; if (pocket_bgpx && bx_ >= 0 && by_ >= 0 && bx_ < pocket_bgw && by_ < pocket_bgh) bgp = pocket_bgpx + ((size_t)by_ * pocket_bgw + bx_) * 4; }
+		for (int c = 0; c < 4; c++) { double v = ((a[c] + (b[c] - a[c]) * u) * (1.0 - kc) + (bgp ? bgp[c] / 255.0 * kc : 0.0)) * 255.0 + 0.5; p[c] = (uint8_t)(v > 255 ? 255 : v < 0 ? 0 : v); }
 	}
 	for (int k = 0; k < NL; k++) free(lv[k]);
 	free(m); free(ms);
@@ -1403,9 +1413,16 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 		if (!l) { win->plusl = saved_pl; win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1; return; }
 	}
 	if (l->vblur && l->cls == 'B' && op2 > 0 && l->w > 0 && l->h > 0 && access("/tmp/ca-nopocket", F_OK) != 0) pocket_effect(win, l, (int)x, (int)(H - (y + l->h)), (int)l->w, (int)l->h, op2);		/* NSScrollPocket's blur: see pocket_effect */
+	uint8_t *sv_bgpx = pocket_bgpx; int sv_bgx = pocket_bgx, sv_bgy = pocket_bgy, sv_bgw = pocket_bgw, sv_bgh = pocket_bgh, own_bg = 0;
+	if (op2 > 0 && depth > 0 && l->w > 0 && l->h > 0 && has_pocket(l)) {		/* a scroll view with a pocket: its sublayers are painted over the picture that is there now */
+		int sx0 = (int)x < 0 ? 0 : (int)x, sy0 = (int)(H - (y + l->h)) < 0 ? 0 : (int)(H - (y + l->h)), sx1 = (int)(x + l->w) > win->w ? win->w : (int)(x + l->w), sy1 = (int)(H - y) > win->h ? win->h : (int)(H - y);
+		if (sx1 > sx0 && sy1 > sy0 && (long)(sx1 - sx0) * (sy1 - sy0) <= 4000000) { uint8_t *bp = malloc((size_t)(sx1 - sx0) * (sy1 - sy0) * 4);
+			if (bp) { for (int yy = sy0; yy < sy1; yy++) memcpy(bp + (size_t)(yy - sy0) * (sx1 - sx0) * 4, win->px + (size_t)yy * win->stride + (size_t)sx0 * 4, (size_t)(sx1 - sx0) * 4); pocket_bgpx = bp; pocket_bgx = sx0; pocket_bgy = sy0; pocket_bgw = sx1 - sx0; pocket_bgh = sy1 - sy0; own_bg = 1; } }
+	}
 	int sub_blurred = 0;
 	if (l->gblur > 0 && l->cls != 'B' && !l->vblur && l->nsubs > 0 && op2 > 0 && depth > 0 && l->w > 0 && l->h > 0 && l->gblur < 200) { blur_sublayers(win, l, x, y, (int)x, (int)(H - (y + l->h)), (int)l->w, (int)l->h, op2, depth, pflip); sub_blurred = 1; }	/* a gaussianBlur filter of the layer: its sublayers are blurred as one picture */
 	for (int i = 0; i < l->nsubs && !l->vblur && !sub_blurred; i++) paint_layer_f(win, l->subs[i], x, y, l->dd[2], l->dd[3], op2, depth + 1, (depth > 0 && pflip) != ((l->unk[2] & CA_FLIPPED) != 0), l->h);	/* the flip accumulates down the tree (each geometryFlipped toggles its sublayers' coordinate system relative to its parent's): the clip view and the document view of a scroll view have none of their own but sit in the flipped scroll view */
+	if (own_bg) { free(pocket_bgpx); pocket_bgpx = sv_bgpx; pocket_bgx = sv_bgx; pocket_bgy = sv_bgy; pocket_bgw = sv_bgw; pocket_bgh = sv_bgh; }
 	/* the sources queued for the portal of this glass (the layer that holds the portal and the glass backdrop: SwiftUI's SDFLayer) go on top of it, before the layers that come after it in the tree (the traffic lights, the toolbar) */
 	for (int k = 0; k < defer_n && depth > 0; k++) if (defer_q[k].flush == id && !defer_q[k].done) { defer_q[k].done = 1; paint_deferred(win, defer_q[k]); }
 	if (depth == 0) {		/* the portal sources of this tree that no glass layer took (a source drawn here may name another: the loop runs until the queue is empty) */
