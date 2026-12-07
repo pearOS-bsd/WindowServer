@@ -51,10 +51,11 @@ struct gl_compositor {
 	GLint u_invert, u_xf, u_xt, u_rect, u_screen, u_tex, u_size, u_uvscale, u_alpha, u_radius, u_border, u_swap;
 	wtex wt[MAX_TEX]; stex st[MAX_TEX]; itex it[MAX_TEX];
 	int es3;                                                                    /* an OpenGL ES 3 context: QuartzCore's glass shader (translated) can run */
-	GLuint sdf_prog, gblur_prog, fill_prog, g_fbo, g_tex[3], under_tex; int g_w[3], g_h[3], under_w, under_h;	/* Liquid Glass through QuartzCore's glass_background_sdf (see sdf_glass) */
+	GLuint sdf_prog, gblur_prog, fill_prog, rim_prog, g_fbo, g_tex[3], under_tex; int g_w[3], g_h[3], under_w, under_h;	/* Liquid Glass through QuartzCore's glass_background_sdf (see sdf_glass) */
 	GLint su_rect, su_screen, su_center, su_U, su_EDR, su_src;
 	GLint bb_rect, bb_screen, bb_center, bb_t, bb_step, bb_sigma, bb_rad;
 	GLint fu_rect, fu_screen, fu_center, fu_t, fu_org, fu_size, fu_ne, fu_er, fu_rad, fu_nf, fu_fm;
+	GLint ru_rect, ru_screen, ru_center, ru_t, ru_org, ru_size, ru_er, ru_rad, ru_amp;
 	uint8_t *stage; size_t stage_cap;
 	char desc[320];
 };
@@ -711,6 +712,32 @@ static const char *FILL_FS =
 	"    o = dst;\n"
 	"}\n";
 
+
+/* The rim light of regular glass: the SDF effect CASDFKeyFillHighlightEffect that NSGlassEffectView / SwiftUI put on every glass shape (the same object in Light and Dark: keyAngle -pi/4, fillAngle 3 pi/4, both spreads pi/2, amounts 0.5,
+ * curvature 0.7; layer dump of the real Finder, Solarium/docs/FINDER-GLASS.md section 5b).  glass_background_sdf does not draw it (white on white hides it in Light; in Dark the Mac's capsules have a 1 px edge of 72 over a fill of 46).
+ * Measured on the Mac (Dark, Back/Forward capsule, 18 px corner radius, sampled round the arc): the edge pixel is brightest where the outward normal points to angle - 3 pi/4 and + pi / 4 (the lights' angles are the direction along the
+ * edge, so the lit normal is a quarter turn from them), 77 over 46 there, 70 on the four flat sides, 46 (no rim) where the normal points to - pi/4 and 3 pi/4: a cosine over the spread (pi/2) from each light's lit normal, w = max(0, n . kn) + max(0, n . fn).
+ * The lit edge is one pixel wide (the row just inside the shape) and its alpha is 0.148 at w = 1 (31 levels of 209 over the fill). */
+static const char *RIM_FS =
+	"#version 300 es\n"
+	"precision highp float;\n"
+	"in vec2 v_sdf; in vec2 v_src;\n"
+	"uniform sampler2D u_t; uniform vec2 u_org; uniform vec2 u_size;\n"
+	"uniform vec4 u_er; uniform float u_rad; uniform float u_amp;\n"
+	"out vec4 o;\n"
+	"void main() {\n"
+	"    vec4 dst = textureLod(u_t, v_src, 0.0);\n"
+	"    vec2 hs = u_er.zw * 0.5; vec2 q = u_org + v_src * u_size - u_er.xy - hs; float r = clamp(u_rad, 0.0, min(hs.x, hs.y));\n"
+	"    vec2 a = abs(q) - (hs - vec2(r)); vec2 m = max(a, vec2(0.0));\n"
+	"    float din = -(length(m) + min(max(a.x, a.y), 0.0) - r);\n"
+	"    float band = clamp(1.0 - abs(din - 0.5), 0.0, 1.0);\n"
+	"    if (band <= 0.0) { o = dst; return; }\n"
+	"    vec2 n = length(m) > 0.0 ? normalize(sign(q) * m) : (a.x > a.y ? vec2(sign(q.x), 0.0) : vec2(0.0, sign(q.y)));\n"
+	"    float w = max(0.0, dot(n, vec2(-0.70710678, -0.70710678))) + max(0.0, dot(n, vec2(0.70710678, 0.70710678)));\n"
+	"    float al = clamp(u_amp * w * band, 0.0, 1.0);\n"
+	"    o = vec4(dst.rgb * (1.0 - al) + vec3(al), dst.a + al * (1.0 - dst.a));\n"
+	"}\n";
+
 static char *read_file(const char *path)
 {
 	FILE *f = fopen(path, "rb"); if (!f) return NULL;
@@ -743,6 +770,7 @@ static void sdf_init(gl_compositor *c)
 	if (!c->sdf_prog) return;
 	c->gblur_prog = link2(SDF_VS, GBLUR_FS, "glass source blur");
 	c->fill_prog = link2(SDF_VS, FILL_FS, "glass vibrant fill");
+	c->rim_prog = link2(SDF_VS, RIM_FS, "glass rim light");
 	GLuint p = c->sdf_prog;
 	c->su_rect = glGetUniformLocation(p, "u_rect"); c->su_screen = glGetUniformLocation(p, "u_screen"); c->su_center = glGetUniformLocation(p, "u_center");
 	c->su_U = glGetUniformLocation(p, "U"); c->su_EDR = glGetUniformLocation(p, "EDR"); c->su_src = glGetUniformLocation(p, "u_src");
@@ -751,6 +779,8 @@ static void sdf_init(gl_compositor *c)
 	if ((p = c->fill_prog)) { c->fu_rect = glGetUniformLocation(p, "u_rect"); c->fu_screen = glGetUniformLocation(p, "u_screen"); c->fu_center = glGetUniformLocation(p, "u_center");
 		c->fu_t = glGetUniformLocation(p, "u_t"); c->fu_org = glGetUniformLocation(p, "u_org"); c->fu_size = glGetUniformLocation(p, "u_size"); c->fu_ne = glGetUniformLocation(p, "u_ne");
 		c->fu_er = glGetUniformLocation(p, "u_er"); c->fu_rad = glGetUniformLocation(p, "u_rad"); c->fu_nf = glGetUniformLocation(p, "u_nf"); c->fu_fm = glGetUniformLocation(p, "u_fm"); }
+	if ((p = c->rim_prog)) { c->ru_rect = glGetUniformLocation(p, "u_rect"); c->ru_screen = glGetUniformLocation(p, "u_screen"); c->ru_center = glGetUniformLocation(p, "u_center"); c->ru_t = glGetUniformLocation(p, "u_t");
+		c->ru_org = glGetUniformLocation(p, "u_org"); c->ru_size = glGetUniformLocation(p, "u_size"); c->ru_er = glGetUniformLocation(p, "u_er"); c->ru_rad = glGetUniformLocation(p, "u_rad"); c->ru_amp = glGetUniformLocation(p, "u_amp"); }
 	glGenFramebuffers(1, &c->g_fbo);
 	fprintf(stderr, "WindowServer: Liquid Glass through QuartzCore's glass_background_sdf (GLSL ES from %s)\n", path);
 }
@@ -854,6 +884,24 @@ static int sdf_glass(gl_compositor *c, const ws_visit *v)
 			glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
 			glEnable(GL_BLEND);
+		}
+		{	/* the rim light (RIM_FS): WS_GLASS_RIM = alpha at full weight (default 0.148, 0 = off) */
+			static float amp = -1; if (amp < 0) amp = getenv("WS_GLASS_RIM") ? (float)atof(getenv("WS_GLASS_RIM")) : 0.148f;
+			if (getenv("WS_GLASS_RIM")) amp = (float)atof(getenv("WS_GLASS_RIM"));	/* wsd.env changes it while the server runs */
+			if (amp > 0 && c->rim_prog && g->nel < 2) {
+				GLuint dst = pool_tex(c, 2, W, H);
+				glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, x0, y0, W, H);
+				glDisable(GL_BLEND);
+				glUseProgram(c->rim_prog);
+				glUniform4f(c->ru_rect, (float)x0, (float)y0, (float)W, (float)H); glUniform2f(c->ru_screen, (float)c->w, (float)c->h); glUniform2f(c->ru_center, 0, 0);
+				glUniform1i(c->ru_t, 0); glUniform2f(c->ru_org, (float)x0, (float)y0); glUniform2f(c->ru_size, (float)W, (float)H);
+				glUniform4f(c->ru_er, (float)sx, (float)sy, (float)sw, (float)sh); glUniform1f(c->ru_rad, (float)g->radius); glUniform1f(c->ru_amp, amp);
+				glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, dst);
+				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+				glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+				glEnable(GL_BLEND);
+			}
 		}
 		drawn++;
 	}

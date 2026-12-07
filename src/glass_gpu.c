@@ -119,10 +119,11 @@ void ws_glass_block(const ws_glass *g, int sw, int sh, int W, int H, uint8_t *u)
 	putf(G, 32, K(g, 0x195, -11)); putf(G, 36, K(g, 0x196, -3));
 	putf(G, 40, 1.6f * K(g, 0x164, 30)); putf(G, 44, 1.6f * (K(g, 0x157, 1) > 0 ? K(g, 0x14e, 100) * 0.5f : 0));
 	putf(G, 48, K(g, 0x14d, 400)); putf(G, 52, 1 / K(g, 0x156, 500)); putf(G, 56, K(g, 0x1a1, 200)); putf(G, 60, 1 / K(g, 0x1aa, 250));
-	{ int i = 0x1ab - WS_GLASS_KEY0; float so[2] = { (g->set[i] ? g->p[i][0] : 0) / W, -(g->set[i] ? g->p[i][1] : 10) / H }; memcpy(G + 64, so, 8); }
+	{ int i = 0x1ab - WS_GLASS_KEY0; float sdy = getenv("WS_GLASS_SHADOW_DY") ? (float)atof(getenv("WS_GLASS_SHADOW_DY")) : 0; float so[2] = { (g->set[i] ? g->p[i][0] : 0) / W, -((g->set[i] ? g->p[i][1] : 10) + sdy) / H }; memcpy(G + 64, so, 8); }
 	putf(G, 72, 1.6f * (K(g, 0x1ac, 1) > 0 ? K(g, 0x1a2, 25) * 0.5f : 0)); putf(G, 76, 1 / K(g, 0x1ad, 25));
 	float tint[4], cm[4][5];
-	KC(g, 0x177, tint); ycc_composite(K(g, 0x179, 1), K(g, 0x176, 0), K(g, 0x178, 1), tint, cm); put_cm(G + 80, cm);
+	KC(g, 0x177, tint); if (getenv("WS_GLASS_TINT_SCALE")) tint[3] *= (float)atof(getenv("WS_GLASS_TINT_SCALE"));	/* debug knob (wsd.env): the face fill alpha, see Solarium/docs/FINDER-GLASS.md 5b */
+	ycc_composite(K(g, 0x179, 1), K(g, 0x176, 0), K(g, 0x178, 1), tint, cm); put_cm(G + 80, cm);
 	KC(g, 0x150, tint); ycc_composite(K(g, 0x152, 1), K(g, 0x14f, 0), K(g, 0x151, 1), tint, cm); put_cm(G + 104, cm);
 	KC(g, 0x1a6, tint); { float k19f = K(g, 0x19f, 0); if (k19f > 0) tint[3] += k19f; }	/* + key 0x19f * (1 - t), t = 0 for a display without EDR headroom */
 	ycc_composite(K(g, 0x1a8, 1), K(g, 0x1a5, 0), K(g, 0x1a7, 1), tint, cm); put_cm(G + 128, cm);
@@ -133,7 +134,7 @@ void ws_glass_block(const ws_glass *g, int sw, int sh, int W, int H, uint8_t *u)
 	putf(G, 192, K(g, 0x154, -400)); putf(G, 196, K(g, 0x155, -42));
 	putf(G, 200, clamp01(K(g, 0x157, 0.2f))); putf(G, 204, clamp01(K(g, 0x17a, 1)));
 	{ float bd[2]; if (K(g, 0x153, 0) != 0) { bd[0] = 1; bd[1] = 0; } else { bd[0] = -1; bd[1] = 1; } memcpy(G + 208, bd, 8); }
-	putf(G, 216, K(g, 0x1a9, -50)); putf(G, 220, clamp01(K(g, 0x1ac, 1))); putf(G, 224, K(g, 0x199, 0.75f));
+	putf(G, 216, K(g, 0x1a9, -50)); putf(G, 220, clamp01(K(g, 0x1ac, 1) * (getenv("WS_GLASS_SHADOW_OPA") ? (float)atof(getenv("WS_GLASS_SHADOW_OPA")) : 1.0f))); putf(G, 224, K(g, 0x199, 0.75f));
 	putf(G, 228, K(g, 0x19d, 0) != 0 ? 1.0f : 0.0f); putf(G, 232, K(g, 0x19b, -2.5f)); putf(G, 236, K(g, 0x19c, -1.5f));
 	putf(G, 240, 1.0f); putf(G, 244, K(g, 0x167, 0)); putf(G, 248, K(g, 0x19e, 0.97f)); putf(G, 252, 1.0f);
 	putf(G, 256, (a != b || b != c || c != d || inner != 0 || outer != 0) ? 1.0f : 0.0f);
