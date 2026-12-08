@@ -28,8 +28,27 @@ static int roots_after(const char *name, uint32_t ctx)
 	CHECK(ok, "%s: the root layer after the command was not read (the commit was cut)", name);
 	return ok;
 }
+
+/* the record that follows an object that is not decoded (an animation) is found whatever the generation is: a Finder that had made 65 536 objects lost the rest of every commit after its first animation */
+static void test_rec_at(void)
+{
+	uint8_t b[64];
+	for (uint32_t gen = 1; gen < 0x01000000u; gen = gen * 3 + 7) {
+		memset(b, 0, sizeof b); b[0] = 2; uint64_t id = 0xa0ff6bd3c0884c7fULL; memcpy(b + 1, &id, 8); memcpy(b + 9, &gen, 4); b[13] = 0x1e;
+		rec_have = 1; rec_last_id = 0xa0ff6bd3c0000000ULL; rec_last_gen = gen > 3 ? gen - 2 : 0;
+		CHECK(rec_at(b, 0, sizeof b), "a record with generation %u (the one before: %u) was not found", (unsigned)gen, (unsigned)rec_last_gen);
+	}
+	{ uint32_t gen = 66713; memset(b, 0, sizeof b); b[0] = 2; uint64_t id = 0xa0ff6bd3c0884c7fULL; memcpy(b + 1, &id, 8); memcpy(b + 9, &gen, 4); b[13] = 0x1e;
+	  rec_have = 1; rec_last_id = 0xa0ff6bd3c0000000ULL; rec_last_gen = 66712;
+	  CHECK(rec_at(b, 0, sizeof b), "the record of generation 66713 after 66712 (the first window that lost its content) was not found");
+	  rec_last_id = 0x1234567800000000ULL; CHECK(!rec_at(b, 0, sizeof b), "a record with the high bytes of another process's ids is taken for one of this commit");
+	  rec_last_id = 0xa0ff6bd3c0000000ULL; rec_last_gen = 66713 + 2000000u; CHECK(!rec_at(b, 0, sizeof b), "a generation far from the one before is taken for a record");
+	  rec_have = 0; CHECK(rec_at(b, 0, sizeof b), "without a record before, generation 66713 (high bytes 1, 0) was not accepted"); }
+	rec_have = 0;
+}
 int main(void)
 {
+	test_rec_at();
 	uint32_t ctx = 100;
 	bn = 0; b1(6); b8(0x44a951bc88fa83e7ULL); cfstr("opacity"); roots_after("remove_animation (6)", ctx++);
 	bn = 0; b1(5); b8(0x44a951bc88fa83e7ULL); roots_after("remove_all_animations (5)", ctx++);
