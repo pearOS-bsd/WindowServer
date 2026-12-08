@@ -749,7 +749,7 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 				size_t q;
 				for (q = start + 1; q + 14 <= r.n; q++)
 					if (rec_at(r.b, q, r.n)) break;
-				if (q + 14 > r.n) break;
+				if (q + 14 > r.n) { static int nlost; if (nlost++ < 50) fprintf(stderr, "ca_scene: context %u: no layer record after the record at %zu of %zu: the rest of the commit is dropped\n", (unsigned)msg_ctx, start, r.n); break; }
 				if (getenv("CA_DEBUG")) { fprintf(stderr, "ca_scene: record at %zu failed at %zu (id %llx), next record at %zu of %zu; type %02x; bytes:", start, r.p, (unsigned long long)id, q, r.n, start + 13 < r.n ? r.b[start + 13] : 0); for (size_t z = start; z < start + 80 && z < r.n; z++) fprintf(stderr, " %02x", r.b[z]); fprintf(stderr, "\n"); }
 				r.err = 0; r.p = q; skipped++;
 			}
@@ -781,7 +781,7 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 			size_t q;
 			for (q = r.p; q + 14 <= r.n; q++)
 				if (rec_at(r.b, q, r.n)) break;
-			if (q + 14 > r.n) break;
+			if (q + 14 > r.n) { static int nlost2; if (nlost2++ < 50) fprintf(stderr, "ca_scene: context %u: no layer record after the animation at %zu of %zu: the rest of the commit is dropped\n", (unsigned)msg_ctx, r.p, r.n); break; }
 			if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: animation skipped, next record at %zu of %zu\n", q, r.n);
 			r.p = q; skipped++;
 		}
