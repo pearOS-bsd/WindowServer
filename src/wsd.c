@@ -1381,6 +1381,14 @@ static int do_post_tap_data(conn *c, const uint8_t *buf, size_t len, int ool)
 
 /* The datagrams of a connection: the SkyLight of the Mac does not take the events from messages: it is woken (a message on its notification port) and asks for the stream with GetPortStreamOutofline (30117), whose
  * reply holds the records [kind u32][length u32][payload padded to 4]; kind 0 and 1 select a handler of the client. */
+static int dg_wake_send(conn *c)		/* the client's notification port gets a message: it asks for the stream */
+{
+	mach_msg_header_t w; memset(&w, 0, sizeof w);
+	w.msgh_bits = MACH_MSG_TYPE_MOVE_SEND_ONCE; w.msgh_size = sizeof w; w.msgh_id = 0x4e5;
+	int rc = ws_ipc_send(c->efd, &(struct iovec){ &w, sizeof w }, 1, NULL, 0);
+	if (rc >= 0) c->dg_wake = 1;
+	return rc;
+}
 void wsd_datagram_push(conn *c, uint32_t kind, const void *payload, uint32_t n)
 {
 	uint32_t pad = (n + 3) & ~3u;
@@ -1391,10 +1399,7 @@ void wsd_datagram_push(conn *c, uint32_t kind, const void *payload, uint32_t n)
 	memset(c->dgq + c->dgn + 8, 0, pad); if (n) memcpy(c->dgq + c->dgn + 8, payload, n);
 	c->dgn += 8 + pad;
 	if (c->efd >= 0 && !c->dg_wake) {
-		mach_msg_header_t w; memset(&w, 0, sizeof w);
-		w.msgh_bits = MACH_MSG_TYPE_MOVE_SEND_ONCE; w.msgh_size = sizeof w; w.msgh_id = 0x4e5;
-		int rc = ws_ipc_send(c->efd, &(struct iovec){ &w, sizeof w }, 1, NULL, 0);
-		if (rc >= 0) c->dg_wake = 1;
+		int rc = dg_wake_send(c);
 		if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer:   wake of conn %u: %d (%u bytes queued)\n", c->id, rc, (unsigned)c->dgn);
 	} else if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer:   no wake for conn %u (%s, %u bytes queued)\n", c->id, c->efd < 0 ? "no event channel" : "a wake is pending", (unsigned)c->dgn);
 }
@@ -1409,17 +1414,32 @@ static int do_get_stream(conn *c, const uint8_t *buf, size_t len)
 	if (c->mach && !c->first_stream) { c->first_stream = 1; wsd_datagram_push(c, 1, first_note, sizeof first_note); wsd_datagram_push(c, 0, first_event, sizeof first_event); }
 	const mach_msg_header_t *h = (const mach_msg_header_t *)buf;
 	(void)len;
+	/* The reply is ONE message of the socket (SOCK_SEQPACKET, net.local.seqpacket.maxseqpacket 8192 bytes): a queue of more than that (a client that asks late) could not be sent, the send failed with EMSGSIZE, dispatch refused the request and the connection was dropped;
+	 * the bridge died of the SIGPIPE of its next write and every client lost the window server (the grey screen of the Control Center collapse, merger5 2026-12-09).  So the reply takes whole records up to
+	 * what a message holds, the rest stays queued and the client is woken again. */
+	size_t take = 0, lim = 8192 - 0x38 - 64;
+	while (take + 8 <= c->dgn) {
+		uint32_t rn; memcpy(&rn, c->dgq + take + 4, 4);
+		size_t rec = 8 + (((size_t)rn + 3) & ~(size_t)3);
+		if (take + rec > c->dgn) break;
+		if (rec > lim) { if (take) break; fprintf(stderr, "WindowServer: conn %u: a datagram record of %zu bytes does not fit a message: dropped\n", c->id, rec); memmove(c->dgq, c->dgq + rec, c->dgn - rec); c->dgn -= rec; continue; }
+		if (take + rec > lim) break;
+		take += rec;
+	}
 	uint8_t m[0x38]; memset(m, 0, sizeof m);
 	fill_reply_header((mach_msg_header_t *)m, h, sizeof m, 1);
 	memcpy(m, &(uint32_t){ 0 }, 0);
 	{ uint32_t one = 1; memcpy(m + 0x18, &one, 4); }
 	m[0x24] = 1; m[0x25] = 1; m[0x27] = 1;			/* OOL descriptor: no deallocate, a copy, type 1 */
-	{ uint32_t n = (uint32_t)c->dgn; memcpy(m + 0x28, &n, 4); memcpy(m + 0x34, &n, 4); }
+	{ uint32_t n = (uint32_t)take; memcpy(m + 0x28, &n, 4); memcpy(m + 0x34, &n, 4); }
 	memcpy(m + 0x2c, &WS_NDR, 8);
-	struct iovec v[2] = { { m, sizeof m }, { c->dgq, c->dgn } };
-	int rc = ws_ipc_send(c->fd, v, c->dgn ? 2 : 1, NULL, 0);
-	if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer: stream of conn %u pulled: %u bytes (send %d)\n", c->id, (unsigned)c->dgn, rc);
-	c->dgn = 0; c->dg_wake = 0;
+	struct iovec v[2] = { { m, sizeof m }, { c->dgq, take } };
+	int rc = ws_ipc_send(c->fd, v, take ? 2 : 1, NULL, 0);
+	if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer: stream of conn %u pulled: %zu of %u bytes (send %d)\n", c->id, take, (unsigned)c->dgn, rc);
+	if (rc < 0) fprintf(stderr, "WindowServer: stream of conn %u: the reply of %zu bytes could not be sent (errno %d)\n", c->id, take, errno);
+	if (rc >= 0) { memmove(c->dgq, c->dgq + take, c->dgn - take); c->dgn -= take; }
+	c->dg_wake = 0;
+	if (rc >= 0 && c->dgn && c->efd >= 0) dg_wake_send(c);		/* more is queued: wake the client again */
 	return rc;
 }
 
@@ -1887,10 +1907,10 @@ int main(int argc, char **argv)
 			if (!c) continue;
 			int fds[WS_IPC_MAX_FDS], nfds = 0;
 			ssize_t len = ws_ipc_recv(fd, rbuf, sizeof rbuf, fds, &nfds);
-			{ int rq_errno = errno, bad = len <= 0 ? 1 : (dispatch(c, rbuf, (size_t)len, fds, nfds) < 0 ? 2 : 0);
+			{ int rq_errno = errno, bad; if (len <= 0) bad = 1; else { errno = 0; bad = dispatch(c, rbuf, (size_t)len, fds, nfds) < 0 ? 2 : 0; rq_errno = errno; }
 			  if (bad) {	/* a connection that goes is logged with the reason: after about 25 scenarios of an e2e run every client's connection went within 75 ms with no word in the log (the screen turned grey) */
-				  uint32_t w0 = 0, w1 = 0, w2 = 0; if (bad == 2 && len >= 12) { memcpy(&w0, rbuf, 4); memcpy(&w1, (char *)rbuf + 4, 4); memcpy(&w2, (char *)rbuf + 8, 4); }
-				  fprintf(stderr, "WindowServer: connection %u (pid %d, client pid %d) dropped: %s (len %zd, errno %d, first words %08x %08x %08x, %zu windows of it)\n", (unsigned)c->id, (int)c->pid, (int)c->cpid, bad == 1 ? "receive failed or closed" : "request refused", len, rq_errno, w0, w1, w2, (size_t)ws_count_owned(srv, c->id));
+				  uint32_t w0 = 0, w1 = 0, w2 = 0, id = 0; if (bad == 2 && len >= 24) { memcpy(&w0, rbuf, 4); memcpy(&w1, (char *)rbuf + 4, 4); memcpy(&w2, (char *)rbuf + 8, 4); memcpy(&id, (char *)rbuf + 20, 4); }
+				  fprintf(stderr, "WindowServer: connection %u (pid %d, client pid %d) dropped: %s (len %zd, errno %d, first words %08x %08x %08x, request id %u, %zu windows of it)\n", (unsigned)c->id, (int)c->pid, (int)c->cpid, bad == 1 ? "receive failed or closed" : "request refused", len, rq_errno, w0, w1, w2, (unsigned)id, (size_t)ws_count_owned(srv, c->id));
 				  drop_conn(srv, c, cals); dirty = 1; } }
 			served++;
 		}
