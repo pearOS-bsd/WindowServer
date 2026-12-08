@@ -73,7 +73,7 @@ struct ws_server {
 	uint64_t clock;
 	ws_compositor *comp;
 	int cx, cy, buttons, cursor_visible;
-	uint32_t active_space; int reveal_top, reveal_bottom;       /* the space on the screen (0: the desktop); in a full-screen space the menu bar and the Dock come back while the pointer rests at the top / bottom edge */
+	uint32_t active_space; int space_seen; long space_since; int reveal_top, reveal_bottom;       /* the space on the screen (0: the desktop); in a full-screen space the menu bar and the Dock come back while the pointer rests at the top / bottom edge */
 	ws_wid wdrag; int wdx, wdy; void (*moved_cb)(ws_wid), (*drag_end_cb)(ws_wid);		/* a window the window server drags with the pointer (SLSPackagesDragWindowRelativeToMouse): its id, where in it the pointer holds it, who is told when it moved */
 	ws_wid grab, key_win; uint32_t active_owner; uint32_t key_pending[8]; int nkey_pending;	/* key_pending: the connections of an application that was activated with no window on the screen yet: its next window ordered in takes the keyboard */       /* the application that had key focus last: its menu bar is the one on the screen */
 	ws_event_sink sink; void *sink_ctx;
@@ -733,24 +733,34 @@ static int back_to_front(const void *a, const void *b)
 }
 
 int (*ws_owner_visible_hook)(uint32_t owner) = 0;       /* fast user switching: the windows of a session that is not on the console are left out; bit 0 shown, bit 1 a system window (root's: always shown), bit 2 the Dock's */
+void (*ws_space_changed_hook)(uint32_t space) = 0;       /* the active space changed (a full-screen space came or went): the connections are told (SLS notification 1401, the one AppKit turns into NSWorkspaceActiveSpaceDidChangeNotification) */
 /* Spaces: the desktop (0) and the full-screen spaces. On the desktop the windows of full-screen spaces are away; in a full-screen space only its own window, the system's (the login window) and, while the pointer rests at the edge, the menu bar (level 20) and the Dock show */
+/* the space a window lives in: its own; a window that is ordered with another (the render window that shows a client's window lies in the ordering group of that window, ogparent) lives where that window does */
+static uint32_t effective_space(ws_server *s, const window *w)
+{
+	for (int d = 0; d < 4 && w->ogparent; d++) { const window *p = get(s, w->ogparent); if (!p) break; w = p; }
+	return w->space;
+}
 static int space_shown(ws_server *s, const window *w)
 {
 	int f = ws_owner_visible_hook ? ws_owner_visible_hook(w->owner) : 1;
 	if (!(f & 1)) return 0;
-	if (s->active_space == 0) return w->space == 0 || (f & 2);
-	if (w->space == s->active_space || (f & 2)) return 1;
+	uint32_t sp = effective_space(s, w);
+	if (s->active_space == 0) return sp == 0 || (f & 2);
+	if (sp == s->active_space || (f & 2)) return 1;
 	if (f & 4) return s->reveal_bottom;
-	if (w->level == 20 && w->space == 0) return s->reveal_top;
+	if (w->level == 20 && sp == 0) return s->reveal_top;
 	return 0;
 }
 int ws_window_set_space(ws_server *s, ws_wid id, uint32_t space) { window *w = get(s, id); if (!w) return -1; w->space = space; bump(s); return 0; }
-void ws_server_set_space(ws_server *s, uint32_t space) { if (s->active_space == space) return; s->active_space = space; s->reveal_top = s->reveal_bottom = 0; bump(s); }
+void ws_server_set_space(ws_server *s, uint32_t space) { if (s->active_space == space) return; s->active_space = space; s->space_seen = 0; s->space_since = (long)time(NULL); s->reveal_top = s->reveal_bottom = 0; bump(s); if (ws_space_changed_hook) ws_space_changed_hook(space); }
 uint32_t ws_server_space(const ws_server *s) { return s->active_space; }
 static size_t sorted(ws_server *s, window **out)
 {
 	size_t n = 0;
-	if (s->active_space) { int any = 0; for (size_t i = 0; i < s->n; i++) if (s->win[i].space == s->active_space && s->win[i].on_screen) { any = 1; break; } if (!any) { s->active_space = 0; s->reveal_top = s->reveal_bottom = 0; bump(s); } }       /* the window of the full-screen space went away: back to the desktop */
+	/* a full-screen space with no window of its own on the screen goes back to the desktop, but not before one was there: AppKit puts its windows into the space and orders them in only when its transition has
+	 * run (t45: the window of the space was still ordered out when the first frame came and the desktop returned at once, with the Finder's window hidden in the space); 8 seconds without any is the limit */
+	if (s->active_space) { int any = 0; for (size_t i = 0; i < s->n; i++) if (s->win[i].space == s->active_space && s->win[i].on_screen) { any = 1; break; } if (any) s->space_seen = 1; if (!any && (s->space_seen || (long)time(NULL) - s->space_since > 8)) { s->active_space = 0; s->reveal_top = s->reveal_bottom = 0; bump(s); if (ws_space_changed_hook) ws_space_changed_hook(0); } }       /* the window of the full-screen space went away: back to the desktop */
 	for (size_t i = 0; i < s->n; i++) if (s->win[i].on_screen && space_shown(s, &s->win[i])) out[n++] = &s->win[i];
 	qsort(out, n, sizeof *out, back_to_front);
 	return n;
