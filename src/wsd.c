@@ -531,7 +531,13 @@ static int conn_is_dock(conn *c)
 	struct xucred cr; socklen_t l = sizeof cr; int cpid = c->cpid;
 	if (cpid > 0 || (getsockopt(c->fd, 0, LOCAL_PEERCRED, &cr, &l) == 0 && (cpid = cr.cr_pid) > 0)) {
 		int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, cpid }; char path[1024]; size_t n = sizeof path;
-		if (sysctl(mib, 4, path, &n, NULL, 0) == 0) { const char *b = strrchr(path, '/'); b = b ? b + 1 : path; if (!strcmp(b, "Dock") || !strcmp(b, "wm-stub") || !strcmp(b, "WindowManager")) c->dock = 1;                /* wm-stub: our WindowManager (com.apple.windowmanager.server), which orders the windows of the applications */ }
+		const char *b = NULL;
+		if (sysctl(mib, 4, path, &n, NULL, 0) == 0) { b = strrchr(path, '/'); b = b ? b + 1 : path; }
+		else {        /* a program of the Mac (run by darwinator) has no path for the kernel (KERN_PROC_PATHNAME: ENOENT, seen with dtrace on the GPU VM): the command name of its process is its executable's name */
+			struct kinfo_proc kp; size_t kn = sizeof kp; int m2[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, cpid };
+			if (sysctl(m2, 4, &kp, &kn, NULL, 0) == 0 && kn >= sizeof kp) { strncpy(path, kp.ki_comm, sizeof path - 1); path[sizeof path - 1] = 0; b = path; }
+		}
+		if (b && (!strcmp(b, "Dock") || !strcmp(b, "wm-stub") || !strcmp(b, "WindowManager"))) c->dock = 1;                /* wm-stub: our WindowManager (com.apple.windowmanager.server), which orders the windows of the applications */
 	}
 #endif
 	return c->dock > 0;
