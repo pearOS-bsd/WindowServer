@@ -772,6 +772,25 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 			r.p = q; skipped++;
 		}
 		else if (op == 0x1f) u8(&r);
+		/* The rest of the command table of the render server (CA::Render::Server::CmdStreamMsg::run of QuartzCore, macOS 26.7.2: the jump table of 41 entries, each case's decode calls disassembled; the
+		 * sizes are those of CA::Render::Decoder: vm_size_t and int64 8 bytes, int32 4, int8 1, decode_bytes as many as asked, a CF object as skip_cf).  Until 2026-12-08 only 0..4, 7..0xd, 0x1a..0x1f, 0x20, 0x25 and 0x26 were read, and an
+		 * unknown command ended the commit: "unknown command 0x6 / 0x18 / 0x21 ... the rest of the commit is dropped" (0x6 is remove_animation, which AppKit sends for every implicit animation it cancels;
+		 * 0x18 the invalidate of an image provider, 0x21 an int32).  A commit that was cut lost the layers after the cut: a window whose first commits were all cut at the start had no content (the cascade
+		 * that began after some 16 scenarios of a long e2e run: every window-opening scenario failed on the same stack, none on a fresh one). */
+		else if (op == 5) u64(&r);					/* remove_all_animations(layer) */
+		else if (op == 6) { u64(&r); skip_cf(&r, 0); }			/* remove_animation(layer, key): the key is a CF string ("opacity") */
+		else if (op == 0xf || op == 0x21 || op == 0x23) u32(&r);	/* delete_slot(slot); 0x21 and 0x23 an int32 */
+		else if (op == 0x10 || op == 0x12) { u32(&r); u32(&r); }	/* transfer_slot(from, to); flush_image_queue(slot, count) */
+		else if (op == 0x11 || op == 0x16) { u64(&r); u32(&r); }	/* an object of the context's table that is looked up (and deleted by 0x11): id, generation */
+		else if (op == 0x14) { u64(&r); u32(&r); u32(&r); }		/* ImageProvider::set_image_size(id, w, h) */
+		else if (op == 0x18) { u64(&r); for (int q = 0; q < 6; q++) u32(&r); }	/* ImageProvider::invalidate(id, six int32: the rectangle and the count) */
+		else if (op == 0x1b || op == 0x24) u8(&r);			/* set_frame_stall_skip_request(bool) */
+		else if (op == 0x22) raw(&r, 32);				/* set_unobscured_roi(CA::Rect: four doubles) */
+		else if (op == 0x28) u64(&r);					/* set_glitch_request(double) */
+		else if (op == 0xe) { u32(&r); skip_obj(&r, 0, NULL); }		/* set_slot(slot, object) */
+		else if (op == 0x15) { u64(&r); u32(&r); skip_obj(&r, 0, NULL); }	/* ImageProvider::set_fill_color(id, generation, colour object) */
+		else if (op == 0x27) skip_obj(&r, 0, NULL);			/* flush_presentation_modifier_shmem(Shmem) */
+		else if (op == 0x13) { u64(&r); for (int q = 0; q < 7; q++) u32(&r); u8(&r); for (int q = 0; q < 3; q++) u32(&r); skip_obj(&r, 0, NULL); }	/* ImageProvider::create(id, ..., object) */
 		else { static int nunk; if (nunk++ < 200) fprintf(stderr, "ca_scene: context %u: unknown command %#x at %zu of %zu: the rest of the commit is dropped\n", (unsigned)msg_ctx, op, r.p - 1, r.n); if (getenv("CA_DEBUG_UNK")) { for (size_t z = r.p > 16 ? r.p - 16 : 0; z < r.n && z < r.p + 24; z++) fprintf(stderr, " %02x", r.b[z]); fprintf(stderr, "\n"); } break; }
 	}
 	for (int k = 0; S && k < S->nroots; k++) if (S->roots[k].used && S->roots[k].ctx == msg_ctx) S->roots[k].dirty = 1;	/* only the roots whose context committed are painted again (ca_scene_root_take_dirty) */
