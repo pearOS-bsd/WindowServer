@@ -75,6 +75,9 @@ test_roots: test/test_roots.c src/ca_scene.c include/ca_scene.h
 test_ctxfree: test/test_ctxfree.c src/ca_scene.c include/ca_scene.h
 	$(CC) $(CFLAGS) -Iinclude -Isrc -o $@ test/test_ctxfree.c -lm
 
+test_cmdops: test/test_cmdops.c src/ca_scene.c include/ca_scene.h
+	$(CC) $(CFLAGS) -Iinclude -Isrc -o $@ test/test_cmdops.c -lm
+
 test_bplist: test/test_bplist.c src/bplist.c $(HDRS)
 	$(CC) $(CFLAGS) $(EXTRA_CFLAGS) -Isrc -o $@ test/test_bplist.c src/bplist.c
 
@@ -139,7 +142,7 @@ gl: clean
 full: clean
 	$(MAKE) WindowServer test_window EXTRA_SRC="src/backend_kms.c src/evdev.c src/touchpad.c src/vt_switch.c src/compositor_gl.c" EXTRA_CFLAGS="-DWS_KMS -DWS_GL -DWS_GBM -DWS_EGL `pkg-config --cflags libdrm egl gbm glesv2`" EXTRA_LIBS="`pkg-config --libs libdrm egl gbm glesv2`"
 
-check: test_space test_boxpx test_glass_group test_scroll test_portal test_chameleon test_roots test_ctxfree test_cadelete test_bplist test_input test_touchpad test_fxcache test_damage test_compose test_region test_evrec test_buffer test_diff WindowServer test_wire test_interactive test_robust test_golden test_generic test_props test_opset26 test_shim test_shim2 test_shim3 test_shim4 test_shim2
+check: test_space test_boxpx test_glass_group test_scroll test_portal test_chameleon test_roots test_ctxfree test_cmdops test_cadelete test_bplist test_input test_touchpad test_fxcache test_damage test_compose test_region test_evrec test_buffer test_diff WindowServer test_wire test_interactive test_robust test_golden test_generic test_props test_opset26 test_shim test_shim2 test_shim3 test_shim4 test_shim2
 	@if [ -d "$(COREUI)" ]; then $(MAKE) -C "$(COREUI)" check; else echo "(CoreUI not found: skipping its tests; COREUI=path of the CoreUI repository)"; fi
 	./test_space
 	./test_input
@@ -164,6 +167,7 @@ check: test_space test_boxpx test_glass_group test_scroll test_portal test_chame
 	./test_chameleon
 	./test_roots
 	./test_ctxfree
+	./test_cmdops
 	sh test/run_cadelete.sh
 	./test_bplist
 	sh test/run_one.sh test_props

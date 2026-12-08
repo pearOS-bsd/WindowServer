@@ -2,6 +2,7 @@
  * shared-memory backing stores, software compositor. Display backend: headless (PPM) or FreeBSD KMS (untested).
  * Protocol facts: docs/SPEC-SLS-WIRE.md. */
 #ifdef __FreeBSD__
+#include <sys/resource.h>
 #include <sys/param.h>
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -1672,6 +1673,23 @@ static void display_changed(ws_kms *kms, int *hw_cursor, uint64_t *last_gen)
 /* A debugging aid: once a second the file /var/run/wsbsd/wsd.env (WSD_ENV_FILE) is looked at; when it changed, the environment of the window server is set from its lines (NAME=value; a line NAME alone or
  * NAME= removes the variable; # starts a comment).  The tracing switches of the server (WSD_TRACE, WSD_CA_DEBUG, WSD_GLASS_RECTS ...) are read with getenv at the place of use, so a trace is switched on and off
  * without a restart of the window server (and of everything that is connected to it). */
+/* WSD_STATS=1 (the environment file switches it on at run time): one line every 10 s with what the server holds, for the long-run degradation hunt (docs/development/FINDER-PIXEL-DIFF.md, stab) */
+static void wsd_stats_poll(void)
+{
+	static time_t last;
+	time_t now = time(NULL);
+	if (!getenv("WSD_STATS") || now - last < 10) return;
+	last = now;
+	int nw, on, wt = 0, st = 0, it = 0, ns = 0, nb = 0; double mb;
+	ws_server_stats(srv, &nw, &on, &mb);
+#ifdef WS_GL
+	glc_stats(glc, &wt, &st, &it, 0);
+#endif
+	for (int i = 0; i < MAXSURF; i++) if (surfs[i].used) ns++;
+	for (int i = 0; i < MAXBUF; i++) if (bufs[i].id) nb++;
+	struct rusage ru; getrusage(RUSAGE_SELF, &ru);
+	fprintf(stderr, "WindowServer: stats: windows %d on screen %d backing %.0f MB; GL textures window %d shadow %d import %d; surfaces %d buffers %d; scenes %d layers %d images %d; maxrss %ld MB\n", nw, on, mb, wt, st, it, ns, nb, ca_nscenes(), ca_nlayers(), ca_nimages(), ru.ru_maxrss / 1024);
+}
 static void wsd_env_poll(void)
 {
 	static time_t last_check, last_mtime; static int seen_file;
@@ -1810,6 +1828,7 @@ int main(int argc, char **argv)
 		{ static struct timespec one_s = { 1, 0 }; if (cals >= 0 && (!to || to->tv_sec >= 1)) to = &one_s; }	/* the render clients are looked at once a second */
 		int n = kevent(kq, NULL, 0, out, 16, to);
 		wsd_env_poll();
+		wsd_stats_poll();
 		wsd_window_state_sync();
 		{ static time_t last_dead; time_t nowd = time(NULL); if (nowd != last_dead) { last_dead = nowd; if (reap_dead_conns(srv, cals)) dirty = 1; } }	/* connections of clients that were killed: their windows go (wsbridge sees only a process that no longer exists, not a zombie) */
 		if (cals >= 0) { static time_t last_reap; time_t nowr = time(NULL); if (nowr != last_reap) { last_reap = nowr; if (wsd_ca_reap(srv)) dirty = 1; } }	/* render clients that are gone lose their windows */

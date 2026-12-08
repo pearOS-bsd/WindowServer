@@ -523,7 +523,7 @@ static GLuint window_texture(gl_compositor *c, const ws_visit *v, int *swap, flo
 	const ws_surface *p = v->pixels;
 	if (!p || !p->px || p->w <= 0 || p->h <= 0) return 0;
 	wtex *t = window_slot(c, v->id);
-	if (!t) return 0;
+	if (!t) { static int nfull; if (nfull++ < 20) fprintf(stderr, "WindowServer: GL: no free window texture slot (%d): window %u is drawn without its content\n", MAX_TEX, (unsigned)v->id); return 0; }
 	int fresh = !t->tex || t->w != p->w || t->h != p->h || t->from_buffer != v->buffer_id;
 	if (fresh) {
 		if (t->tex) glDeleteTextures(1, &t->tex);
@@ -546,7 +546,7 @@ static GLuint shadow_texture(gl_compositor *c, const ws_visit *v)
 		else if (!c->st[i].tex && !free_slot) free_slot = &c->st[i];
 	}
 	if (!t) t = free_slot;
-	if (!t) return 0;
+	if (!t) { static int nfull; if (nfull++ < 20) fprintf(stderr, "WindowServer: GL: no free shadow texture slot (%d): window %u has no shadow\n", MAX_TEX, (unsigned)v->id); return 0; }
 	const ws_surface *p = v->shadow;
 	if (!t->tex || t->gen != v->shadow_gen || t->w != p->w || t->h != p->h) {
 		if (t->tex) glDeleteTextures(1, &t->tex);
@@ -1059,6 +1059,13 @@ int glc_export_target(gl_compositor *c, int *fd, uint32_t *fourcc, uint32_t *str
 
 int glc_has_dmabuf_import(const gl_compositor *c) { return c && c->have_import; }
 const char *glc_describe(const gl_compositor *c) { return c ? c->desc : "no GL compositor"; }
+void glc_stats(const gl_compositor *c, int *wt, int *st, int *it, int max)
+{
+	*wt = *st = *it = 0;
+	if (!c) return;
+	for (int i = 0; i < MAX_TEX; i++) { if (c->wt[i].tex) (*wt)++; if (c->st[i].tex) (*st)++; if (c->it[i].id) (*it)++; }
+	(void)max;
+}
 
 void glc_destroy(gl_compositor *c)
 {

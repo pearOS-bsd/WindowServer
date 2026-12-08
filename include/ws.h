@@ -80,6 +80,7 @@ uint64_t ws_window_tags(ws_server *, ws_wid);                  /* window tag bit
 int ws_window_set_tags(ws_server *, ws_wid, uint64_t tags, int clear);   /* set or clear bits */
 /* front-to-back list of windows (owner 0: all owners); onscreen: only ordered-in windows, else the others follow in creation order. Returns the total, fills up to max. */
 int ws_list_windows(ws_server *, uint32_t owner, int onscreen, ws_wid *out, int max);
+void ws_server_stats(ws_server *, int *total, int *onscreen, double *backing_mb);
 int ws_window_on_screen(ws_server *, ws_wid);                 /* 1 when ordered in */
 int ws_set_window_sublevel(ws_server *, ws_wid, int sublevel);                      /* a 16-bit value, ordered after the level */
 int ws_window_sublevel(ws_server *, ws_wid, int *sublevel);

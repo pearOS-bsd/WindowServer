@@ -1,0 +1,53 @@
+/* test_cmdops: the commands of the render server's command stream (CA::Render::Server::CmdStreamMsg::run, macOS 26.7.2) that carry no layer: remove_animation (6, with the CF string key "opacity"),
+ * remove_all_animations (5), the image provider commands (0x11 .. 0x18), the slot commands (0xe, 0xf, 0x10, 0x12), 0x21, 0x22 (a rect), 0x23, 0x24, 0x28.  Each used to END THE COMMIT ("unknown command 0x6 ...
+ * the rest of the commit is dropped"), so everything after it was lost: a window whose commits were cut early had no content (docs/development/FINDER-PIXEL-DIFF.md, "stab").  The root layer (op 7) is put
+ * AFTER the command under test: it must be seen.  Includes ca_scene.c. */
+#include "../src/ca_scene.c"
+static int fail;
+#define CHECK(c, ...) do { if (!(c)) { fail++; printf("FAIL: " __VA_ARGS__); printf("\n"); } } while (0)
+static uint8_t buf[2048]; static size_t bn;
+static void put(const void *p, size_t n) { memcpy(buf + bn, p, n); bn += n; }
+static void b1(uint8_t v) { put(&v, 1); }
+static void b4(uint32_t v) { put(&v, 4); }
+static void b8(uint64_t v) { put(&v, 8); }
+static void cfstr(const char *s) { b1(2); b1(1); b8(strlen(s) + 1); put(s, strlen(s) + 1); }
+/* a commit (message id 0x9c42, not complex) of context ctx: header, seed, ctx, time stamp, the command bytes in buf[0..bn), then the root layer, end */
+static int commit(uint32_t key, uint32_t ctx, uint64_t root)
+{
+	uint8_t m[4096]; memset(m, 0, sizeof m);
+	uint32_t id = 0x9c42; memcpy(m + 0x14, &id, 4);
+	memcpy(m + 0x1c + 4, &ctx, 4);
+	size_t n = 0x1c + 16; memcpy(m + n, buf, bn); n += bn;
+	m[n++] = 7; memcpy(m + n, &root, 8); n += 8;
+	return ca_feed_key(key, m, n);
+}
+static int roots_after(const char *name, uint32_t ctx)
+{
+	int sc = commit(7, ctx, 0x1000 + ctx);
+	int ok = sc >= 0 && ca_scene_nroots(sc) > 0 && ca_scene_root_ctx(sc, ca_scene_nroots(sc) - 1) == ctx;
+	CHECK(ok, "%s: the root layer after the command was not read (the commit was cut)", name);
+	return ok;
+}
+int main(void)
+{
+	uint32_t ctx = 100;
+	bn = 0; b1(6); b8(0x44a951bc88fa83e7ULL); cfstr("opacity"); roots_after("remove_animation (6)", ctx++);
+	bn = 0; b1(5); b8(0x44a951bc88fa83e7ULL); roots_after("remove_all_animations (5)", ctx++);
+	bn = 0; b1(0x18); b8(0x44a951bc88fa83e7ULL); for (int i = 0; i < 6; i++) b4(i); roots_after("ImageProvider::invalidate (0x18)", ctx++);
+	bn = 0; b1(0x21); b4(0x2d02); roots_after("0x21", ctx++);
+	bn = 0; b1(0x23); b4(1); roots_after("0x23", ctx++);
+	bn = 0; b1(0x22); for (int i = 0; i < 4; i++) b8(0x4090000000000000ULL); roots_after("set_unobscured_roi (0x22)", ctx++);
+	bn = 0; b1(0x14); b8(0x44a951bc88fa83e7ULL); b4(33); b4(33); roots_after("set_image_size (0x14)", ctx++);
+	bn = 0; b1(0x10); b4(1); b4(2); roots_after("transfer_slot (0x10)", ctx++);
+	bn = 0; b1(0xf); b4(1); roots_after("delete_slot (0xf)", ctx++);
+	bn = 0; b1(0x12); b4(1); b4(2); roots_after("flush_image_queue (0x12)", ctx++);
+	bn = 0; b1(0x24); b1(1); roots_after("0x24", ctx++);
+	bn = 0; b1(0x28); b8(0); roots_after("set_glitch_request (0x28)", ctx++);
+	bn = 0; b1(0x11); b8(0x44a951bc88fa83e7ULL); b4(0); roots_after("0x11", ctx++);
+	/* several of them in a row, as AppKit sends them when a window's animations are cancelled */
+	bn = 0; for (int i = 0; i < 20; i++) { b1(6); b8(0x44a951bc88fa8000ULL + 16u * i); cfstr(i & 1 ? "opacity" : "position"); b1(5); b8(0x44a951bc88fa8000ULL + 16u * i); } roots_after("40 commands in a row", ctx++);
+	ca_reset();
+	if (fail) { printf("%d check(s) failed\n", fail); return 1; }
+	printf("test_cmdops: ok\n");
+	return 0;
+}

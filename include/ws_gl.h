@@ -28,4 +28,5 @@ int glc_export_target(gl_compositor *, int *fd, uint32_t *fourcc, uint32_t *stri
 
 int glc_has_dmabuf_import(const gl_compositor *);
 const char *glc_describe(const gl_compositor *);
+void glc_stats(const gl_compositor *, int *window_tex, int *shadow_tex, int *imports, int max);   /* slots in use of the texture tables (WSD_STATS) */
 #endif
