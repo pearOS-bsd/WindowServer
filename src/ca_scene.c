@@ -82,6 +82,7 @@ struct root { uint32_t ctx; uint64_t id; uint8_t used, dirty, cham; int cham_col
 struct scene { layer_t **lch; int nlch; int nlayers; imgent_t **ich; int nich; int nimages; int nskipped; int gc_at; double new_bytes; uint32_t ctx; int nroots, nlive, caproots; struct root *roots; };	/* nroots: the length of the root table (free slots included), nlive: the roots in use */
 static struct scene *S, **scenes; static int nscenes, capscenes;		/* S: the scene that is being fed or painted */
 static uint32_t cur_ctx;			/* the context whose commit is being decoded: the layers and images it makes are its own */
+static int dbg_rec, dbg_ghost, dbg_take;	/* CA_HOST_DEBUG: the layer records of the commit that is being decoded, the ones that went to a ghost, the layers taken over from another context */
 #define skipped (S->nskipped)
 #define nL (S->nlayers)
 #define nIM (S->nimages)
@@ -144,14 +145,14 @@ static layer_t *get(uint64_t id)
 			/* an OLDER context (contexts are numbered in the order the client made them) that touches a layer of a newer one: the late commit of a menu that was closed (it hides and unhooks its layers) when
 			 * the next menu already has layers with the same ids.  It must not take them back: its operation goes to a layer that nobody sees. */
 			static layer_t ghost; static int nghost; if (getenv("CA_HOST_DEBUG") && nghost++ < 500) fprintf(stderr, "ca_scene: layer %llx of context %u touched by the older context %u: ghost\n", (unsigned long long)id, (unsigned)l->ctx, (unsigned)cur_ctx);
-			layer_clear(&ghost); ghost.used = 1; ghost.id = id; ghost.ctx = cur_ctx;
+			layer_clear(&ghost); ghost.used = 1; ghost.id = id; ghost.ctx = cur_ctx; dbg_ghost++;
 			return &ghost;
 		}
 		if (cur_ctx && l->ctx && l->ctx != cur_ctx && l->cls != 'H' && !l->hostctx) {
 			/* ... but a layer of ANOTHER context that is not a host is the id of a layer that the client freed and the heap gave again (AppKit makes a new window and a new context for every opening of a menu:
 			 * the layers of the 5th opening of File had the ids of the 1st: its rows kept the images, order and positions of the old layers, the colour dots came in the wrong order, the later rows were
 			 * garbage or empty).  The Mac's render server keeps the objects of every context apart, so the layer starts again with its defaults and the commit tells what it has. */
-			uint64_t keep = l->id; layer_clear(l); l->used = 1; l->id = keep;
+			uint64_t keep = l->id; dbg_take++; layer_clear(l); l->used = 1; l->id = keep;
 		}
 		if (cur_ctx) l->ctx = cur_ctx;
 		return l;
@@ -718,7 +719,7 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 	}
 	rd r = ool0 ? (rd){ ool0, osz, 0, 0 } : (rd){ m + st, n - st, 0, 0 };
 	if (getenv("CA_DUMP")) { static int nd; char nm[64]; snprintf(nm, sizeof nm, "%s/ca-stream-%03d.bin", getenv("CA_DUMP"), nd++); FILE *df = fopen(nm, "wb"); if (df) { fwrite(r.b, 1, r.n, df); fclose(df); } }       /* a debugging aid: every command stream into a file */
-	u32(&r); uint32_t msg_ctx = u32(&r); u64(&r); cur_ctx = msg_ctx;
+	u32(&r); uint32_t msg_ctx = u32(&r); u64(&r); cur_ctx = msg_ctx; dbg_rec = dbg_ghost = dbg_take = 0;
 	if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: commit of context %u: %zu stream bytes\n", (unsigned)msg_ctx, r.n);
 	while (!r.err && r.p < r.n) {
 		uint8_t op = u8(&r);
@@ -726,7 +727,7 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 		if (op == 0) break;
 		else if (op == 1) { uint64_t id = u64(&r); u32(&r); layer_t *l = find(id); if (l && (l->ctx == msg_ctx || l->ctx == 0)) layer_clear(l); }		/* a context deletes its own layers only: the layer that moved to another context (get) is that context's now, and the old context's delete may arrive after the new one's commit */
 		else if (op == 2) {
-			size_t start = r.p;
+			size_t start = r.p; dbg_rec++;
 			uint64_t id = u64(&r); u32(&r); uint8_t t = r.b[r.p < r.n ? r.p : 0];
 			if (t == 0x1e) { r.p++; do_layer(&r, 0, id); } else skip_obj(&r, 0, NULL);
 			u32(&r);
@@ -793,6 +794,7 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 		else if (op == 0x13) { u64(&r); for (int q = 0; q < 7; q++) u32(&r); u8(&r); for (int q = 0; q < 3; q++) u32(&r); skip_obj(&r, 0, NULL); }	/* ImageProvider::create(id, ..., object) */
 		else { static int nunk; if (nunk++ < 200) fprintf(stderr, "ca_scene: context %u: unknown command %#x at %zu of %zu: the rest of the commit is dropped\n", (unsigned)msg_ctx, op, r.p - 1, r.n); if (getenv("CA_DEBUG_UNK")) { for (size_t z = r.p > 16 ? r.p - 16 : 0; z < r.n && z < r.p + 24; z++) fprintf(stderr, " %02x", r.b[z]); fprintf(stderr, "\n"); } break; }
 	}
+	if (getenv("CA_HOST_DEBUG") && (dbg_ghost || dbg_take || dbg_rec > 20)) fprintf(stderr, "ca_scene: commit of context %u (%zu bytes): %d layer records, %d went to a ghost, %d layers taken over from another context; scene %d layers\n", (unsigned)msg_ctx, r.n, dbg_rec, dbg_ghost, dbg_take, S ? S->nlayers : 0);
 	for (int k = 0; S && k < S->nroots; k++) if (S->roots[k].used && S->roots[k].ctx == msg_ctx) S->roots[k].dirty = 1;	/* only the roots whose context committed are painted again (ca_scene_root_take_dirty) */
 	images_gc();
 	free(ool0);
