@@ -207,6 +207,8 @@ wsshot: tools/wsshot.c libwsclient.a
 	$(CC) $(CFLAGS) -o $@ tools/wsshot.c libwsclient.a $(LDLIBS)
 wsshow: tools/wsshow.c libwsclient.a
 	$(CC) $(CFLAGS) -o $@ tools/wsshow.c libwsclient.a $(LDLIBS)
+carepl: tools/carepl.c src/ca_scene.c include/ca_scene.h
+	$(CC) $(CFLAGS) -Iinclude -o $@ tools/carepl.c src/ca_scene.c -lm
 caoffline: tools/caoffline.c src/ca_scene.c include/ca_scene.h
 	$(CC) $(CFLAGS) -Iinclude -o $@ tools/caoffline.c src/ca_scene.c -lm
 wscarender: tools/wscarender.c src/ca_scene.c include/ca_scene.h libwsclient.a
@@ -238,4 +240,4 @@ demo: WindowServer test_window
 	OUT="$(OUT)" sh test/run_demo.sh
 
 clean:
-	rm -rf stage wsbsd-*.tar.gz; rm -f test_input test_touchpad test_fxcache libwsclient.a src/*.client.o wsshot wsshow wsclick wskey wsdrag test_generic WindowServer test_window test_interactive test_robust test_golden test_props test_shim test_compose test_region test_wire test_evrec test_buffer test_diff test_bplist out.ppm window.ppm window.png
+	rm -rf stage wsbsd-*.tar.gz; rm -f test_input test_touchpad test_fxcache libwsclient.a src/*.client.o wsshot wsshow wsclick wskey wsdrag test_generic WindowServer test_window test_interactive test_robust test_golden test_props test_shim test_compose test_region test_wire test_evrec test_buffer test_diff test_bplist carepl caoffline out.ppm window.ppm window.png
