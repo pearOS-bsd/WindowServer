@@ -1887,7 +1887,11 @@ int main(int argc, char **argv)
 			if (!c) continue;
 			int fds[WS_IPC_MAX_FDS], nfds = 0;
 			ssize_t len = ws_ipc_recv(fd, rbuf, sizeof rbuf, fds, &nfds);
-			if (len <= 0 || dispatch(c, rbuf, (size_t)len, fds, nfds) < 0) { drop_conn(srv, c, cals); dirty = 1; }
+			{ int rq_errno = errno, bad = len <= 0 ? 1 : (dispatch(c, rbuf, (size_t)len, fds, nfds) < 0 ? 2 : 0);
+			  if (bad) {	/* a connection that goes is logged with the reason: after about 25 scenarios of an e2e run every client's connection went within 75 ms with no word in the log (the screen turned grey) */
+				  uint32_t w0 = 0, w1 = 0, w2 = 0; if (bad == 2 && len >= 12) { memcpy(&w0, rbuf, 4); memcpy(&w1, (char *)rbuf + 4, 4); memcpy(&w2, (char *)rbuf + 8, 4); }
+				  fprintf(stderr, "WindowServer: connection %u (pid %d, client pid %d) dropped: %s (len %zd, errno %d, first words %08x %08x %08x, %zu windows of it)\n", (unsigned)c->id, (int)c->pid, (int)c->cpid, bad == 1 ? "receive failed or closed" : "request refused", len, rq_errno, w0, w1, w2, (size_t)ws_count_owned(srv, c->id));
+				  drop_conn(srv, c, cals); dirty = 1; } }
 			served++;
 		}
 		/* A client's requests come one after the other (each waits for its reply: the three that a client of the Mac sends for every event of an event tap, a layer commit and its completion, ...) and
