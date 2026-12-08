@@ -34,6 +34,9 @@ test_input: $(CORE) test/test_input.c $(HDRS) include/ws_input.h
 test_damage: $(CORE) test/test_damage.c $(HDRS)
 	$(CC) $(CFLAGS) -o $@ $(CORE) test/test_damage.c $(LDLIBS)
 
+test_space: $(CORE) test/test_space.c $(HDRS)
+	$(CC) $(CFLAGS) -o $@ $(CORE) test/test_space.c $(LDLIBS)
+
 test_fxcache: $(CORE) test/test_fxcache.c $(HDRS)
 	$(CC) $(CFLAGS) -o $@ $(CORE) test/test_fxcache.c $(LDLIBS)
 
@@ -136,8 +139,9 @@ gl: clean
 full: clean
 	$(MAKE) WindowServer test_window EXTRA_SRC="src/backend_kms.c src/evdev.c src/touchpad.c src/vt_switch.c src/compositor_gl.c" EXTRA_CFLAGS="-DWS_KMS -DWS_GL -DWS_GBM -DWS_EGL `pkg-config --cflags libdrm egl gbm glesv2`" EXTRA_LIBS="`pkg-config --libs libdrm egl gbm glesv2`"
 
-check: test_boxpx test_glass_group test_scroll test_portal test_chameleon test_roots test_ctxfree test_cadelete test_bplist test_input test_touchpad test_fxcache test_damage test_compose test_region test_evrec test_buffer test_diff WindowServer test_wire test_interactive test_robust test_golden test_generic test_props test_opset26 test_shim test_shim2 test_shim3 test_shim4 test_shim2
+check: test_space test_boxpx test_glass_group test_scroll test_portal test_chameleon test_roots test_ctxfree test_cadelete test_bplist test_input test_touchpad test_fxcache test_damage test_compose test_region test_evrec test_buffer test_diff WindowServer test_wire test_interactive test_robust test_golden test_generic test_props test_opset26 test_shim test_shim2 test_shim3 test_shim4 test_shim2
 	@if [ -d "$(COREUI)" ]; then $(MAKE) -C "$(COREUI)" check; else echo "(CoreUI not found: skipping its tests; COREUI=path of the CoreUI repository)"; fi
+	./test_space
 	./test_input
 	./test_touchpad
 	./test_fxcache
@@ -234,4 +238,4 @@ demo: WindowServer test_window
 	OUT="$(OUT)" sh test/run_demo.sh
 
 clean:
-	rm -rf stage wsbsd-*.tar.gz; rm -f test_input test_touchpad test_fxcache libwsclient.a src/*.client.o wsshot wsshow wsclick wskey wsdrag test_generic WindowServer test_window test_interactive test_robust test_golden test_props test_shim test_compose test_region test_wire test_evrec test_buffer test_diff test_bplist out.ppm window.ppm window.png
+	rm -rf stage wsbsd-*.tar.gz; rm -f test_input test_touchpad test_fxcache libwsclient.a src/*.client.o wsshot wsshow wsclick wskey wsdrag test_generic test_space WindowServer test_window test_interactive test_robust test_golden test_props test_shim test_compose test_region test_wire test_evrec test_buffer test_diff test_bplist out.ppm window.ppm window.png

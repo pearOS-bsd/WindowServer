@@ -734,14 +734,21 @@ static int back_to_front(const void *a, const void *b)
 
 int (*ws_owner_visible_hook)(uint32_t owner) = 0;       /* fast user switching: the windows of a session that is not on the console are left out; bit 0 shown, bit 1 a system window (root's: always shown), bit 2 the Dock's */
 /* Spaces: the desktop (0) and the full-screen spaces. On the desktop the windows of full-screen spaces are away; in a full-screen space only its own window, the system's (the login window) and, while the pointer rests at the edge, the menu bar (level 20) and the Dock show */
+/* the space a window lives in: its own; a window that is ordered with another (the render window that shows a client's window lies in the ordering group of that window, ogparent) lives where that window does */
+static uint32_t effective_space(ws_server *s, const window *w)
+{
+	for (int d = 0; d < 4 && w->ogparent; d++) { const window *p = get(s, w->ogparent); if (!p) break; w = p; }
+	return w->space;
+}
 static int space_shown(ws_server *s, const window *w)
 {
 	int f = ws_owner_visible_hook ? ws_owner_visible_hook(w->owner) : 1;
 	if (!(f & 1)) return 0;
-	if (s->active_space == 0) return w->space == 0 || (f & 2);
-	if (w->space == s->active_space || (f & 2)) return 1;
+	uint32_t sp = effective_space(s, w);
+	if (s->active_space == 0) return sp == 0 || (f & 2);
+	if (sp == s->active_space || (f & 2)) return 1;
 	if (f & 4) return s->reveal_bottom;
-	if (w->level == 20 && w->space == 0) return s->reveal_top;
+	if (w->level == 20 && sp == 0) return s->reveal_top;
 	return 0;
 }
 int ws_window_set_space(ws_server *s, ws_wid id, uint32_t space) { window *w = get(s, id); if (!w) return -1; w->space = space; bump(s); return 0; }
