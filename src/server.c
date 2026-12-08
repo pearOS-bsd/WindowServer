@@ -225,10 +225,21 @@ static ws_wid add_window(ws_server *s, ws_rect f, ws_surface *b, const char *shm
 
 void sls_render_window_released(ws_wid wid);
 __attribute__((weak)) void sls_render_window_released(ws_wid wid) { (void)wid; }	/* SkyLight/server/sls_carender.c defines the real one: the render windows that show a released window go with it; the unit tests link server.c without it */
+/* A burst of releases (8 windows within 200 ms) is logged with the window, its owner and the caller: after about 25 scenarios of an e2e run the Control Center panel's opening released every window of the
+ * clients at once without a word in the log (docs/development/FINDER-PIXEL-DIFF.md, merger5 / stab).  Cheap: a clock read per release. */
+static void trace_release(window *w, void *caller)
+{
+	static struct timespec t0; static int n;
+	struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+	long ms = (t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000;
+	if (ms > 200 || ms < 0) { t0 = t; n = 0; ms = 0; }
+	if (++n >= 8 && n < 400) fprintf(stderr, "WindowServer: release burst #%d (%ld ms): window %u owner %u level %d frame %d,%d %dx%d from %p\n", n, ms, (unsigned)w->id, (unsigned)w->owner, w->level, w->frame.x, w->frame.y, w->frame.w, w->frame.h, caller);
+}
 int ws_release_window(ws_server *s, ws_wid id)
 {
 	window *w = get(s, id);
 	if (!w) return -1;
+	trace_release(w, __builtin_return_address(0));
 	sls_render_window_released(id);		/* may release windows of its own: w is looked up again */
 	if (!(w = get(s, id))) return -1;
 	if (s->grab == id) s->grab = 0;
@@ -344,6 +355,7 @@ int ws_count_owned(ws_server *s, uint32_t owner) { int n = 0; for (size_t i = 0;
 
 void ws_release_owner(ws_server *s, uint32_t owner)
 {
+	{ int nown = ws_count_owned(s, owner); if (nown >= 8) fprintf(stderr, "WindowServer: release owner %u: %d windows of %zu\n", (unsigned)owner, nown, s->n); }
 	for (int i = 0; i < 64; i++) if (s->trk[i].used && ws_window_owner(s, s->trk[i].wid) == owner) { free(s->trk[i].r); memset(&s->trk[i], 0, sizeof s->trk[i]); }
 	for (int i = 0; i < s->nkf;) { if (s->kf[i].cid == owner) kf_remove_at_fwd(s, i); else i++; }       /* a dying connection loses key focus ... */
 	for (int i = 0; i < s->nhide; i++) if (s->hide[i].cid == owner && s->hide[i].count) { s->hide[i].count = 0; s->cursor_serial++; }   /* ... and its cursor hides */
