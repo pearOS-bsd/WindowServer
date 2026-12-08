@@ -193,7 +193,10 @@ ws_wid ws_create_window_fd(ws_server *s, ws_rect f, uint32_t owner, int *fd_out)
 ws_wid ws_create_window(ws_server *s, ws_rect f)
 {
 	ws_surface *b = ws_surface_new(f.w, f.h);
-	return b ? add_window(s, f, b, "") : 0;
+	if (!b) { fprintf(stderr, "WindowServer: ws_create_window %dx%d: no memory for the backing (%zu windows)\n", f.w, f.h, s->n); return 0; }
+	ws_wid id = add_window(s, f, b, "");
+	if (!id) fprintf(stderr, "WindowServer: ws_create_window: the window table did not grow (%zu windows)\n", s->n);
+	return id;
 }
 
 ws_wid ws_create_window_shm(ws_server *s, ws_rect f, char name[32])

@@ -695,6 +695,18 @@ static void do_layer(rd *r, int depth, uint64_t id)
 	}
 }
 
+/* The next layer record after an object that is not decoded (an animation, an object of a type not known): 02, the id (8 bytes), the generation (4 bytes), 1e (a layer).  The generation is a counter of the
+ * client that grows with every object it makes: the first test of this pattern wanted its two high bytes zero (a generation under 65536), so the commits of a Finder that had made 65536 objects lost everything
+ * after their first animation ("record ... 48591: animation, next record not found": 126 KB of 175 KB, a new window was a glass frame without content, the cascade of every long e2e run, 66 478 was the first
+ * generation of such a window).  The generation of a record is near the one of the record before it, and its id has the high bytes of the other ids of the commit (heap addresses of one process). */
+static uint32_t rec_last_gen; static uint64_t rec_last_id; static int rec_have;
+static int rec_at(const uint8_t *b, size_t q, size_t n)
+{
+	if (q + 14 > n || b[q] != 0x02 || b[q + 13] != 0x1e) return 0;
+	uint32_t gen; memcpy(&gen, b + q + 9, 4); uint64_t id; memcpy(&id, b + q + 1, 8);
+	if (rec_have) return (id >> 32) == (rec_last_id >> 32) && gen + 100 >= rec_last_gen && gen <= rec_last_gen + 1000000u;
+	return b[q + 12] == 0;			/* no record seen yet in this commit: a generation under 16 M */
+}
 int ca_resynced(void) { int n = 0; for (int i = 0; i < nscenes; i++) n += scenes[i]->nskipped; return n; }
 static void message(const uint8_t *m, size_t n, int *nmsg)
 {
@@ -719,7 +731,7 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 	}
 	rd r = ool0 ? (rd){ ool0, osz, 0, 0 } : (rd){ m + st, n - st, 0, 0 };
 	if (getenv("CA_DUMP")) { static int nd; char nm[64]; snprintf(nm, sizeof nm, "%s/ca-stream-%03d.bin", getenv("CA_DUMP"), nd++); FILE *df = fopen(nm, "wb"); if (df) { fwrite(r.b, 1, r.n, df); fclose(df); } }       /* a debugging aid: every command stream into a file */
-	u32(&r); uint32_t msg_ctx = u32(&r); u64(&r); cur_ctx = msg_ctx; dbg_rec = dbg_ghost = dbg_take = 0;
+	u32(&r); uint32_t msg_ctx = u32(&r); u64(&r); cur_ctx = msg_ctx; dbg_rec = dbg_ghost = dbg_take = 0; rec_have = 0;
 	if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: commit of context %u: %zu stream bytes\n", (unsigned)msg_ctx, r.n);
 	while (!r.err && r.p < r.n) {
 		uint8_t op = u8(&r);
@@ -728,15 +740,16 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 		else if (op == 1) { uint64_t id = u64(&r); u32(&r); layer_t *l = find(id); if (l && (l->ctx == msg_ctx || l->ctx == 0)) layer_clear(l); }		/* a context deletes its own layers only: the layer that moved to another context (get) is that context's now, and the old context's delete may arrive after the new one's commit */
 		else if (op == 2) {
 			size_t start = r.p; dbg_rec++;
-			uint64_t id = u64(&r); u32(&r); uint8_t t = r.b[r.p < r.n ? r.p : 0];
+			uint64_t id = u64(&r); uint32_t gen = u32(&r); uint8_t t = r.b[r.p < r.n ? r.p : 0];
+			if (!r.err && t == 0x1e) { rec_last_id = id; rec_last_gen = gen; rec_have = 1; }
 			if (t == 0x1e) { r.p++; do_layer(&r, 0, id); } else skip_obj(&r, 0, NULL);
 			u32(&r);
 			if (r.err && getenv("CA_HOST_DEBUG")) fprintf(stderr, "ca_scene: record of layer %llx (commit of context %u) failed at %zu: resynchronised\n", (unsigned long long)id, (unsigned)msg_ctx, r.p);
 			if (r.err) {		/* an object that is not decoded yet (types 3, 25, 63, 160...): go on at the next layer record (02 + id + generation + 0x1e) */
 				size_t q;
 				for (q = start + 1; q + 14 <= r.n; q++)
-					if (r.b[q] == 0x02 && r.b[q + 11] == 0 && r.b[q + 12] == 0 && r.b[q + 13] == 0x1e) break;
-				if (q + 14 > r.n) break;
+					if (rec_at(r.b, q, r.n)) break;
+				if (q + 14 > r.n) { static int nlost; if (r.n - r.p > 512 && nlost++ < 50) fprintf(stderr, "ca_scene: context %u: no layer record after the record at %zu of %zu: the rest of the commit is dropped\n", (unsigned)msg_ctx, start, r.n); break; }
 				if (getenv("CA_DEBUG")) { fprintf(stderr, "ca_scene: record at %zu failed at %zu (id %llx), next record at %zu of %zu; type %02x; bytes:", start, r.p, (unsigned long long)id, q, r.n, start + 13 < r.n ? r.b[start + 13] : 0); for (size_t z = start; z < start + 80 && z < r.n; z++) fprintf(stderr, " %02x", r.b[z]); fprintf(stderr, "\n"); }
 				r.err = 0; r.p = q; skipped++;
 			}
@@ -767,8 +780,8 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 		else if (op == 4) {			/* add_animation (layer id, an Animation object): not decoded yet (BasicAnimation, Timing, KeyframeAnimation ...); CoreAnimation sends one when a layer's contents change (the implicit "contents" action): go on at the next layer record */
 			size_t q;
 			for (q = r.p; q + 14 <= r.n; q++)
-				if (r.b[q] == 0x02 && r.b[q + 11] == 0 && r.b[q + 12] == 0 && r.b[q + 13] == 0x1e) break;
-			if (q + 14 > r.n) break;
+				if (rec_at(r.b, q, r.n)) break;
+			if (q + 14 > r.n) { static int nlost2; if (r.n - r.p > 2048 && nlost2++ < 50) fprintf(stderr, "ca_scene: context %u: no layer record after the animation at %zu of %zu: the rest of the commit is dropped\n", (unsigned)msg_ctx, r.p, r.n); break; }
 			if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: animation skipped, next record at %zu of %zu\n", q, r.n);
 			r.p = q; skipped++;
 		}
