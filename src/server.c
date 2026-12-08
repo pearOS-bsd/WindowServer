@@ -283,6 +283,13 @@ int ws_window_shape_bounds(ws_server *s, ws_wid id, ws_rect *out)       /* windo
 }
 int ws_window_exists(ws_server *s, ws_wid id) { return get(s, id) != NULL; }
 int ws_window_on_screen(ws_server *s, ws_wid id) { window *w = get(s, id); return w && w->on_screen; }
+/* the windows the server holds, those on the screen and the bytes of their backings (WSD_STATS) */
+void ws_server_stats(ws_server *s, int *total, int *onscreen, double *backing_mb)
+{
+	double b = 0; int on = 0;
+	for (size_t i = 0; i < s->n; i++) { if (s->win[i].on_screen) on++; if (s->win[i].backing) b += (double)s->win[i].backing->stride * s->win[i].backing->h; }
+	*total = (int)s->n; *onscreen = on; *backing_mb = b / 1048576.0;
+}
 int ws_count_onscreen_owned(ws_server *s, uint32_t owner) { int n = 0; for (size_t i = 0; i < s->n; i++) n += s->win[i].owner == owner && s->win[i].on_screen; return n; }
 
 int ws_window_set_content(ws_server *s, ws_wid id, ws_surface *c, uint32_t buffer_id)
