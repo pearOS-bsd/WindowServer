@@ -75,6 +75,7 @@ static int test_mode;          /* -t: enables the private test requests (screens
 static uint8_t rbuf[WS_IPC_RECV_CAP];        /* receive buffer: requests are parsed in place, nothing is allocated per message */
 
 extern int (*ws_owner_visible_hook)(uint32_t owner);
+extern void (*ws_space_changed_hook)(uint32_t space);
 static conn conns[MAXCONN];
 static int conn_is_dock(conn *c);
 static int owner_on_console(uint32_t owner)     /* the hook of the server: is a window of this connection shown (its session owns the console, or it is the login window / the server's own) */
@@ -83,6 +84,12 @@ static int owner_on_console(uint32_t owner)     /* the hook of the server: is a 
 	return 1;
 }
 static uint32_t next_conn = 1;
+void wsd_note_mach(conn *c, uint32_t type, const void *data, uint32_t n);
+static void space_changed(uint32_t space)      /* the active space changed: SLS notification 1401 (kCGSNotificationSpaceChanged) to the Mach clients that asked for it; AppKit's full-screen transitions end on it */
+{
+	(void)space;
+	for (int i = 0; i < MAXCONN; i++) if (conns[i].fd >= 0 && conns[i].mach) wsd_note_mach(&conns[i], 1401, NULL, 0);
+}
 
 #ifdef WS_GL
 static gl_compositor *glc;           /* NULL: the software compositor renders */
@@ -1745,7 +1752,7 @@ int main(int argc, char **argv)
 #endif
 	}
 	for (int i = 0; i < MAXCONN; i++) { conns[i].fd = -1; conns[i].efd = -1; }
-	ws_server_set_event_sink(srv, push_event, NULL); ws_owner_visible_hook = owner_on_console;
+	ws_server_set_event_sink(srv, push_event, NULL); ws_owner_visible_hook = owner_on_console; ws_space_changed_hook = space_changed;
 	ws_server_set_key_filter(srv, tap_key_filter, NULL);
 
 	int ls = ws_ipc_listen(path);
