@@ -40,6 +40,7 @@ typedef struct {
 	int appearance;         /* bit 0: key appearance, bit 1: main appearance forced on by the client (SetWindowHasKeyAppearance / Main) */
 	ws_wid mvparent;        /* movement group: the window this one moves with (0 = none) */
 	ws_wid ogparent;        /* ordering group: the window this one is grouped with (0 = none) */
+	ws_wid afollow;         /* the window whose alpha this one multiplies into its own (0 = none): the render window that shows a client window's content (see ws_window_set_alpha_parent) */
 	int ogrel;              /* ordering group: 1 above / -1 below the group parent */
 	int corner_radius;
 	float resolution;
@@ -59,6 +60,11 @@ typedef struct {
 	ws_rect *evshape; int nev;   /* SetWindowEventShape: where the window takes events, when different from where it is drawn */
 } window;
 #define EFFA(w) ((w)->alpha * (w)->sys_alpha)
+/* the alpha a window is drawn with: its own, times that of the window it shows the content of (afollow).  AppKit hides a window of its own by setting the alpha of ITS window to 0 (a drag image that is
+ * not shown yet or has been dropped, a window that has faded out and is not ordered out yet, a window made but not shown): its pixels are in the render window that lies above it, which has an alpha of its
+ * own that nobody sets, so those windows stayed on the screen, flat and without the shadow and the glass of the client window (stray traffic lights over the Dock, a second Finder window in front of the
+ * first).  The Mac's window server draws the window and its context as one thing. */
+#define EFFV(s, w) (EFFA(w) * ((w)->afollow ? eff_follow((s), (w)) : 1.0f))
 #define OWN_CR(w) ((w)->corner_radius ? (w)->corner_radius : ((w)->shadow_on ? (w)->shadow_cr : 0))   /* the corner radius of the window shape: the corner mask of the window (SetWindowCornerMask), else the one of its shadow settings */
 typedef struct { ws_wid id; ws_rect f; uint64_t h; } dsnap;   /* what a window looked like in the last frame composed on the tracked surface: footprint (frame + shadow + effect margin) and a hash of everything that changes its pixels */
 
@@ -162,6 +168,7 @@ static window *get(ws_server *s, ws_wid id)
 	for (size_t i = 0; i < s->n; i++) if (s->win[i].id == id) return &s->win[i];
 	return NULL;
 }
+static float eff_follow(ws_server *s, const window *w) { const window *p = get(s, w->afollow); return p ? EFFA(p) : 1.0f; }
 /* the corner radius that the pixels of a window are cut to: its own (OWN_CR); the render window that shows the content of a client window (it lies just above the client's window in its ordering group, with
  * the same frame) takes the radius of that window: AppKit sets the radius of the window it made, the pixels are in the render window */
 static int win_cr(ws_server *s, const window *w)
@@ -244,7 +251,7 @@ int ws_release_window(ws_server *s, ws_wid id)
 	if (!(w = get(s, id))) return -1;
 	if (s->grab == id) s->grab = 0;
 	if (s->key_win == id) s->key_win = 0;
-	for (size_t i = 0; i < s->n; i++) { if (s->win[i].parent == id) s->win[i].parent = 0; if (s->win[i].mvparent == id) s->win[i].mvparent = 0; if (s->win[i].ogparent == id) s->win[i].ogparent = 0; }       /* children of a destroyed window lose their parent / groups */
+	for (size_t i = 0; i < s->n; i++) { if (s->win[i].parent == id) s->win[i].parent = 0; if (s->win[i].mvparent == id) s->win[i].mvparent = 0; if (s->win[i].ogparent == id) s->win[i].ogparent = 0; if (s->win[i].afollow == id) s->win[i].afollow = 0; }       /* children of a destroyed window lose their parent / groups */
 	ws_surface_free(w->backing); ws_surface_free(w->under); ws_surface_free(w->shadow); ws_surface_free(w->front); ws_surface_free(w->scrim_px); free(w->shape); free(w->gclip); free(w->evshape); free(w->cap_excl); free(w->mesh);
 	bump(s);
 	if (w->shm[0]) ws_shm_unlink(w->shm);
@@ -437,6 +444,14 @@ int ws_window_set_ordering_parent(ws_server *s, ws_wid child, int rel, ws_wid pa
 	if (!w || child == parent || (parent && !get(s, parent))) return -1;
 	for (ws_wid p = parent; p; ) { if (p == child) return -1; window *pw = get(s, p); p = pw ? pw->ogparent : 0; }
 	w->ogparent = parent; w->ogrel = rel;
+	return 0;
+}
+/* the render window of a client window follows the alpha of that window (see EFFV); parent 0 ends it */
+int ws_window_set_alpha_parent(ws_server *s, ws_wid child, ws_wid parent)
+{
+	window *w = get(s, child);
+	if (!w || child == parent || (parent && !get(s, parent))) return -1;
+	if (w->afollow != parent) { w->afollow = parent; bump(s); }
 	return 0;
 }
 void ws_window_clear_ordering_group(ws_server *s, ws_wid id)
@@ -1252,7 +1267,7 @@ void ws_server_walk(ws_server *s, ws_visit_fn fn, void *ctx)
 		if (w->shadow_on) ensure_shadow(s, w, WIN_ACTIVE(w, act));
 		ws_visit vis;
 		memset(&vis, 0, sizeof vis);
-		vis.id = w->id; vis.frame = w->frame; vis.alpha = EFFA(w); vis.corner_radius = EFF_CR(w); vis.no_stroke = w->has_over; vis.level = w->level; vis.blur_radius = w->blur_radius; vis.active = WIN_ACTIVE(w, act);
+		vis.id = w->id; vis.frame = w->frame; vis.alpha = EFFV(s, w); vis.corner_radius = EFF_CR(w); vis.no_stroke = w->has_over; vis.level = w->level; vis.blur_radius = w->blur_radius; vis.active = WIN_ACTIVE(w, act);
 		vis.pixels = (w->content && w->committed) ? (w->front ? w->front : w->content) : w->backing;
 		vis.buffer_id = (w->content && w->committed) ? w->content_id : 0;
 		if (w->shadow_on && w->shadow && !w->mesh) {
@@ -1371,7 +1386,7 @@ static uint64_t win_hash(ws_server *s, const window *w, size_t idx, int is_act)
 	memset(&k, 0, sizeof k);
 	k.fr = w->frame; k.level = w->level; k.filter = w->filter; k.has_xf = w->has_xf; k.ngclip = w->ngclip; k.nglass = w->nglass; k.shadow_on = w->shadow_on; k.shadow_cr = w->shadow_cr; k.shadow_dens = 0; if (w->has_over) for (int i = 0; i < 2; i++) for (int q = 0; q < WS_SHADOW_OVER; q++) k.shadow_dens += w->shadow_over[i][q] * (float)(q + 1 + 7 * i);
 	k.corner_radius = win_cr(s, w); k.appearance = w->appearance; k.blur_radius = w->blur_radius; k.blur_flag = w->blur_flag; k.committed = w->committed;
-	k.nshape = w->nshape; k.idx = (int)idx; k.is_act = is_act; k.has_mesh = w->mesh != NULL; k.alpha = w->alpha; k.sys_alpha = w->sys_alpha; k.brightness = w->brightness; k.resolution = w->resolution;
+	k.nshape = w->nshape; k.idx = (int)idx; k.is_act = is_act; k.has_mesh = w->mesh != NULL; k.alpha = w->alpha * (w->afollow ? eff_follow(s, w) : 1.0f); k.sys_alpha = w->sys_alpha; k.brightness = w->brightness; k.resolution = w->resolution;
 	k.blur_amount = w->blur_amount; memcpy(k.xf, w->xf, sizeof k.xf); k.content_id = w->content_id; k.content = w->content; k.front = w->front; k.backing = w->backing;
 	uint64_t h = fnv(1469598103934665603ULL, &k, sizeof k);
 	if (w->nglass > 0) h = fnv(h, w->glass, (size_t)w->nglass * sizeof w->glass[0]);
@@ -1482,8 +1497,8 @@ static void compose_impl(ws_server *s, ws_surface *screen, int reference)
 				if (sb && (pre = ws_surface_new(screen->w, screen->h))) for (int y = 0; y < screen->h; y++) memcpy(pre->px + (size_t)y * pre->stride, screen->px + (size_t)y * screen->stride, (size_t)screen->w * 4);	/* the screen before it: a gaussianBlur backdrop blurs only that */
 				if (s->comp->flush) s->comp->flush(s->comp);
 				{ int ucr = EFF_CR(v[i]); ws_surface *ur = ucr > 0 ? round_corners(v[i]->under, ucr) : NULL;	/* the content below the glass is cut to the window shape too */
-				  if (gxf) { int uxo = 0, uyo = 0; ws_surface *xs2 = xform_surface(v[i], ur ? ur : v[i]->under, &uxo, &uyo); if (xs2) { s->comp->over(s->comp, screen, v[i]->frame.x + uxo, v[i]->frame.y + uyo, xs2, EFFA(v[i]), all); if (s->comp->flush) s->comp->flush(s->comp); ws_surface_free(xs2); } }
-				  else s->comp->over(s->comp, screen, gfx, gfy, ur ? ur : v[i]->under, EFFA(v[i]), all);
+				  if (gxf) { int uxo = 0, uyo = 0; ws_surface *xs2 = xform_surface(v[i], ur ? ur : v[i]->under, &uxo, &uyo); if (xs2) { s->comp->over(s->comp, screen, v[i]->frame.x + uxo, v[i]->frame.y + uyo, xs2, EFFV(s, v[i]), all); if (s->comp->flush) s->comp->flush(s->comp); ws_surface_free(xs2); } }
+				  else s->comp->over(s->comp, screen, gfx, gfy, ur ? ur : v[i]->under, EFFV(s, v[i]), all);
 				  if (ur) { if (s->comp->flush) s->comp->flush(s->comp); ws_surface_free(ur); } }
 				if (s->comp->flush) s->comp->flush(s->comp);
 				ws_glass_pre = pre; ws_glass_under = v[i]->under; ws_glass_under_x = gfx; ws_glass_under_y = gfy;
@@ -1526,8 +1541,8 @@ static void compose_impl(ws_server *s, ws_surface *screen, int reference)
 			if (cr > 0 && px && (rnd = round_corners(px, cr))) px = rnd;
 			if (v[i]->mesh && px && px->px) { xs = warp_surface(s, v[i], px, &xo, &yo); xo -= (int)v[i]->frame.x; yo -= (int)v[i]->frame.y; }
 			else if (v[i]->has_xf && px && px->px) xs = xform_surface(v[i], px, &xo, &yo);
-			if (xs) { s->comp->over(s->comp, screen, v[i]->frame.x + xo, v[i]->frame.y + yo, xs, EFFA(v[i]), all); if (s->comp->flush) s->comp->flush(s->comp); ws_surface_free(xs); }
-			else s->comp->over(s->comp, screen, v[i]->frame.x, v[i]->frame.y, px, EFFA(v[i]), all);
+			if (xs) { s->comp->over(s->comp, screen, v[i]->frame.x + xo, v[i]->frame.y + yo, xs, EFFV(s, v[i]), all); if (s->comp->flush) s->comp->flush(s->comp); ws_surface_free(xs); }
+			else s->comp->over(s->comp, screen, v[i]->frame.x, v[i]->frame.y, px, EFFV(s, v[i]), all);
 			if (inv || rnd || brt || grown || gcl) { if (s->comp->flush) s->comp->flush(s->comp); ws_surface_free(inv); ws_surface_free(rnd); ws_surface_free(brt); ws_surface_free(grown); ws_surface_free(gcl); }
 			if (WS_DESKTOP_PICTURE_LEVEL(v[i]->level) && v[i]->alpha >= 1.0f && !v[i]->mesh && !v[i]->has_xf) {
 				if (s->comp->flush) s->comp->flush(s->comp);
