@@ -265,7 +265,7 @@ static void images_gc(void)
 }
 
 /* ---- decoder ---- */
-typedef struct { int kind; uint64_t id; int attached; const uint8_t *inl; size_t inl_n; shape_t *pshape; grad_t *grad; int w, h, bpp, stride; uint64_t imgid; char cls; double vec[4]; int nvec; float tint[4]; int has_tint; int32_t shape[4]; int has_shape; int order; int qcap; uint64_t bid; uint32_t bflags; int32_t bint[4]; int sdf_kind, sdf_merge; float sdf_smooth, sdf_gauss, sdf_off; uint8_t el_mode, el_op; uint32_t hostctx; uint64_t psrc; uint32_t pfl; int has_sub; int32_t sub[4]; } contents_t;	/* kind: 0 none, 1 image, 2 reference */
+typedef struct { int kind; uint64_t id; int attached; const uint8_t *inl; size_t inl_n; shape_t *pshape; grad_t *grad; int w, h, bpp, stride; uint64_t imgid; char cls; double vec[4]; int nvec; float tint[4]; int has_tint; int32_t shape[4]; int has_shape; int order; int qcap; uint64_t bid; uint32_t bflags; int32_t bint[4]; int sdf_kind, sdf_merge; float sdf_smooth, sdf_gauss, sdf_off; uint8_t el_mode, el_op; uint32_t hostctx; uint64_t psrc; uint32_t pfl; int has_sub; int32_t sub[4]; int shm; } contents_t;	/* kind: 0 none, 1 image, 2 reference */
 static int cur_ool_msg;			/* the file number of the message being read, or -1 */
 static int ool_desc[256], n_ool;		/* descriptor indexes of its out-of-line data */
 static int ool_taken;
@@ -437,7 +437,7 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 		 * that CoreAnimation puts into a shared texture (AppKit's button glyphs: the close and full screen buttons of the Quick Look panel): the layer shows that piece of the image */
 		u32(r); contents_t in; memset(&in, 0, sizeof in); skip_obj(r, depth + 1, &in);
 		int32_t b[4]; for (int k = 0; k < 4; k++) b[k] = (int32_t)u32(r);
-		if (ct) { *ct = in; if (!r->err) { ct->has_sub = 1; memcpy(ct->sub, b, 16); } }
+		if (ct) { *ct = in; if (!r->err) { ct->has_sub = 1; memcpy(ct->sub, b, 16); if (in.kind == 1 && in.shm && !in.attached) ct->attached = 2; } }		/* a Surface of an IOSurface (its size is not in the stream): the memory is behind the next port descriptor */
 		break; }
 	case 0x1e: do_layer(r, depth, 0); break;		/* a layer inside an object: decoded, not kept */
 	case 0x26: {		/* CA::Render::Path::decode (decompiled): i32 flags, 0x20 bytes (bounds), 0x10 bytes, vm_size_t, i32 element count, i32 point count, i32 (curves), the element bytes, point count x 2 doubles */
@@ -523,7 +523,7 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 		}
 		for (int i = 0; i < 7; i++) u8(r);
 		texture_tail(r, 0);
-		if (ct) { ct->kind = 1; ct->w = (int)tt_a; ct->h = (int)tt_b; ct->bpp = 4; ct->stride = ((int)tt_a * 4 + 15) & ~15; ct->attached = shm && tt_a && tt_b ? 2 : 0; }	/* a Surface of 0 x 0 has no memory behind it, so no port descriptor belongs to it: the layer of NSScrollPocket's mask carries one (src 1, size 0 x 0); it took the port of the next layer that had pixels, and every picture after it (the labels of the Finder's sidebar, 40 of 72 in a window) went to the layer before its own */
+		if (ct) { ct->kind = 1; ct->w = (int)tt_a; ct->h = (int)tt_b; ct->bpp = 4; ct->stride = ((int)tt_a * 4 + 15) & ~15; ct->attached = shm && tt_a && tt_b ? 2 : 0; ct->shm = shm; }	/* a Surface of 0 x 0 has no memory behind it, so no port descriptor belongs to it: the layer of NSScrollPocket's mask carries one (src 1, size 0 x 0); it took the port of the next layer that had pixels, and every picture after it (the labels of the Finder's sidebar, 40 of 72 in a window) went to the layer before its own */
 		break; }
 	case 0x17: {
 		uint32_t flags_i = u32(r); uint8_t fmt = u8(r); uint8_t np = u8(r); uint32_t w = u32(r), h = u32(r); uint64_t row0 = 0;
@@ -642,7 +642,20 @@ static void do_layer(rd *r, int depth, uint64_t id)
 		if (ct.has_shape && getenv("CA_DEBUG_EXT")) fprintf(stderr, "ca_scene: layer %llx image %dx%d shape %d %d %d %d\n", (unsigned long long)id, ct.w, ct.h, ct.shape[0], ct.shape[1], ct.shape[2], ct.shape[3]);
 		if (ct.kind == 1 && ct.attached == 2 && cur_ool_msg >= 0) {		/* shared memory: the next memory-entry port of the message that carender-stub could map */
 			uint8_t *px = NULL; size_t sz = 0;
-			while (px == NULL && port_taken < n_port) px = ool_load_dump(cur_ool_msg, port_desc[port_taken++], &sz);
+			if (ct.has_sub && ct.w == 0) { if (port_taken < n_port) px = ool_load_dump(cur_ool_msg, port_desc[port_taken++], &sz); }		/* the texture of a Subtexture has the one descriptor that is its own: not the next that can be loaded */
+			else while (px == NULL && port_taken < n_port) px = ool_load_dump(cur_ool_msg, port_desc[port_taken++], &sz);
+			if (px && ct.has_sub && ct.w == 0) {		/* the texture of a Subtexture is an IOSurface of CoreAnimation (the glyphs of AppKit's buttons: A8): the memory behind the port starts with the header of a CA Shmem (u32: 2, 2, data offset, format 9 = A8, buffer width, buffer height, picture width, height); its size is not in the stream */
+				const uint32_t *hd = (const uint32_t *)px; int ok = 0;
+				if (sz >= 0x20 && hd[0] == 2 && hd[1] == 2 && hd[2] >= 0x20 && hd[2] < sz && hd[4] > 0 && hd[5] > 0 && hd[4] <= 4096 && hd[5] <= 4096) {
+					size_t body = sz - hd[2]; int bw = (int)hd[4], bh = (int)hd[5], bpp = (int)(body / ((size_t)bw * bh)); if (bpp == 3) bpp = 4;
+					if ((bpp == 1 || bpp == 2 || bpp == 4 || bpp == 8) && body >= (size_t)bw * bh * bpp) {
+						if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: layer %llx: texture of a Subtexture %dx%d bpp %d (memory %zu bytes, format %u), piece %d %d %d %d\n", (unsigned long long)id, bw, bh, bpp, sz, hd[3], ct.sub[0], ct.sub[1], ct.sub[2], ct.sub[3]);
+						memmove(px, px + hd[2], body); img_t tx; tx.w = bw; tx.h = bh; tx.bpp = bpp; tx.stride = bw * bpp; tx.px = px; setimg(ct.imgid, &tx); ok = 1;
+					}
+				}
+				if (!ok) free(px);
+				px = NULL;
+			}
 			if (px) {
 				img_t im; im.w = ct.w; im.h = ct.h; im.bpp = ct.bpp; im.stride = ct.stride > 0 ? ct.stride : ct.w * ct.bpp; im.px = px;
 				{	/* a CA::Render::Shmem of an Image starts with a header (u32: 2, 2, data offset 0x100, format, width, height, width, height ...: seen in the memory of SwiftUI's Text, 9 = A8); the pixels follow it */
