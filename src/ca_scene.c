@@ -132,6 +132,8 @@ static void layer_clear(layer_t *l)		/* a layer that is deleted or taken again: 
 	memset(l, 0, sizeof *l);
 }
 static layer_t *find(uint64_t id) { for (int i = 0; i < nL; i++) { layer_t *l = &LAY(S, i); if (l->used && l->id == id) return l; } return NULL; }
+/* set by do_layer while it asks for the layer of a record that brings new contents (an image): see get() */
+static int g_rec_contents;
 static layer_t *get(uint64_t id)
 {
 	layer_t *l = find(id);
@@ -141,13 +143,17 @@ static layer_t *get(uint64_t id)
 		 * must not delete a layer that the new context has committed since (its host context, position and size went, the text of an item was drawn at the origin of the screen: windows
 		 * of the Finder stayed blank, text fields sat at x 0), as the Mac's render server keeps the objects of every context apart.  Whether the release came before the commit or after it
 		 * depended on the timing of the client, so one start in two was wrong. */
-		if (cur_ctx && l->ctx && cur_ctx < l->ctx) {
+		if (cur_ctx && l->ctx && cur_ctx < l->ctx && !g_rec_contents) {
 			/* an OLDER context (contexts are numbered in the order the client made them) that touches a layer of a newer one: the late commit of a menu that was closed (it hides and unhooks its layers) when
 			 * the next menu already has layers with the same ids.  It must not take them back: its operation goes to a layer that nobody sees. */
 			static layer_t ghost; static int nghost; if (getenv("CA_HOST_DEBUG") && nghost++ < 500) fprintf(stderr, "ca_scene: layer %llx of context %u touched by the older context %u: ghost\n", (unsigned long long)id, (unsigned)l->ctx, (unsigned)cur_ctx);
 			layer_clear(&ghost); ghost.used = 1; ghost.id = id; ghost.ctx = cur_ctx; dbg_ghost++;
 			return &ghost;
 		}
+		/* A record that brings contents (a new image) from an OLDER context is not the late commit of a closed menu: it is a client that moved a layer into its context, and the layer of the newer context is
+		 * the one that has to go.  AppKit's automatic focus ring is such a layer: one layer for the process, put into the window that has the first responder.  The ring of the Connect to Server panel
+		 * (context 227, 452 x 32 image) was ghosted because the Finder window that had the ring before it (context 240, made later: a 110 x 35 ring of a rename editor) held the layer, so the panel
+		 * drew the old ring at the old place (a stray 110 x 35 rectangle over the Favorite Servers list) and never its own (e2e s30 after s25). */
 		if (cur_ctx && l->ctx && l->ctx != cur_ctx && l->cls != 'H' && !l->hostctx) {
 			/* ... but a layer of ANOTHER context that is not a host is the id of a layer that the client freed and the heap gave again (AppKit makes a new window and a new context for every opening of a menu:
 			 * the layers of the 5th opening of File had the ids of the 1st: its rows kept the images, order and positions of the old layers, the colour dots came in the wrong order, the later rows were
@@ -590,7 +596,9 @@ static void do_layer(rd *r, int depth, uint64_t id)
 	u64(r); skip_obj(r, depth + 1, NULL);
 	if (r->err) return;
 	if (id == 0 || pod == NULL) return;
+	g_rec_contents = ct.kind != 0;
 	layer_t *l = get(id);
+	g_rec_contents = 0;
 	if (!l) return;
 	double d[6]; memcpy(d, pod + 0x28, sizeof d);
 	float col[5]; memcpy(col, pod, sizeof col);
