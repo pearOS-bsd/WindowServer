@@ -14,6 +14,11 @@ int main(void)
 	S = scene_for(9, &idx);
 	/* the Finder window (context 240) holds the ring: 110 x 35 */
 	cur_ctx = 240; layer_t *l = get(ring); l->w = 110; l->h = 35; l->dd[4] = 110; l->dd[5] = 35; l->rec = 1;
+	/* the newer context lists the layer among the sublayers of one of its layers: a record with contents of the older context is still a late commit */
+	cur_ctx = 240; { layer_t *par = get(0x1111); par->subs[0] = ring; par->nsubs = 1; }
+	cur_ctx = 227; g_rec_contents = 1; layer_t *g0 = get(ring); g_rec_contents = 0;
+	CHECK(g0 != l, "a record with contents went to a layer that the newer context still lists");
+	cur_ctx = 240; { layer_t *par = get(0x1111); par->nsubs = 0; }
 	/* the late commit of the older context 227 without contents: ghost, the layer is not touched */
 	cur_ctx = 227; g_rec_contents = 0; layer_t *g = get(ring);
 	CHECK(g != l, "a record without contents of an older context went to the layer of the newer one");
