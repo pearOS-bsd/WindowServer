@@ -265,13 +265,39 @@ static void images_gc(void)
 }
 
 /* ---- decoder ---- */
-typedef struct { int kind; uint64_t id; int attached; const uint8_t *inl; size_t inl_n; shape_t *pshape; grad_t *grad; int w, h, bpp, stride; uint64_t imgid; char cls; double vec[4]; int nvec; float tint[4]; int has_tint; int32_t shape[4]; int has_shape; int order; int qcap; uint64_t bid; uint32_t bflags; int32_t bint[4]; int sdf_kind, sdf_merge; float sdf_smooth, sdf_gauss, sdf_off; uint8_t el_mode, el_op; uint32_t hostctx; uint64_t psrc; uint32_t pfl; } contents_t;	/* kind: 0 none, 1 image, 2 reference */
+typedef struct { int kind; uint64_t id; int attached; const uint8_t *inl; size_t inl_n; shape_t *pshape; grad_t *grad; int w, h, bpp, stride; uint64_t imgid; char cls; double vec[4]; int nvec; float tint[4]; int has_tint; int32_t shape[4]; int has_shape; int order; int qcap; uint64_t bid; uint32_t bflags; int32_t bint[4]; int sdf_kind, sdf_merge; float sdf_smooth, sdf_gauss, sdf_off; uint8_t el_mode, el_op; uint32_t hostctx; uint64_t psrc; uint32_t pfl; int has_sub; int32_t sub[4]; } contents_t;	/* kind: 0 none, 1 image, 2 reference */
 static int cur_ool_msg;			/* the file number of the message being read, or -1 */
 static int ool_desc[256], n_ool;		/* descriptor indexes of its out-of-line data */
 static int ool_taken;
 static int port_desc[256], n_port, port_taken;	/* the descriptors that are ports (the memory entries of shared pixels), in order */
 
 static void skip_obj(rd *r, int depth, contents_t *ct);
+/* The Subtextures that were defined (id of the Subtexture -> the id of its texture and the piece): a later layer refers to the Subtexture by its id alone.  Small, kept for the life of the server. */
+#define NSUBT 512
+static struct { uint64_t id, tex; int32_t sub[4]; } subt[NSUBT]; static int nsubt;
+static void sub_remember(uint64_t id, const contents_t *c)
+{
+	int k; for (k = 0; k < nsubt; k++) if (subt[k].id == id) break;
+	if (k == nsubt) { if (nsubt < NSUBT) nsubt++; else k = (int)(id % NSUBT); }
+	subt[k].id = id; subt[k].tex = c->imgid; memcpy(subt[k].sub, c->sub, 16);
+}
+static void sub_lookup(uint64_t id, contents_t *c)
+{
+	for (int k = 0; k < nsubt; k++) if (subt[k].id == id) { c->imgid = subt[k].tex; c->has_sub = 1; memcpy(c->sub, subt[k].sub, 16); return; }
+}
+/* the piece of an image as an image of its own (stored under a key made of the texture's id and the piece); the id of it, or the texture's when it cannot be cut */
+static uint64_t sub_image(uint64_t tex, const int32_t *sb)
+{
+	img_t *im = getimg(tex); if (!im || !im->px || sb[2] <= 0 || sb[3] <= 0 || sb[0] < 0 || sb[1] < 0 || sb[0] + sb[2] > im->w || sb[1] + sb[3] > im->h) return tex;
+	uint64_t key = tex ^ ((uint64_t)(uint32_t)sb[0] << 48) ^ ((uint64_t)(uint32_t)sb[1] << 32) ^ ((uint64_t)(uint32_t)sb[2] << 16) ^ (uint64_t)(uint32_t)sb[3] ^ 0x5355425400000000ULL;
+	img_t *have = getimg(key); if (have && have->w == sb[2] && have->h == sb[3]) return key;
+	img_t c; c.w = sb[2]; c.h = sb[3]; c.bpp = im->bpp; c.stride = c.w * c.bpp; c.px = malloc((size_t)c.stride * c.h);
+	if (!c.px) return tex;
+	for (int y = 0; y < c.h; y++) memcpy(c.px + (size_t)y * c.stride, im->px + (size_t)(sb[1] + y) * im->stride + (size_t)sb[0] * im->bpp, (size_t)c.stride);
+	setimg(key, &c);
+	return key;
+}
+
 static uint64_t g_flayer;		/* the layer whose record is being read: its filters (CA::Render::Filter, 0x12) attach to it */
 static layer_t *get(uint64_t id);
 /* an atom of the stream (CA::Render::Decoder::decode_atom): a byte < 0xfe is the atom, 0xfe a u16 atom, 0xff a string (-1 here); the numbers are CAInternAtom's (vibrantColorMatrix 741, inputColorMatrix 364, measured on macOS 26.7.2) */
@@ -405,8 +431,14 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 	switch (t) {
 	case 0: break;
 	/* an Image is identified by its id AND its generation (the u32 after the id): the render server's ids are recycled (the address of the object), the generation tells a new buffer from the old one that other layers still show: 0x9e37... mixes both into one key */
-	case 0xff: { uint64_t i = u64(r); i ^= (uint64_t)u32(r) * 0x9e3779b97f4a7c15ULL; if (ct) { ct->kind = 2; ct->imgid = i; } break; }
-	case 0xfe: { uint64_t i = u64(r); i ^= (uint64_t)u32(r) * 0x9e3779b97f4a7c15ULL; contents_t in; memset(&in, 0, sizeof in); skip_obj(r, depth + 1, &in); if (ct) { *ct = in; ct->imgid = i; } break; }
+	case 0xff: { uint64_t i = u64(r); i ^= (uint64_t)u32(r) * 0x9e3779b97f4a7c15ULL; if (ct) { ct->kind = 2; ct->imgid = i; sub_lookup(i, ct); } break; }
+	case 0xfe: { uint64_t i = u64(r); i ^= (uint64_t)u32(r) * 0x9e3779b97f4a7c15ULL; contents_t in; memset(&in, 0, sizeof in); skip_obj(r, depth + 1, &in); if (ct) { *ct = in; if (in.has_sub) sub_remember(i, &in); else ct->imgid = i; } break; }
+	case 0x38: {		/* CA::Render::Subtexture::Subtexture (decompiled, QuartzCore 26.7.2): Object flags, the texture object (an Image, given or referred to), the bounds (4 x i32: x, y, width, height of the piece in the texture).  A small image
+		 * that CoreAnimation puts into a shared texture (AppKit's button glyphs: the close and full screen buttons of the Quick Look panel): the layer shows that piece of the image */
+		u32(r); contents_t in; memset(&in, 0, sizeof in); skip_obj(r, depth + 1, &in);
+		int32_t b[4]; for (int k = 0; k < 4; k++) b[k] = (int32_t)u32(r);
+		if (ct) { *ct = in; if (!r->err) { ct->has_sub = 1; memcpy(ct->sub, b, 16); } }
+		break; }
 	case 0x1e: do_layer(r, depth, 0); break;		/* a layer inside an object: decoded, not kept */
 	case 0x26: {		/* CA::Render::Path::decode (decompiled): i32 flags, 0x20 bytes (bounds), 0x10 bytes, vm_size_t, i32 element count, i32 point count, i32 (curves), the element bytes, point count x 2 doubles */
 		uint32_t flags_ = u32(r); (void)flags_; raw(r, 0x20); raw(r, 0x10); u64(r);
@@ -660,6 +692,7 @@ static void do_layer(rd *r, int depth, uint64_t id)
 			}
 		}
 	}
+	if (ct.kind && ct.has_sub) l->img = sub_image(ct.imgid, ct.sub);
 	double anc_new[2] = { 0.5, 0.5 }; int anc_in = 0;	/* the anchor of this record's extension block: applied at the end, by the group mask of the record */
 	uint64_t g_saved = g_flayer; g_flayer = id;
 	{
