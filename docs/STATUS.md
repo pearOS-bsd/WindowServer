@@ -35,3 +35,10 @@ Pitfall found: Opal's CGBitmapContext assumes rows `width*4` bytes apart and ign
 
 ## Keyboard layouts (xkbcommon)
 `src/xkbmap.c` + `include/ws_xkb.h` translate macOS key codes and CGEventFlags to text through xkbcommon (`WSD_XKB_LAYOUT`, `WSD_XKB_VARIANT`, `WSD_XKB_OPTIONS`; Option acts as AltGr). The AppKit backend uses it when built with `-DWSD_XKB` (CI does), falling back to the US table. `test_xkb` runs in `make check` when xkbcommon is installed.
+
+## Contents colour and filters of a layer record (`ca_scene.c`, QuartzCore 26.7.2)
+Evidence from disassembly (`Render::Layer::encode`, `-[CALayer _copyRenderLayer:...]` with the selector strings read from the shared cache, `OGL::render_contents_background`, `Render::Layer::copy_properties`) and from captured Finder streams.
+- `contentsMultiplyColor` is the 0x14 byte block at ext + 0x134 (premultiplied, default white); `contentsSwizzle` `"AAAA"` is bit 0 of the last byte of the extension block. AppKit tints a template image (black with an alpha) with both. The contents colour is texture (swizzled) x Image colour x multiply colour. A captured stream holds the tint of a test symbol (0.1234 0.5678 0.9012, alpha 0.7) exactly, premultiplied.
+- The colour of an Image belongs to the Image: a record that refers to it by id keeps it.
+- Property groups of a record (bit of the group mask): 0x200 filters, 0x400 background filters, 0x800 compositingFilter, 0x8000 multiply colour and swizzle. A record with the bit replaces the values, also by nothing. A captured appearance change replaces `plusD` by `plusL` this way.
+- Test: `test_multiply`.
