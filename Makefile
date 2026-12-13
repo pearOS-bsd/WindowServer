@@ -93,6 +93,9 @@ test_bplist: test/test_bplist.c src/bplist.c $(HDRS)
 test_opset26: src/client.c src/compositor_sw.c src/region.c src/ipc.c src/evrec.c src/buffer.c test/test_opset26.c $(HDRS)
 	$(CC) $(CFLAGS) $(EXTRA_CFLAGS) -o $@ src/client.c src/compositor_sw.c src/region.c src/ipc.c src/evrec.c src/buffer.c test/test_opset26.c $(EXTRA_LIBS) $(LDLIBS)
 
+test_window_release: src/client.c src/compositor_sw.c src/region.c src/ipc.c src/evrec.c src/buffer.c test/test_window_release.c $(HDRS)
+	$(CC) $(CFLAGS) $(EXTRA_CFLAGS) -o $@ src/client.c src/compositor_sw.c src/region.c src/ipc.c src/evrec.c src/buffer.c test/test_window_release.c $(EXTRA_LIBS) $(LDLIBS)
+
 test_props: src/client.c src/compositor_sw.c src/region.c src/ipc.c src/evrec.c src/buffer.c test/test_props.c $(HDRS)
 	$(CC) $(CFLAGS) $(EXTRA_CFLAGS) -o $@ src/client.c src/compositor_sw.c src/region.c src/ipc.c src/evrec.c src/buffer.c test/test_props.c $(EXTRA_LIBS) $(LDLIBS)
 
@@ -151,7 +154,7 @@ gl: clean
 full: clean
 	$(MAKE) WindowServer test_window EXTRA_SRC="src/backend_kms.c src/evdev.c src/touchpad.c src/vt_switch.c src/compositor_gl.c" EXTRA_CFLAGS="-DWS_KMS -DWS_GL -DWS_GBM -DWS_EGL `pkg-config --cflags libdrm egl gbm glesv2`" EXTRA_LIBS="`pkg-config --libs libdrm egl gbm glesv2`"
 
-check: test_alpha_follow test_subtexture test_ringmove test_space test_boxpx test_glass_group test_scroll test_portal test_chameleon test_roots test_ctxfree test_cmdops test_cadelete test_bplist test_input test_touchpad test_fxcache test_damage test_compose test_region test_evrec test_buffer test_diff WindowServer test_wire test_interactive test_robust test_golden test_generic test_props test_opset26 test_shim test_shim2 test_shim3 test_shim4 test_shim2
+check: test_window_release test_alpha_follow test_subtexture test_ringmove test_space test_boxpx test_glass_group test_scroll test_portal test_chameleon test_roots test_ctxfree test_cmdops test_cadelete test_bplist test_input test_touchpad test_fxcache test_damage test_compose test_region test_evrec test_buffer test_diff WindowServer test_wire test_interactive test_robust test_golden test_generic test_props test_opset26 test_shim test_shim2 test_shim3 test_shim4 test_shim2
 	@if [ -d "$(COREUI)" ]; then $(MAKE) -C "$(COREUI)" check; else echo "(CoreUI not found: skipping its tests; COREUI=path of the CoreUI repository)"; fi
 	./test_subtexture
 	./test_ringmove
@@ -183,6 +186,7 @@ check: test_alpha_follow test_subtexture test_ringmove test_space test_boxpx tes
 	sh test/run_cadelete.sh
 	./test_bplist
 	sh test/run_one.sh test_props
+	sh test/run_one.sh test_window_release
 	WSD_OPSET=26 sh test/run_one.sh test_opset26
 	sh test/run_shim.sh test_shim shim_basic
 	sh test/run_shim.sh test_shim2 shim_api2
@@ -256,4 +260,4 @@ demo: WindowServer test_window
 	OUT="$(OUT)" sh test/run_demo.sh
 
 clean:
-	rm -rf stage wsbsd-*.tar.gz; rm -f test_input test_touchpad test_fxcache libwsclient.a src/*.client.o wsshot wsshow wsclick wskey wsdrag test_generic test_space test_alpha_follow WindowServer test_window test_interactive test_robust test_golden test_props test_shim test_compose test_region test_wire test_evrec test_buffer test_diff test_bplist carepl out.ppm window.ppm window.png
+	rm -rf stage wsbsd-*.tar.gz; rm -f test_window_release test_input test_touchpad test_fxcache libwsclient.a src/*.client.o wsshot wsshow wsclick wskey wsdrag test_generic test_space test_alpha_follow WindowServer test_window test_interactive test_robust test_golden test_props test_shim test_compose test_region test_wire test_evrec test_buffer test_diff test_bplist carepl out.ppm window.ppm window.png

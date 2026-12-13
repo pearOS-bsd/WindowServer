@@ -640,6 +640,9 @@ static int do_create_window(conn *c, const uint8_t *buf, size_t len)
 	r.body.msgh_descriptor_count = 1;
 	r.shmem = (mach_msg_port_descriptor_t){ .name = 1, .disposition = MACH_MSG_TYPE_MOVE_SEND, .type = MACH_MSG_PORT_DESCRIPTOR };
 	r.ndr = WS_NDR; r.window_id = wid;
+	/* the owner's connection id: CGSWindowConstructInternal keeps it at +0x24 of the window object, and _CGSWindowFinalize sends TerminateWindow only if the process owns it
+	 * (CGSCurrentProcessOwnsConnectionID).  With 0 here no window of an AppKit program was ever released. */
+	r.out34 = c->id;
 	struct iovec v = { &r, sizeof r };
 	int rc = ws_ipc_send(c->fd, &v, 1, &pfd, 1);
 	close(pfd);
@@ -668,6 +671,8 @@ int wsd_window_state_shm(uint32_t wid)
 	int fd = ws_shm_create_anon();
 	if (fd < 0) return -1;
 	if (ftruncate(fd, 4096) != 0 || pwrite(fd, st, sizeof st, 0) != (ssize_t)sizeof st) { close(fd); return -1; }
+	/* int at 0x98: the connection that owns the window.  _CGSWindowFinalize of the Mac's SkyLight takes the port it sends TerminateWindow to from it (decompiled, macOS 26.7.2). */
+	{ uint32_t owner = ws_window_owner(srv, wid); if (pwrite(fd, &owner, 4, 0x98) != 4) { close(fd); return -1; } }
 	if (slot < 0) return fd;							/* no room to keep it: the state stays as it began */
 	if (wstate[slot].map) { munmap(wstate[slot].map, 4096); close(wstate[slot].fd); wstate[slot].map = NULL; }
 	void *m = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
