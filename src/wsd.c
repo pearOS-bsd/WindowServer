@@ -438,6 +438,16 @@ static void push_event(void *ctx, uint32_t owner, const ws_event *e0)
 	{ int rc = ws_ipc_send(c->efd, &v, 1, NULL, 0); if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer:   send on the event channel: %d (errno %d)\n", rc, rc ? errno : 0); }                     /* non-blocking: a full channel drops the event */
 }
 
+/* volume and mute keys: an NSSystemDefined event for the session's event taps (the BezelServices agent of d is one), no key event for any window, as on the Mac */
+static void tap_aux_key(void *ctx, int nx_key, int down, int repeat)
+{
+	uint8_t rec[512]; int cx = 0, cy = 0;
+	(void)ctx;
+	ws_cursor_pos(srv, &cx, &cy);
+	size_t n = ws_evrec_make_system(rec, sizeof rec, 8, ws_server_modifier_flags(srv), (float)cx, (float)cy, nx_key << 16 | (down ? 0x0a : 0x0b) << 8 | (repeat != 0), -1);
+	if (n) sls_tap_deliver(14, rec, n);
+}
+
 static int tap_key_filter(void *ctx, int key, int down)
 {
 	(void)ctx;
@@ -1798,6 +1808,7 @@ int main(int argc, char **argv)
 	for (int i = 0; i < MAXCONN; i++) { conns[i].fd = -1; conns[i].efd = -1; }
 	ws_server_set_event_sink(srv, push_event, NULL); ws_owner_visible_hook = owner_on_console; ws_space_changed_hook = space_changed;
 	ws_server_set_key_filter(srv, tap_key_filter, NULL);
+	ws_server_set_aux_sink(srv, tap_aux_key, NULL);
 
 	int ls = ws_ipc_listen(path);
 	if (ls < 0) { perror("WindowServer: listen"); return 1; }

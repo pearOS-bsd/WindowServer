@@ -126,8 +126,25 @@ static void same(const char *tag, const uint8_t *want, size_t n, const uint8_t *
 	}
 }
 
+/* the compound data (tag 0x000f4054, 15 words) is not a field ws_evrec_parse knows, so the bytes are looked at; Apple's decoder reads them in d/darwin/bezelservices/test */
+static void system_defined(void)
+{
+	static const uint8_t type14[] = { 0x00, 0x01, 0x40, 0x37, 0, 0, 0, 14 }, sub8[] = { 0x00, 0x01, 0x40, 0x53, 0, 0, 0, 8 };
+	static const uint8_t data[] = { 0x00, 0x0f, 0x40, 0x54, 0x00, 0x07, 0x0a, 0x01, 0xff, 0xff, 0xff, 0xff };	/* mute down, repeat; data2 -1 */
+	uint8_t b[512]; size_t n = ws_evrec_make_system(b, sizeof b, 8, 0x20000, 1, 2, 7 << 16 | 0x0a << 8 | 1, -1);
+	int t = 0, s = 0, d = 0;
+
+	for (size_t i = 0; i + 8 <= n; i += 4) {
+		if (memcmp(b + i, type14, sizeof type14) == 0) t = 1;
+		if (memcmp(b + i, sub8, sizeof sub8) == 0) s = 1;
+		if (i + sizeof data <= n && memcmp(b + i, data, sizeof data) == 0) d = 1;
+	}
+	CHECK(n && t && s && d);
+}
+
 int main(void)
 {
+	system_defined();
 	ws_evrec r; float x, y;
 	CHECK(ws_evrec_parse(mouse_moved, sizeof mouse_moved, &r) == 0);
 	CHECK(ws_evrec_type(&r) == 5 && ws_evrec_location(&r, &x, &y) == 0 && x == 100.0f && y == 200.0f && ws_evrec_flags(&r) == 0x100 && ws_evrec_timestamp(&r) == TS);

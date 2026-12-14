@@ -13,6 +13,9 @@ static int next_of(ws_server *s, ws_wid w, int type, ws_event *out)
 	return 0;
 }
 
+static struct { int key, down, repeat; } aux[16]; static int naux;
+static void aux_sink_test(void *ctx, int key, int down, int repeat) { (void)ctx; if (naux < 16) { aux[naux].key = key; aux[naux].down = down; aux[naux].repeat = repeat; naux++; } }
+
 int main(void)
 {
 	ws_server *s = ws_server_new(800, 600);
@@ -88,6 +91,16 @@ int main(void)
 	ws_input_feed(&in, s, 1, 125, 0); CHECK((in.flags & 0xffff0000u) == 0 || in.flags == 0);
 	ws_input_feed(&in, s, 1, 58, 1); CHECK(in.flags & 0x10000); ws_input_feed(&in, s, 1, 58, 0); CHECK(in.flags & 0x10000);   /* caps lock stays on until the next press */
 	ws_input_feed(&in, s, 1, 58, 1); CHECK(!(in.flags & 0x10000)); ws_input_feed(&in, s, 1, 58, 0);
+
+	/* volume and mute keys (evdev 115, 114, 113) are aux control buttons (NX_KEYTYPE_SOUND_UP 0, SOUND_DOWN 1, MUTE 7), not key events */
+	while (next_of(s, w, WS_EV_KEY_DOWN, &e) || next_of(s, w, WS_EV_KEY_UP, &e)) ;
+	ws_server_set_aux_sink(s, aux_sink_test, NULL);
+	ws_input_feed(&in, s, 1, 115, 1); ws_input_feed(&in, s, 1, 115, 2); ws_input_feed(&in, s, 1, 115, 0);
+	ws_input_feed(&in, s, 1, 114, 1); ws_input_feed(&in, s, 1, 114, 0); ws_input_feed(&in, s, 1, 113, 1); ws_input_feed(&in, s, 1, 113, 0);
+	CHECK(naux == 7);
+	CHECK(aux[0].key == 0 && aux[0].down && !aux[0].repeat && aux[1].down && aux[1].repeat && !aux[2].down && !aux[2].repeat);
+	CHECK(aux[3].key == 1 && aux[3].down && aux[5].key == 7 && aux[5].down && !aux[6].down);
+	CHECK(!next_of(s, w, WS_EV_KEY_DOWN, &e) && !next_of(s, w, WS_EV_KEY_UP, &e));
 
 	if (failures) { printf("%d failures\n", failures); return 1; }
 	printf("input translation: all checks passed\n");

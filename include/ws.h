@@ -181,6 +181,10 @@ void ws_server_set_event_sink(ws_server *, ws_event_sink fn, void *ctx);        
 typedef int (*ws_key_filter)(void *ctx, int key, int down);                  /* returns nonzero when it holds the key event back (active event taps); the holder re-injects it with ws_server_key_unfiltered */
 void ws_server_set_key_filter(ws_server *, ws_key_filter fn, void *ctx);
 void ws_server_key_unfiltered(ws_server *, int key, int down);
+/* the volume and mute keys are not key events on the Mac: they are "aux control buttons" (NSSystemDefined, subtype 8) that loginwindow's BezelServices turns into volume changes.  ws_server_key
+ * hands the virtual key codes 0x48 (volume up), 0x49 (down) and 0x4a (mute) to this function instead of a window: nx_key is NX_KEYTYPE_SOUND_UP 0, SOUND_DOWN 1, MUTE 7 */
+typedef void (*ws_aux_sink)(void *ctx, int nx_key, int down, int repeat);
+void ws_server_set_aux_sink(ws_server *, ws_aux_sink fn, void *ctx);
 void ws_server_warp_cursor(ws_server *, int x, int y);
 void ws_cursor_lock(ws_server *, const ws_rect *bounds);        /* keep the pointer inside bounds (NULL or empty: release) */
 int ws_server_buttons(ws_server *);
