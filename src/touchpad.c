@@ -13,7 +13,8 @@ void ws_tp_init(ws_tp *tp, int minx, int maxx, int miny, int maxy)
 
 static void click(ws_input *in, ws_server *srv, int button)
 {
-	ws_input_feed(in, srv, WSI_EV_KEY, button, 1); ws_input_feed(in, srv, WSI_EV_KEY, button, 0);
+	ws_input_feed(in, srv, WSI_EV_KEY, button, 1); ws_input_feed(in, srv, WSI_EV_SYN, 0, 0);	/* the buttons are told at EV_SYN: press and release need a report each, or nothing is seen */
+	ws_input_feed(in, srv, WSI_EV_KEY, button, 0); ws_input_feed(in, srv, WSI_EV_SYN, 0, 0);
 }
 
 /* a key chord, as if typed: modifier down, key down, key up, modifier up (mod 0 = the key alone) */

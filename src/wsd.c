@@ -10,8 +10,8 @@
 #include <sys/un.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
-#include <sys/stat.h>
 #endif
+#include <sys/stat.h>
 #include "ca_scene.h"
 #include "ws.h"
 #include "ws_backend.h"
