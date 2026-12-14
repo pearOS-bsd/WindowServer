@@ -53,7 +53,9 @@ typedef struct {
 	float bw, bcol[5];	/* borderWidth and borderColor of the layer (premultiplied, 5 floats like colour) */
 	shape_t *pshape;	/* the shape of a CAShapeLayer */
 	grad_t *grad;	/* the gradient of a CAGradientLayer */
-	float tint[4]; int has_tint;	/* the colour of an alpha-only Image (see texture_tail) */
+	float tint[4]; int has_tint;	/* the colour of an Image (see texture_tail) */
+	float mult[4]; int has_mult;	/* contentsMultiplyColor (premultiplied), has_mult 0: white, the default */
+	int swz;	/* contentsSwizzle "AAAA": the contents are read as (a, a, a, a) */
 	float rectA[4], rectB[4]; int has_rects;	/* the two 16 byte records of the extension block (contentsRect / contentsCenter?) */
 	float cr;			/* cornerRadius (the record of a layer with an extension block) */
 	float (*gp)[4]; unsigned char *gset;
@@ -305,6 +307,20 @@ static uint64_t sub_image(uint64_t tex, const int32_t *sb)
 	return key;
 }
 
+/* The colour of an Image (flag 0x1000) is a property of the Image object: a record that refers to an Image sent earlier (0xff id generation) has the same colour.  Kept for the life of the server, like the Subtextures. */
+#define NITINT 1024
+static struct { uint64_t id; float tint[4]; int has; } itint[NITINT]; static int nitint, itint_next;
+static void tint_remember(uint64_t id, const contents_t *c)
+{
+	int k; for (k = 0; k < nitint; k++) if (itint[k].id == id) break;
+	if (k == nitint) { if (!c->has_tint) return; if (nitint < NITINT) nitint++; else k = itint_next++ % NITINT; }
+	itint[k].id = id; itint[k].has = c->has_tint; memcpy(itint[k].tint, c->tint, 16);
+}
+static void tint_lookup(uint64_t id, contents_t *c)
+{
+	for (int k = 0; k < nitint; k++) if (itint[k].id == id) { c->has_tint = itint[k].has; memcpy(c->tint, itint[k].tint, 16); return; }
+}
+
 static uint64_t g_flayer;		/* the layer whose record is being read: its filters (CA::Render::Filter, 0x12) attach to it */
 static layer_t *get(uint64_t id);
 /* an atom of the stream (CA::Render::Decoder::decode_atom): a byte < 0xfe is the atom, 0xfe a u16 atom, 0xff a string (-1 here); the numbers are CAInternAtom's (vibrantColorMatrix 741, inputColorMatrix 364, measured on macOS 26.7.2) */
@@ -443,8 +459,8 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 	switch (t) {
 	case 0: break;
 	/* an Image is identified by its id AND its generation (the u32 after the id): the render server's ids are recycled (the address of the object), the generation tells a new buffer from the old one that other layers still show: 0x9e37... mixes both into one key */
-	case 0xff: { uint64_t i = u64(r); i ^= (uint64_t)u32(r) * 0x9e3779b97f4a7c15ULL; if (ct) { ct->kind = 2; ct->imgid = i; sub_lookup(i, ct); } break; }
-	case 0xfe: { uint64_t i = u64(r); i ^= (uint64_t)u32(r) * 0x9e3779b97f4a7c15ULL; contents_t in; memset(&in, 0, sizeof in); skip_obj(r, depth + 1, &in); if (ct) { *ct = in; if (in.has_sub) sub_remember(i, &in); else ct->imgid = i; } break; }
+	case 0xff: { uint64_t i = u64(r); i ^= (uint64_t)u32(r) * 0x9e3779b97f4a7c15ULL; if (ct) { ct->kind = 2; ct->imgid = i; tint_lookup(i, ct); sub_lookup(i, ct); } break; }
+	case 0xfe: { uint64_t i = u64(r); i ^= (uint64_t)u32(r) * 0x9e3779b97f4a7c15ULL; contents_t in; memset(&in, 0, sizeof in); skip_obj(r, depth + 1, &in); if (ct) { *ct = in; if (in.has_sub) sub_remember(i, &in); else { ct->imgid = i; if (in.kind == 1) tint_remember(i, &in); } } break; }
 	case 0x38: {		/* CA::Render::Subtexture::Subtexture (decompiled, QuartzCore 26.7.2): Object flags, the texture object (an Image, given or referred to), the bounds (4 x i32: x, y, width, height of the piece in the texture).  A small image
 		 * that CoreAnimation puts into a shared texture (AppKit's button glyphs: the close and full screen buttons of the Quick Look panel): the layer shows that piece of the image */
 		u32(r); contents_t in; memset(&in, 0, sizeof in); skip_obj(r, depth + 1, &in);
@@ -519,7 +535,7 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 		if (!r->err && have && g_flayer && name != 741 && name != 742) { layer_t *lm = get(g_flayer); if (lm) { memcpy(lm->cmat, m, sizeof m); lm->has_cmat = 1; } }
 		if (!r->err && have && g_flayer && access("/tmp/ca-debug-filters", F_OK) == 0) { FILE *df = fopen("/tmp/ca-filters.log", "a"); if (df) { fprintf(df, "filter atom %d of layer %llx matrix:", name, (unsigned long long)g_flayer); for (int q = 0; q < 20; q++) fprintf(df, " %.4g", m[q]); fprintf(df, "\n"); fclose(df); } }	/* a debugging aid (touch /tmp/ca-debug-filters): which filters carry an inputColorMatrix */
 		/* 742 is vibrantColorMatrixSourceOver (the next atom after vibrantColorMatrix, 741, in QuartzCore's alphabetical table: a guess, /tmp/ca-debug-filters tells): the compositingFilter of the unemphasized selection of a source list (NSTableRowSidebarSelectionView: an opaque black layer, the matrix makes the light grey pill of the Mac) */
-		if (!r->err && (name == 741 || name == 742) && have && g_flayer) { layer_t *lf = get(g_flayer); if (lf) { lf->vcm = 1; memcpy(lf->vcmM, m, sizeof m); }
+		if (!r->err && (name == 741 || name == 742) && have && g_flayer) { layer_t *lf = get(g_flayer); if (lf) { lf->vcm = name == 742 ? 2 : 1; memcpy(lf->vcmM, m, sizeof m); }
 			if (getenv("CA_DEBUG_VCM")) { fprintf(stderr, "ca_scene: vibrantColorMatrix of %llx:", (unsigned long long)g_flayer); for (int q = 0; q < 20; q++) fprintf(stderr, " %.4g", m[q]); fprintf(stderr, "\n"); } }
 		if (getenv("CA_DEBUG_EXT")) fprintf(stderr, "ca_scene: filter atom %d of layer %llx%s\n", name, (unsigned long long)g_flayer, have ? " (colour matrix)" : "");
 		break; }
@@ -595,6 +611,29 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 		break; }
 	default: r->err = 1;
 	}
+}
+/* What the filters and the compositingFilter of a record put on the layer.  They are three property groups of the record (CA::Render::Layer::copy_properties, disassembled: bit 9 = filters, ext + 0x60; bit 10 =
+ * background filters, 0x68; bit 11 = compositingFilter, 0x58): a record with the bit replaces them, also by nothing; without the bit the layer keeps what it had.  Until this was done nothing was ever taken
+ * away: after a switch to Dark a layer that went from plusD to plusL had both, and a removed filter stayed (the light material). */
+typedef struct { int plusl, plusd, destout, vblur, vcm, has_cmat; float vcmM[20], cmat[20], gblur, vbr; float (*gp)[4]; unsigned char *gset; } filt_t;
+static void filt_take(layer_t *l, filt_t *f)		/* moves them out of the layer, before the record is read */
+{
+	f->plusl = l->plusl; f->plusd = l->plusd; f->destout = l->destout; f->vblur = l->vblur; f->vcm = l->vcm; f->has_cmat = l->has_cmat; f->gblur = l->gblur; f->vbr = l->vbr; f->gp = l->gp; f->gset = l->gset;
+	memcpy(f->vcmM, l->vcmM, sizeof f->vcmM); memcpy(f->cmat, l->cmat, sizeof f->cmat);
+	l->plusl = l->plusd = l->destout = l->vblur = l->vcm = l->has_cmat = 0; l->gblur = l->vbr = 0; l->gp = NULL; l->gset = NULL;
+}
+static void filt_merge(layer_t *l, filt_t *f, uint32_t mask, int failed)	/* after the record: the groups it does not carry come back (all of them, under the new ones, when it did not decode) */
+{
+	int keep_f = failed || !(mask & 0x200), keep_c = failed || !(mask & 0x800);
+	if (keep_c) { l->plusl = f->plusl; l->plusd = f->plusd; l->destout = f->destout; }
+	/* vcm 1: from the filters, 2: from the compositingFilter (vibrantColorMatrixSourceOver) */
+	if (f->vcm && ((f->vcm == 1 && keep_f) || (f->vcm == 2 && keep_c)) && !(failed && l->vcm)) { l->vcm = f->vcm; memcpy(l->vcmM, f->vcmM, sizeof f->vcmM); }
+	if (keep_f) {
+		l->vblur = f->vblur; l->gblur = f->gblur; l->vbr = f->vbr;
+		if (f->has_cmat && !l->has_cmat) { l->has_cmat = 1; memcpy(l->cmat, f->cmat, sizeof f->cmat); }
+		if (!l->gp) { l->gp = f->gp; l->gset = f->gset; f->gp = NULL; f->gset = NULL; }
+	}
+	free(f->gp); free(f->gset);
 }
 /* A record of a layer that the context has already got is a delta: the u32 after the object is the mask of the property groups the record carries (CA::Render::Context::set_object(id, gen, object, mask) makes
  * the new Layer, then CA::Render::Layer::copy_properties(new, old, mask) takes every group whose bit is CLEAR from the old layer; both disassembled, QuartzCore 26.7.2).  The groups of the 0x58 byte block (pod):
@@ -718,7 +757,9 @@ static void do_layer(rd *r, int depth, uint64_t id)
 		}
 	}
 	if (ct.kind && ct.has_sub) l->img = sub_image(ct.imgid, ct.sub);
+	float mult[5] = { 1, 1, 1, 1, 1 }; int swz = 0;	/* contentsMultiplyColor and contentsSwizzle: the defaults of a record without an extension block */
 	double anc_new[2] = { 0.5, 0.5 }; int anc_in = 0;	/* the anchor of this record's extension block: applied at the end, by the group mask of the record */
+	filt_t of; filt_take(l, &of);	/* the filters of this record are read into an empty layer and merged by its group mask below */
 	uint64_t g_saved = g_flayer; g_flayer = id;
 	{
 	uint8_t ext = u8(r);
@@ -741,8 +782,10 @@ static void do_layer(rd *r, int depth, uint64_t id)
 		{ uint32_t crb = u32(r); float crf; memcpy(&crf, &crb, 4); if (id && !r->err) { layer_t *lc = get(id); if (lc) { lc->cr = crf; lc->cls = cls0.cls; if (cls0.cls == 'P' && cls0.psrc) { lc->portal_src = cls0.psrc; lc->portal_fl = cls0.pfl; if (getenv("CA_PORTAL_DEBUG")) fprintf(stderr, "ca_scene: portal %llx shows layer %llx\n", (unsigned long long)id, (unsigned long long)cls0.psrc); } if (getenv("CA_HOST_DEBUG") && (lc->hostctx || cls0.cls == 'H')) fprintf(stderr, "ca_scene: layer %llx (commit of context %u): host context %u -> %u\n", (unsigned long long)id, (unsigned)cur_ctx, (unsigned)lc->hostctx, (unsigned)(cls0.cls == 'H' ? cls0.hostctx : 0)); lc->hostctx = cls0.cls == 'H' ? cls0.hostctx : 0; if (cls0.cls == 'S') { lc->sdf_kind = cls0.sdf_kind; lc->sdf_merge = cls0.sdf_merge; lc->sdf_smooth = cls0.sdf_smooth; lc->sdf_gauss = cls0.sdf_gauss; lc->sdf_off = cls0.sdf_off; if (getenv("CA_DEBUG_SDF")) fprintf(stderr, "ca_scene: SDF layer %llx %gx%g kind %d merge %d smoothness %g gaussianRadius %g effectOffset %g\n", (unsigned long long)id, lc->w, lc->h, lc->sdf_kind, lc->sdf_merge, lc->sdf_smooth, lc->sdf_gauss, lc->sdf_off); } if (cls0.cls == 'E') { lc->el_mode = cls0.el_mode; lc->el_op = cls0.el_op; if (getenv("CA_DEBUG_SDF")) fprintf(stderr, "ca_scene: SDF element %llx mode %d operation %d\n", (unsigned long long)id, lc->el_mode, lc->el_op); } if (cls0.bid) { lc->bid = cls0.bid; lc->tracks_luma = (cls0.bflags & 4) != 0; if (getenv("CA_DEBUG_BFLAGS")) fprintf(stderr, "ca_scene: backdrop %llx flags %#x ints %d %d %d %d\n", (unsigned long long)cls0.bid, cls0.bflags, cls0.bint[0], cls0.bint[1], cls0.bint[2], cls0.bint[3]); } if (cls0.grad) { if (lc->grad) { free(lc->grad->v); free(lc->grad->loc); free(lc->grad); } lc->grad = cls0.grad; } if (cls0.pshape) { if (lc->pshape) { free(lc->pshape->types); free(lc->pshape->pts); free(lc->pshape); } lc->pshape = cls0.pshape; } } } } u32(r); uint32_t bwb = u32(r);
 		{ const uint8_t *bc = raw(r, 0x14); if (id && !r->err && bc) { layer_t *lb = get(id); if (lb) { memcpy(&lb->bw, &bwb, 4); memcpy(lb->bcol, bc, 20); } } }	/* borderWidth (the second word after the corner radius) and the border colour (5 floats), measured against the stream of a SwiftUI stroke: 4.0 and green */
 		for (int i = 0; i < 5; i++) u32(r);
-		raw(r, 0x14); for (int i = 0; i < 5; i++) u32(r);
-		raw(r, 0x14); u32(r); u64(r); skip_obj(r, depth + 1, NULL); skip_obj(r, depth + 1, NULL); u8(r);
+		{ const uint8_t *mc = raw(r, 0x14); if (mc) memcpy(mult, mc, 20); }	/* contentsMultiplyColor, ext + 0x134 (-[CALayer _copyRenderLayer:...] converts the CGColor into it, default white; CA::OGL::render_contents_background multiplies the contents colour with it) */
+		for (int i = 0; i < 5; i++) u32(r);
+		raw(r, 0x14); u32(r); u64(r); skip_obj(r, depth + 1, NULL); skip_obj(r, depth + 1, NULL);	/* rimColor, rimOpacity, ... */
+		swz = u8(r) & 1;	/* ext + 0x1a0 bit 0: contentsSwizzle is "AAAA" (Render::Layer::set_contents_swizzle) */
 	}
 	}
 	g_flayer = g_saved;
@@ -750,7 +793,12 @@ static void do_layer(rd *r, int depth, uint64_t id)
 	{	/* the record's block goes in last: the u32 after the object (the extension block is behind us) is its group mask; a record that did not decode to its end has no readable mask: with geometry it is a whole record */
 		mask = d[4] > 0 && d[5] > 0 ? 0xffffffffu : 0x1u;
 		if (!r->err && depth == 0 && r->p + 4 <= r->n) memcpy(&mask, r->b + r->p, 4);
+		int first = !l->rec;
 		apply_pod(l, pod, d, col, mask);
+		filt_merge(l, &of, mask, r->err);
+		if (!r->err && (first || (mask & 0x8000))) {	/* both belong to the group of bit 15 (CA::Render::Layer::copy_properties: without the bit the old layer's extension block values stay) */
+			l->has_mult = !(mult[0] == 1 && mult[1] == 1 && mult[2] == 1 && mult[3] == 1); memcpy(l->mult, mult, 16); l->swz = swz;
+		}
 		{	/* The anchor point is part of the geometry group of a record (bit 4 of the u32 after the object; CA::Render::Layer::copy_properties, disassembled, QuartzCore 26.7.2: the group copies the bounds, the flags
 		 * of the layer and the anchor of the extension block, and when the new record has no extension block it sets the old one's anchor from the bit 0x01000000 of the flag word, 0 or 0.5).  A record of
 		 * another group that has an extension block (a border, a shadow, a corner radius changed) carries the anchor the client's temporary layer was made with, not the layer's: taking it moved the layer
@@ -1121,6 +1169,29 @@ static void px_f(const img_t *im, int x, int y, float d[4])
 	if (im->bpp == 8) { const uint16_t *q = (const uint16_t *)(im->px + (size_t)y * im->stride) + (size_t)x * 4; for (int k = 0; k < 4; k++) { float v = half(q[k]); d[k] = v != v ? 0 : v < 0 ? 0 : v > 1 ? 1 : v; } }
 	else { const uint8_t *q = im->px + (size_t)y * im->stride + (size_t)x * 4; d[0] = q[2] / 255.f; d[1] = q[1] / 255.f; d[2] = q[0] / 255.f; d[3] = q[3] / 255.f; }
 }
+/* The contents colour of a layer as CA::OGL::render_contents_background and its shaders make it: the texture (read as (a, a, a, a) when contentsSwizzle is "AAAA"), times the colour of the Image, times
+ * contentsMultiplyColor; all premultiplied.  AppKit tints a template image (black with an alpha) with "AAAA" and the tint as the multiply colour.  A new premultiplied BGRA8 image (the caller frees px),
+ * or 0 when the contents are shown as they are (an A8 mask with neither keeps the painter's own rule). */
+static int tint_image(const layer_t *l, const img_t *im, img_t *out)
+{
+	int own = l->has_tint && im->bpp != 1 && !(l->tint[0] == 1 && l->tint[1] == 1 && l->tint[2] == 1 && l->tint[3] == 1);
+	if (!l->has_mult && !l->swz && !own) return 0;
+	out->w = im->w; out->h = im->h; out->bpp = 4; out->stride = im->w * 4; out->px = malloc((size_t)out->stride * im->h);
+	if (!out->px) return 0;
+	float m[4] = { 1, 1, 1, 1 };
+	if (l->has_tint) memcpy(m, l->tint, 16);
+	if (l->has_mult) for (int k = 0; k < 4; k++) m[k] *= l->mult[k];
+	for (int y = 0; y < im->h; y++) for (int x = 0; x < im->w; x++) {
+		float c[4];
+		if (im->bpp == 1) c[0] = c[1] = c[2] = c[3] = im->px[(size_t)y * im->stride + x] / 255.f;
+		else if (im->bpp == 2) { const uint8_t *s = im->px + (size_t)y * im->stride + (size_t)x * 2; c[0] = c[1] = c[2] = s[0] / 255.f; c[3] = s[1] / 255.f; }
+		else px_f(im, x, y, c);
+		if (l->swz) c[0] = c[1] = c[2] = c[3];
+		uint8_t *q = out->px + (size_t)y * out->stride + (size_t)x * 4;
+		for (int k = 0; k < 4; k++) { float v = c[k] * m[k]; v = v > 0 ? (v < 1 ? v : 1) : 0; q[k == 3 ? 3 : 2 - k] = (uint8_t)(v * 255 + 0.5f); }
+	}
+	return 1;
+}
 typedef struct { int n, w[12], h[12]; float *p[12]; } mips_t;
 static void mips_build(const img_t *im, mips_t *m, int levels)
 {
@@ -1477,16 +1548,18 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 		if (im && l->has_ccenter && getenv("CA_PAINT_DEBUG")) fprintf(stderr, "ca_scene: contentsCenter of layer %llx img %dx%d: %g %g %g %g\n", (unsigned long long)id, im->w, im->h, l->ccenter[0], l->ccenter[1], l->ccenter[2], l->ccenter[3]);
 		if (im && l->has_rects && getenv("CA_PAINT_DEBUG")) fprintf(stderr, "ca_scene: rects of layer %llx img %dx%d: A %g %g %g %g  B %g %g %g %g\n", (unsigned long long)id, im->w, im->h, l->rectA[0], l->rectA[1], l->rectA[2], l->rectA[3], l->rectB[0], l->rectB[1], l->rectB[2], l->rectB[3]);
 		if (im && im->w > 0 && im->h > 0) {
-			mips_t mp; float *lz = NULL; int use_mip = (im->bpp == 4 || im->bpp == 8) && !l->has_ccenter && iw > 0 && ih > 0 && (im->w != iw || im->h != ih) && (long)im->w * im->h <= (1L << 20);
+			int src_bpp = im->bpp; img_t tinted; int is_tinted = tint_image(l, im, &tinted);	/* contentsMultiplyColor / contentsSwizzle: drawn from a premultiplied copy */
+			if (is_tinted) im = &tinted;
+			mips_t mp; float *lz = NULL; int use_mip = (src_bpp == 4 || src_bpp == 8) && !l->has_ccenter && iw > 0 && ih > 0 && (im->w != iw || im->h != ih) && (long)im->w * im->h <= (1L << 20);
 			if (use_mip && (im->w > iw || im->h > ih)) { lz = lanczos_resize(im, iw, ih); if (!lz) use_mip = 0; }		/* shown smaller: Lanczos */
 			else if (use_mip) { mips_build(im, &mp, 2); if (mp.n == 0) use_mip = 0; }									/* shown larger: bilinear */
 			for (int j = 0; j < ih; j++) for (int i = 0; i < iw; i++) {
 				int sx = (int)((i + 0.5) * im->w / iw), sy = (int)((j + 0.5) * im->h / ih), r, g, b, al;
 				if (use_mip) { double o[4]; if (lz) { const float *q = lz + ((size_t)j * iw + i) * 4; for (int k = 0; k < 4; k++) o[k] = q[k]; } else mip_px(&mp, i, j, iw, ih, o); blend_pm(win, bx + i, by + j, o[0] * op2, o[1] * op2, o[2] * op2, o[3] * op2); continue; }
-				if (im->bpp == 4 && !l->has_ccenter && (im->w > iw || im->h > ih)) {		/* a large image shown smaller: averaged, not sampled */
+				if (src_bpp == 4 && !l->has_ccenter && (im->w > iw || im->h > ih)) {		/* a large image shown smaller: averaged, not sampled */
 					double fr, fg, fb, fa; box_px(im, i, j, iw, ih, &fr, &fg, &fb, &fa); blend_pm(win, bx + i, by + j, fr * op2, fg * op2, fb * op2, fa * op2); continue;
 				}
-				if (im->bpp == 1 && !l->has_ccenter && (im->w > iw || im->h > ih) && im->w <= iw + 40 && im->h <= ih + 40) { sx = i; sy = j; }	/* an alpha-only text image is larger than its layer (the buffer of CoreAnimation is padded: 64 wide for a 48 wide line): drawn at its own size from the top left, clipped to the layer, not squeezed into it */
+				if (src_bpp == 1 && !l->has_ccenter && (im->w > iw || im->h > ih) && im->w <= iw + 40 && im->h <= ih + 40) { sx = i; sy = j; }	/* an alpha-only text image is larger than its layer (the buffer of CoreAnimation is padded: 64 wide for a 48 wide line): drawn at its own size from the top left, clipped to the layer, not squeezed into it */
 				if (l->has_ccenter && (l->ccenter[0] > 0 || l->ccenter[1] > 0 || l->ccenter[2] < 1 || l->ccenter[3] < 1) && l->ccenter[2] > l->ccenter[0] && l->ccenter[3] > l->ccenter[1]) {		/* 9-slice: the corners keep their size, the centre of the image stretches */
 					double sc = im->h > ih ? (double)((im->h + ih - 1) / ih) : 1.0, cx0 = l->ccenter[0] * im->w, cw_ = (l->ccenter[2] - l->ccenter[0]) * im->w, cy0 = l->ccenter[1] * im->h, ch_ = (l->ccenter[3] - l->ccenter[1]) * im->h;	/* the vector of the 27 x 27 button image is 0.444 0.444 0.556 0.556: (x0, y0, x1, y1) */
 					double dl = cx0 / sc, dr = (im->w - cx0 - cw_) / sc, dt = cy0 / sc, db = (im->h - cy0 - ch_) / sc;
@@ -1513,9 +1586,11 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 					const uint8_t *s = im->px + (size_t)sy * im->stride + (size_t)sx * 4;
 					b = s[0]; g = s[1]; r = s[2]; al = s[3];
 				}
-				blend(win, bx + i, by + j, r, g, b, (int)(al * op2));
+				if (is_tinted) blend_pm(win, bx + i, by + j, r / 255.0 * op2, g / 255.0 * op2, b / 255.0 * op2, al / 255.0 * op2);	/* the copy is premultiplied */
+				else blend(win, bx + i, by + j, r, g, b, (int)(al * op2));
 			}
 			if (lz) free(lz); else if (use_mip) mips_free(&mp);
+			if (is_tinted) free(tinted.px);
 		}
 	}
 	if (l->hostctx && op2 > 0) {		/* a CALayerHost: the root layer of the hosted context, at this layer's origin */

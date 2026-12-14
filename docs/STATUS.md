@@ -42,3 +42,10 @@ The table of `CA::Render::Server::CmdStreamMsg::run` has the commands 0 to 0x28;
 - `ImageProvider::set_subimage` (0x17): id, three int32, an object, two int32.
 - `GradientLayer`: the cached texture is present when Object flags bit 11 is set; a colorspace always follows.
 - Still not decoded: `add_animation` (4; the reader goes on at the next layer record).
+
+## Contents colour and filters of a layer record (`ca_scene.c`, QuartzCore 26.7.2)
+Evidence from disassembly (`Render::Layer::encode`, `-[CALayer _copyRenderLayer:...]` with the selector strings read from the shared cache, `OGL::render_contents_background`, `Render::Layer::copy_properties`) and from captured Finder streams.
+- `contentsMultiplyColor` is the 0x14 byte block at ext + 0x134 (premultiplied, default white); `contentsSwizzle` `"AAAA"` is bit 0 of the last byte of the extension block. AppKit tints a template image (black with an alpha) with both. The contents colour is texture (swizzled) x Image colour x multiply colour. A captured stream holds the tint of a test symbol (0.1234 0.5678 0.9012, alpha 0.7) exactly, premultiplied.
+- The colour of an Image belongs to the Image: a record that refers to it by id keeps it.
+- Property groups of a record (bit of the group mask): 0x200 filters, 0x400 background filters, 0x800 compositingFilter, 0x8000 multiply colour and swizzle. A record with the bit replaces the values, also by nothing. A captured appearance change replaces `plusD` by `plusL` this way.
+- Test: `test_multiply`.
