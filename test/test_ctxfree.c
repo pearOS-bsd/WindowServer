@@ -36,7 +36,15 @@ static void make_window(int scene, uint32_t ctx, int n)
 	img_t im; im.w = im.h = 128; im.bpp = 4; im.stride = 512; im.px = calloc(1, 512 * 128);
 	root->img = base + 0xffff; setimg(root->img, &im);
 }
-static long rss_kb(void) { struct rusage u; getrusage(RUSAGE_SELF, &u); return u.ru_maxrss; }
+static long rss_kb(void)
+{
+	struct rusage u; getrusage(RUSAGE_SELF, &u);
+#ifdef __APPLE__
+	return u.ru_maxrss / 1024;		/* macOS counts bytes */
+#else
+	return u.ru_maxrss;
+#endif
+}
 
 int main(void)
 {
