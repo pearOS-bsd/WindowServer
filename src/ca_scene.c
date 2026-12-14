@@ -333,6 +333,8 @@ static void skip_arr(rd *r, int depth, uint64_t *ids, int *nids)
 	else for (uint32_t i = 0; i < n && !r->err; i++) skip_obj(r, depth + 1, NULL);
 }
 static void skip_atom(rd *r) { uint8_t b = u8(r); if (b < 0xfe) return; if (b == 0xfe) { u16(r); return; } uint64_t n = u64(r); raw(r, n); }
+static void skip_obj(rd *r, int depth, contents_t *ct);
+static void skip_colorspace(rd *r);
 static void skip_cf(rd *r, int depth)
 {
 	uint8_t t = u8(r);
@@ -346,6 +348,11 @@ static void skip_cf(rd *r, int depth)
 	case 5: { uint64_t n = u64(r); if (n != 0xffffffffULL && n != ~0ULL) raw(r, n); break; }
 	case 6: { uint64_t n = u64(r); for (uint64_t i = 0; i < n && !r->err; i++) skip_cf(r, depth + 1); break; }
 	case 7: { uint64_t n = u64(r); for (uint64_t i = 0; i < n && !r->err; i++) { skip_cf(r, depth + 1); skip_cf(r, depth + 1); } break; }
+	case 8: skip_colorspace(r); break;
+	case 9: u8(r); skip_obj(r, depth + 1, NULL); break;		/* CGImage: i8 (0x17 or 0x39), the render object */
+	case 10: raw(r, 0x14); break;		/* CGColor: five floats */
+	case 11: case 13: skip_obj(r, depth + 1, NULL); break;		/* IOSurface (a Surface), CGPath (a Path) */
+	case 12: { u8(r); uint64_t n = u64(r); if (n != 0xffffffffULL && n != ~0ULL) raw(r, n); break; }		/* NSValue: i8 the kind of struct, its bytes */
 	default: if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: unknown object type %#x at %zu\n", t, r->p - 1); r->err = 1;
 	}
 }
@@ -444,6 +451,42 @@ static void icc_to_srgb(const icc_t *o, double *rgb)
 	for (int i = 0; i < 3; i++) { double v = x2s[i * 3] * xyz[0] + x2s[i * 3 + 1] * xyz[1] + x2s[i * 3 + 2] * xyz[2]; v = v < 0 ? 0 : v > 1 ? 1 : v; out[i] = v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1 / 2.4) - 0.055; }
 	memcpy(rgb, out, sizeof out);
 }
+static void load_image(layer_t *l, uint64_t id, contents_t *cp);
+static int in_anim;		/* inside an animation object: its images are loaded as they are read, no layer record comes for them */
+static uint64_t anim_imgid;	/* the id of the Image object definition being read */
+/* CA::Render::Decoder::decode_keypath: i16 n, n times i8 "is an index", then i32 or an atom */
+static void skip_keypath(rd *r)
+{
+	uint32_t n = u16(r);
+	for (uint32_t i = 0; i < n && !r->err; i++) { if (u8(r)) u32(r); else read_atom(r); }
+}
+/* CA::Render::InterpolatedFunction::InterpolatedFunction(Decoder*): vm_size_t n, i32 width, i32 flags, n * width floats, n floats (flags 2), 8 (n - 1) floats (flags 4) */
+static void skip_interp(rd *r)
+{
+	uint64_t n = u64(r); uint32_t w = u32(r), fl = u32(r);
+	if (!n || r->err) return;
+	if (n > 0x100000 || w > 0x100) { r->err = 1; return; }
+	raw(r, 4 * n * w); if (fl & 2) raw(r, 4 * n); if (fl & 4) raw(r, 32 * n - 32);
+}
+/* The animation objects (CA::Render::...Animation::...(Decoder*), QuartzCore 26.7.2, disassembled).  The server shows the model values of the layers, so an animation is only read to its end.
+ * Animation: Object flags, the Timing, a Vector, the key (a CF string), five i32.  PropertyAnimation: the key path and the timing function (Function).  BasicAnimation: from, to, by and two i64;
+ * SpringAnimation: a BasicAnimation and four i64; KeyframeAnimation: the values (Array), two Vectors, a Path, i8 calculation mode (< 5), three Vectors; GroupAnimation: an array of animations;
+ * TransitionAnimation: two atoms, two i32, a Filter, an array; MatchMove and MatchPropertyAnimation: two vm_size_t, i32, a key path (MatchMove: and an object); ExternalAnimation: a property animation and an i64 */
+static void skip_animation(rd *r, int depth, uint8_t t)
+{
+	uint64_t layer = g_flayer; g_flayer = 0; in_anim++;		/* its filters and images are not the layer's */
+	u32(r); skip_obj(r, depth + 1, NULL); skip_obj(r, depth + 1, NULL); skip_cf(r, 0); for (int i = 0; i < 5; i++) u32(r);
+	if (t == 0x05 || t == 0x35 || t == 0x1b || t == 0x11) { skip_keypath(r); skip_obj(r, depth + 1, NULL); }
+	switch (t) {
+	case 0x05: case 0x35: for (int i = 0; i < 3; i++) skip_obj(r, depth + 1, NULL); u64(r); u64(r); if (t == 0x35) for (int i = 0; i < 4; i++) u64(r); break;
+	case 0x11: u64(r); break;
+	case 0x1b: for (int i = 0; i < 4; i++) skip_obj(r, depth + 1, NULL); if (u8(r) >= 5) r->err = 1; for (int i = 0; i < 3 && !r->err; i++) skip_obj(r, depth + 1, NULL); break;
+	case 0x15: skip_arr(r, depth, NULL, NULL); break;
+	case 0x3d: read_atom(r); read_atom(r); u32(r); u32(r); skip_obj(r, depth + 1, NULL); skip_arr(r, depth, NULL, NULL); break;
+	case 0x20: case 0x21: u64(r); u64(r); u32(r); skip_keypath(r); if (t == 0x20) skip_obj(r, depth + 1, NULL); break;
+	}
+	in_anim--; g_flayer = layer;
+}
 static void skip_obj_(rd *r, int depth, contents_t *ct);
 static void skip_obj(rd *r, int depth, contents_t *ct)
 {
@@ -460,13 +503,17 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 	case 0: break;
 	/* an Image is identified by its id AND its generation (the u32 after the id): the render server's ids are recycled (the address of the object), the generation tells a new buffer from the old one that other layers still show: 0x9e37... mixes both into one key */
 	case 0xff: { uint64_t i = u64(r); i ^= (uint64_t)u32(r) * 0x9e3779b97f4a7c15ULL; if (ct) { ct->kind = 2; ct->imgid = i; tint_lookup(i, ct); sub_lookup(i, ct); } break; }
-	case 0xfe: { uint64_t i = u64(r); i ^= (uint64_t)u32(r) * 0x9e3779b97f4a7c15ULL; contents_t in; memset(&in, 0, sizeof in); skip_obj(r, depth + 1, &in); if (ct) { *ct = in; if (in.has_sub) sub_remember(i, &in); else { ct->imgid = i; if (in.kind == 1) tint_remember(i, &in); } } break; }
+	case 0xfe: { uint64_t i = u64(r); i ^= (uint64_t)u32(r) * 0x9e3779b97f4a7c15ULL; contents_t in; memset(&in, 0, sizeof in); uint64_t outer = anim_imgid; anim_imgid = i; skip_obj(r, depth + 1, &in); anim_imgid = outer; if (ct) { *ct = in; if (in.has_sub) sub_remember(i, &in); else { ct->imgid = i; if (in.kind == 1) tint_remember(i, &in); } } break; }
 	case 0x38: {		/* CA::Render::Subtexture::Subtexture (decompiled, QuartzCore 26.7.2): Object flags, the texture object (an Image, given or referred to), the bounds (4 x i32: x, y, width, height of the piece in the texture).  A small image
 		 * that CoreAnimation puts into a shared texture (AppKit's button glyphs: the close and full screen buttons of the Quick Look panel): the layer shows that piece of the image */
 		u32(r); contents_t in; memset(&in, 0, sizeof in); skip_obj(r, depth + 1, &in);
 		int32_t b[4]; for (int k = 0; k < 4; k++) b[k] = (int32_t)u32(r);
 		if (ct) { *ct = in; if (!r->err) { ct->has_sub = 1; memcpy(ct->sub, b, 16); if (in.kind == 1 && in.shm && !in.attached) ct->attached = 2; } }		/* a Surface of an IOSurface (its size is not in the stream): the memory is behind the next port descriptor */
 		break; }
+	case 0x05: case 0x11: case 0x15: case 0x1b: case 0x20: case 0x21: case 0x35: case 0x3d: skip_animation(r, depth, t); break;
+	case 0x01: { uint32_t fl = u32(r), n = u32(r); for (uint32_t i = 0; i < n && !r->err; i++) { if (fl & 1) u64(r); else skip_obj(r, depth + 1, NULL); } break; }		/* Array */
+	case 0x13: { uint8_t k = u8(r); if (k == 1) u8(r); else if (k == 2 || k == 3) skip_interp(r); break; }		/* Function: named (the timing functions), interpolated, gradient */
+	case 0x1c: skip_keypath(r); skip_obj(r, depth + 1, NULL); break;		/* KeyPathValue */
 	case 0x1e: do_layer(r, depth, 0); break;		/* a layer inside an object: decoded, not kept */
 	case 0x26: {		/* CA::Render::Path::decode (decompiled): i32 flags, 0x20 bytes (bounds), 0x10 bytes, vm_size_t, i32 element count, i32 point count, i32 (curves), the element bytes, point count x 2 doubles */
 		uint32_t flags_ = u32(r); (void)flags_; raw(r, 0x20); raw(r, 0x10); u64(r);
@@ -560,8 +607,14 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 		if (u8(r)) { contents_t in; memset(&in, 0, sizeof in); skip_obj(r, depth + 1, &in); if (ct) { ct->kind = 1; ct->attached = in.attached; ct->inl = in.inl; ct->inl_n = in.inl_n; } }
 		else { uint64_t n = u64(r); if (n != 0xffffffffULL && n != ~0ULL) { const uint8_t *ip = raw(r, n); if (ct && ip) { ct->inl = ip; ct->inl_n = (size_t)n; } } else if (ct) { ct->kind = 1; ct->attached = 1; } }
 		texture_tail(r, flags_i);
+		contents_t own; int anim = in_anim && !ct; if (anim) { memset(&own, 0, sizeof own); own.kind = 1; own.attached = 0; ct = &own; }
 		if (ct) ct->order = fmt == 11 ? 1 : fmt == 0 && w ? 2 : 0;
 		if (ct) { ct->kind = 1; ct->w = (int)w; ct->h = (int)h; ct->bpp = !w ? 4 : fmt == 1 ? 4 : fmt == 18 ? 2 : (row0 < 2ull * w ? 1 : row0 < 4ull * w ? 2 : row0 < 8ull * w ? 4 : 8);	/* the format byte when it is known (1: BGRA8, the status items' and the magnifier's images; 18: grey + alpha, two bytes a pixel: the text of an NSTextField, 225 pixels in 512 row bytes, read as BGRA it showed twice 128 pixels apart), else the row bytes */ ct->has_tint = tt_has_tint; memcpy(ct->tint, tt_tint, 16); ct->has_shape = tt_has_shape; memcpy(ct->shape, tt_shape, 16); ct->stride = (int)row0;	/* the rows are padded (128 bytes for 33 BGRA pixels, 64 for 34 A8): the pixel size is told by how many row bytes a pixel has at least */ }
+		if (anim) {		/* an image that only an animation carries (the from / to of a "contents" animation): read now, the message's out-of-line data and ports are taken in order */
+			if (anim_imgid) { static layer_t none; own.imgid = anim_imgid; load_image(&none, 0, &own); }
+			else if (own.attached == 1) ool_taken++;
+			else if (own.attached == 2) port_taken++;
+		}
 		break; }
 	case 0x1f: { uint32_t hf = u32(r); uint32_t hc = u32(r); uint8_t hb = u8(r); if (getenv("CA_HOST_DEBUG")) fprintf(stderr, "ca_scene: LayerHost flags %#x context %u byte %u (layer %llx, commit of context %u)\n", hf, hc, hb, (unsigned long long)g_flayer, (unsigned)cur_ctx); if (ct) { ct->cls = 'H'; ct->hostctx = hc; } break; }		/* LayerHost (CALayerHost): Object flags, the port of the message (no bytes), i32 the context id it shows, i8 */
 	/* the formats below come from the decompilation of QuartzCore (CA::Render::<Class>::<Class>(Decoder*), REA/Ghidra) */
@@ -665,32 +718,10 @@ static void apply_pod(layer_t *l, const uint8_t *pod, const double *d, const flo
 	if (mask & 0x10) { l->w = d[4]; l->h = d[5]; memcpy(l->dd + 2, d + 2, 4 * sizeof *d); }
 	if (mask & 0x8000) { memcpy(l->col, col, 5 * sizeof *col); l->any_col = col[0] != 0 || col[1] != 0 || col[2] != 0 || col[3] != 0 || col[4] != 0; }
 }
-static void do_layer(rd *r, int depth, uint64_t id)
+/* the pixels of an Image that came with this message: in the stream, out of line or in shared memory (l: the layer an image queue belongs to) */
+static void load_image(layer_t *l, uint64_t id, contents_t *cp)
 {
-	u32(r);
-	const uint8_t *pod = raw(r, 0x58);
-	contents_t ct; memset(&ct, 0, sizeof ct);
-	uint8_t ctype = r->p < r->n ? r->b[r->p] : 0; size_t cpos = r->p;
-	skip_obj(r, depth + 1, &ct);
-	if (r->err) return;
-	if (getenv("CA_DEBUG") && ctype != 0) { double dd[6]; memcpy(dd, pod + 0x28, sizeof dd); if (dd[4] >= 10) fprintf(stderr, "ca_scene: layer %llx %gx%g contents object type %#x (%zu bytes, kind %d)\n", (unsigned long long)id, dd[4], dd[5], ctype, r->p - cpos, ct.kind); }
-	uint64_t subs[MAXS]; int ns = 0, hassubs = 0;
-	{ size_t p0 = r->p; skip_arr(r, depth, subs, &ns); hassubs = r->p > p0 + 1; }
-	u64(r); skip_obj(r, depth + 1, NULL);
-	if (r->err) return;
-	if (id == 0 || pod == NULL) return;
-	g_rec_contents = ct.kind != 0;
-	layer_t *l = get(id);
-	g_rec_contents = 0;
-	if (!l) return;
-	double d[6]; memcpy(d, pod + 0x28, sizeof d);
-	float col[5]; memcpy(col, pod, sizeof col);
-	if (hassubs) { l->nsubs = ns; memcpy(l->subs, subs, sizeof(uint64_t) * ns); }
-	else if (getenv("CA_DEBUG_SUBS") && l->nsubs > 0) fprintf(stderr, "ca_scene: record of layer %llx has no sublayers, the layer has %d (rec %d)\n", (unsigned long long)id, l->nsubs, l->rec);
-	if (ct.kind) {
-		if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: layer %llx contents: kind %d image %llx attached %d %dx%d bpp %d stride %d (ool %d taken %d of %d)\n", (unsigned long long)id, ct.kind, (unsigned long long)ct.imgid, ct.attached, ct.w, ct.h, ct.bpp, ct.stride, cur_ool_msg, ool_taken, n_ool);
-		l->img = ct.imgid; l->has_tint = ct.has_tint; memcpy(l->tint, ct.tint, 16); l->has_shape = ct.has_shape; memcpy(l->shape, ct.shape, 16);
-		if (ct.has_shape && getenv("CA_DEBUG_EXT")) fprintf(stderr, "ca_scene: layer %llx image %dx%d shape %d %d %d %d\n", (unsigned long long)id, ct.w, ct.h, ct.shape[0], ct.shape[1], ct.shape[2], ct.shape[3]);
+	contents_t ct = *cp;
 		if (ct.kind == 1 && ct.attached == 2 && cur_ool_msg >= 0) {		/* shared memory: the next memory-entry port of the message that carender-stub could map */
 			uint8_t *px = NULL; size_t sz = 0;
 			if (ct.has_sub && ct.w == 0) { if (port_taken < n_port) px = ool_load_dump(cur_ool_msg, port_desc[port_taken++], &sz); }		/* the texture of a Subtexture has the one descriptor that is its own: not the next that can be loaded */
@@ -755,6 +786,35 @@ static void do_layer(rd *r, int depth, uint64_t id)
 				if (ct.h > 0 && sz >= (size_t)im.stride * (ct.h - 1) + (size_t)ct.w * im.bpp) { to_bgra(&im, ct.order); setimg(ct.imgid, &im); } else free(px);       /* the last row is not padded: 29 * 192 + 168 = 5736 bytes for 42 x 30 */
 			}
 		}
+	*cp = ct;
+}
+static void do_layer(rd *r, int depth, uint64_t id)
+{
+	u32(r);
+	const uint8_t *pod = raw(r, 0x58);
+	contents_t ct; memset(&ct, 0, sizeof ct);
+	uint8_t ctype = r->p < r->n ? r->b[r->p] : 0; size_t cpos = r->p;
+	skip_obj(r, depth + 1, &ct);
+	if (r->err) return;
+	if (getenv("CA_DEBUG") && ctype != 0) { double dd[6]; memcpy(dd, pod + 0x28, sizeof dd); if (dd[4] >= 10) fprintf(stderr, "ca_scene: layer %llx %gx%g contents object type %#x (%zu bytes, kind %d)\n", (unsigned long long)id, dd[4], dd[5], ctype, r->p - cpos, ct.kind); }
+	uint64_t subs[MAXS]; int ns = 0, hassubs = 0;
+	{ size_t p0 = r->p; skip_arr(r, depth, subs, &ns); hassubs = r->p > p0 + 1; }
+	u64(r); skip_obj(r, depth + 1, NULL);
+	if (r->err) return;
+	if (id == 0 || pod == NULL) return;
+	g_rec_contents = ct.kind != 0;
+	layer_t *l = get(id);
+	g_rec_contents = 0;
+	if (!l) return;
+	double d[6]; memcpy(d, pod + 0x28, sizeof d);
+	float col[5]; memcpy(col, pod, sizeof col);
+	if (hassubs) { l->nsubs = ns; memcpy(l->subs, subs, sizeof(uint64_t) * ns); }
+	else if (getenv("CA_DEBUG_SUBS") && l->nsubs > 0) fprintf(stderr, "ca_scene: record of layer %llx has no sublayers, the layer has %d (rec %d)\n", (unsigned long long)id, l->nsubs, l->rec);
+	if (ct.kind) {
+		if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: layer %llx contents: kind %d image %llx attached %d %dx%d bpp %d stride %d (ool %d taken %d of %d)\n", (unsigned long long)id, ct.kind, (unsigned long long)ct.imgid, ct.attached, ct.w, ct.h, ct.bpp, ct.stride, cur_ool_msg, ool_taken, n_ool);
+		l->img = ct.imgid; l->has_tint = ct.has_tint; memcpy(l->tint, ct.tint, 16); l->has_shape = ct.has_shape; memcpy(l->shape, ct.shape, 16);
+		if (ct.has_shape && getenv("CA_DEBUG_EXT")) fprintf(stderr, "ca_scene: layer %llx image %dx%d shape %d %d %d %d\n", (unsigned long long)id, ct.w, ct.h, ct.shape[0], ct.shape[1], ct.shape[2], ct.shape[3]);
+		load_image(l, id, &ct);
 	}
 	if (ct.kind && ct.has_sub) l->img = sub_image(ct.imgid, ct.sub);
 	float mult[5] = { 1, 1, 1, 1, 1 }; int swz = 0;	/* contentsMultiplyColor and contentsSwizzle: the defaults of a record without an extension block */
@@ -891,13 +951,16 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 		else if (op == 0xd) u32(&r);
 		else if (op == 0x20) { u32(&r); u8(&r); }
 		else if (op == 0x25) ;
-		else if (op == 4) {			/* add_animation (layer id, an Animation object): not decoded yet (BasicAnimation, Timing, KeyframeAnimation ...); CoreAnimation sends one when a layer's contents change (the implicit "contents" action): go on at the next layer record */
-			size_t q;
-			for (q = r.p; q + 14 <= r.n; q++)
-				if (rec_at(r.b, q, r.n)) break;
-			if (q + 14 > r.n) { static int nlost2; if (r.n - r.p > 2048 && nlost2++ < 50) fprintf(stderr, "ca_scene: context %u: no layer record after the animation at %zu of %zu: the rest of the commit is dropped\n", (unsigned)msg_ctx, r.p, r.n); break; }
-			if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: animation skipped, next record at %zu of %zu\n", q, r.n);
-			r.p = q; skipped++;
+		else if (op == 4) {			/* add_animation (layer id, an Animation object): read to its end (skip_animation) */
+			u64(&r); size_t start = r.p; skip_obj(&r, 0, NULL);
+			if (r.err) {		/* an animation or value that is not decoded: go on at the next layer record */
+				size_t q;
+				for (q = start; q + 14 <= r.n; q++)
+					if (rec_at(r.b, q, r.n)) break;
+				static int nlost2; if (nlost2++ < 50) fprintf(stderr, "ca_scene: context %u: animation at %zu of %zu not decoded (type %#x)%s\n", (unsigned)msg_ctx, start, r.n, start < r.n ? r.b[start] : 0, q + 14 > r.n ? ": the rest of the commit is dropped" : "");
+				if (q + 14 > r.n) break;
+				r.err = 0; r.p = q; skipped++;
+			}
 		}
 		else if (op == 0x1f) u8(&r);
 		/* The rest of the command table of the render server (CA::Render::Server::CmdStreamMsg::run of QuartzCore, macOS 26.7.2: the jump table of 41 entries, each case's decode calls disassembled; the

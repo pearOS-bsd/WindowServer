@@ -41,7 +41,7 @@ The table of `CA::Render::Server::CmdStreamMsg::run` has the commands 0 to 0x28;
 - `set_colorspace` (9) is a `decode_colorspace`: i8 kind, then nothing (0, 3), i8 (1) or a CF object (2, 4: ICC data).
 - `ImageProvider::set_subimage` (0x17): id, three int32, an object, two int32.
 - `GradientLayer`: the cached texture is present when Object flags bit 11 is set; a colorspace always follows.
-- Still not decoded: `add_animation` (4; the reader goes on at the next layer record).
+- `add_animation` (4): layer id and an Animation object. Every class is read to its end (`skip_animation`: Basic 0x05, External 0x11, Group 0x15, Keyframe 0x1b, MatchMove 0x20, MatchProperty 0x21, Spring 0x35, Transition 0x3d, with Array 1, Function 0x13, KeyPathValue 0x1c and the CF types 8 to 13). The server shows the model values; nothing is animated. Images that only an animation carries are read in order with the message's out-of-line data.
 
 ## Contents colour and filters of a layer record (`ca_scene.c`, QuartzCore 26.7.2)
 Evidence from disassembly (`Render::Layer::encode`, `-[CALayer _copyRenderLayer:...]` with the selector strings read from the shared cache, `OGL::render_contents_background`, `Render::Layer::copy_properties`) and from captured Finder streams.

@@ -60,6 +60,47 @@ static void test_gradient(uint32_t of, uint8_t cs)
 	CHECK(!r.err && r.p == bn && ct.grad && ct.grad->n == 2, "gradient layer flags %#x colorspace %u: read %zu of %zu (err %d)", (unsigned)of, cs, r.p, bn, r.err);
 	if (ct.grad) { free(ct.grad->v); free(ct.grad->loc); free(ct.grad); }
 }
+/* add_animation (command 4) with its Animation objects, as AppKit sent them (bytes of captured Finder commits: the command byte, the layer id, the object).  Until they were read to their end
+ * the decoder looked for the next layer record after an animation, and a commit whose tail had none was cut ("no layer record after the animation ... the rest of the commit is dropped"): the server
+ * kept the old layers (ghost copies of the Finder's sidebar and icons).  The root layer follows each command: it must be seen. */
+static const struct { const char *name, *hex; } captured[] = {
+	{ "BasicAnimation",
+	"04bc45a2a95980cb4505194100003a040000000000803f00000000000000009a9999999999a93f000000000076f84000000000000000000000000000"
+	"0000003e04000000000000000000d03f000000a09999b93f000000000000d03f000000000000f03f020108000000000000006f706163697479000d00"
+	"000000000000000000000000000000000000010000fe1b02003e01000000000000c0ccccec3f000000000000000000000000000000000000" },
+	{ "SpringAnimation",
+	"04a77c0a88bc51a94435191800003a000000000000803f0000000000000000000000000000e03f0000000030e3f84000000000000000000000000000"
+	"0000003e0400000000000000000000000000000000000000000000000000f03f000000000000f03f02010900000000000000706f736974696f6e009b"
+	"11000000000000000000000000000000000000010000fe3902003e020000000000000000000000000000000000104000000000000000000000000000"
+	"0000000000000000000000f03f00000000000079400000000000c082400000000000000000" },
+	{ "TransitionAnimation",
+	"04a5d7b473094769fd3d094000003a040000000000803f0000000000000000000000000000d03f00000000a0aef84000000000000000000000000000"
+	"0000003e04000000000000000000d03f000000a09999b93f000000000000d03f000000000000f03f02010b000000000000007472616e736974696f6e"
+	"008685000000000000000000000000000000000000f100000000000000803f0000" },
+};
+/* the other classes, built as their decoders read them (no captured stream holds one) */
+static void anim_head(uint8_t t) { b1(t); b4(0); b1(0); b1(0); b1(0); for (int i = 0; i < 5; i++) b4(0); }
+static void anim_whole(const char *name) { rd r = { buf, bn, 0, 0 }; skip_obj(&r, 0, NULL); CHECK(!r.err && r.p == bn, "%s: read %zu of %zu (err %d)", name, r.p, bn, r.err); }
+static void path_and_timing(void) { uint16_t n = 1; put(&n, 2); b1(0); b1(5); b1(0x13); b1(1); b1(2); }
+static void test_built_animations(void)
+{
+	bn = 0; anim_head(0x1b); path_and_timing(); b1(1); b4(0); b4(1); b1(0x3e); b4(1); b8(0); b1(0); b1(0); b1(0); b1(1); b1(0); b1(0); b1(0); anim_whole("KeyframeAnimation");
+	bn = 0; anim_head(0x15); b1(1); b4(0); b4(1); anim_head(0x05); path_and_timing(); b1(0); b1(0); b1(0); b8(0); b8(0); anim_whole("GroupAnimation");
+	bn = 0; anim_head(0x11); path_and_timing(); b8(7); anim_whole("ExternalAnimation");
+	bn = 0; anim_head(0x21); b8(1); b8(2); b4(3); { uint16_t n = 1; put(&n, 2); b1(1); b4(4); } anim_whole("MatchPropertyAnimation");
+	bn = 0; anim_head(0x20); b8(1); b8(2); b4(3); { uint16_t n = 0; put(&n, 2); } b1(0); anim_whole("MatchMoveAnimation");
+}
+static void test_animations(uint32_t *ctx)
+{
+	for (size_t k = 0; k < sizeof captured / sizeof captured[0]; k++) {
+		const char *h = captured[k].hex; bn = 0;
+		for (; h[0] && h[1]; h += 2) { unsigned v; sscanf(h, "%2x", &v); b1((uint8_t)v); }
+		CHECK(bn > 9 && buf[0] == 4, "%s: not an add_animation command", captured[k].name);
+		rd r = { buf + 9, bn - 9, 0, 0 }; skip_obj(&r, 0, NULL);
+		CHECK(!r.err && r.p == bn - 9, "%s: read %zu of %zu (err %d)", captured[k].name, r.p, bn - 9, r.err);
+		roots_after(captured[k].name, (*ctx)++);
+	}
+}
 int main(void)
 {
 	test_rec_at();
@@ -82,6 +123,8 @@ int main(void)
 	bn = 0; b1(9); b1(1); b1(2); roots_after("set_colorspace (9), a named one", ctx++);
 	bn = 0; b1(9); b1(2); b1(5); b8(0x240); for (int i = 0; i < 72; i++) b8(0x4040404040404040ULL); roots_after("set_colorspace (9), ICC data of 576 bytes (read as two bytes it gave \"unknown command 0x40\")", ctx++);
 	bn = 0; b1(0x17); b8(0x44a951bc88fa83e7ULL); b4(1); b4(2); b4(3); b1(0); b4(4); b4(5); roots_after("ImageProvider::set_subimage (0x17)", ctx++);
+	test_animations(&ctx);
+	test_built_animations();
 	/* several of them in a row, as AppKit sends them when a window's animations are cancelled */
 	bn = 0; for (int i = 0; i < 20; i++) { b1(6); b8(0x44a951bc88fa8000ULL + 16u * i); cfstr(i & 1 ? "opacity" : "position"); b1(5); b8(0x44a951bc88fa8000ULL + 16u * i); } roots_after("40 commands in a row", ctx++);
 	ca_reset();
