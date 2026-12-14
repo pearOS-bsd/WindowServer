@@ -35,3 +35,10 @@ Pitfall found: Opal's CGBitmapContext assumes rows `width*4` bytes apart and ign
 
 ## Keyboard layouts (xkbcommon)
 `src/xkbmap.c` + `include/ws_xkb.h` translate macOS key codes and CGEventFlags to text through xkbcommon (`WSD_XKB_LAYOUT`, `WSD_XKB_VARIANT`, `WSD_XKB_OPTIONS`; Option acts as AltGr). The AppKit backend uses it when built with `-DWSD_XKB` (CI does), falling back to the US table. `test_xkb` runs in `make check` when xkbcommon is installed.
+
+## Commands of the render server stream (`ca_scene.c`, QuartzCore 26.7.2)
+The table of `CA::Render::Server::CmdStreamMsg::run` has the commands 0 to 0x28; 0x19 and anything above 0x28 is a fatal error for Apple's render server too, so `unknown command 0x40` means that an earlier command or object was read with the wrong length.
+- `set_colorspace` (9) is a `decode_colorspace`: i8 kind, then nothing (0, 3), i8 (1) or a CF object (2, 4: ICC data).
+- `ImageProvider::set_subimage` (0x17): id, three int32, an object, two int32.
+- `GradientLayer`: the cached texture is present when Object flags bit 11 is set; a colorspace always follows.
+- Still not decoded: `add_animation` (4; the reader goes on at the next layer record).

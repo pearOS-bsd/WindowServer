@@ -46,9 +46,24 @@ static void test_rec_at(void)
 	  rec_have = 0; CHECK(rec_at(b, 0, sizeof b), "without a record before, generation 66713 (high bytes 1, 0) was not accepted"); }
 	rec_have = 0;
 }
+/* a GradientLayer (0x14) object is read to its end: the cached texture is there when Object flags bit 11 is set (bit 3 of the word on the wire) and a colorspace always is.  The texture was not read: a
+ * SwiftUI window's titlebar gradient (colorspace 3 behind it) lost its record and the decoder went on in the middle of it (found with the SwiftUI gradient test program) */
+static void test_gradient(uint32_t of, uint8_t cs)
+{
+	bn = 0; b1(0x14); b4(of); b8(2); b4(5); b4(0); for (int i = 0; i < 10; i++) b4(0x3f800000u);		/* two stops */
+	for (int i = 0; i < 4; i++) b8(0);
+	b1(0); b4(0);		/* the atom, an i32 */
+	if (of & 8) { b1(0xff); b8(0x55); b4(1); }		/* the texture, by its id */
+	b1(cs); if (cs == 2) { b1(5); b8(64); for (int i = 0; i < 8; i++) b8(0); }		/* ICC data: its length is not a command */
+	rd r = { buf, bn, 0, 0 }; contents_t ct; memset(&ct, 0, sizeof ct);
+	skip_obj(&r, 0, &ct);
+	CHECK(!r.err && r.p == bn && ct.grad && ct.grad->n == 2, "gradient layer flags %#x colorspace %u: read %zu of %zu (err %d)", (unsigned)of, cs, r.p, bn, r.err);
+	if (ct.grad) { free(ct.grad->v); free(ct.grad->loc); free(ct.grad); }
+}
 int main(void)
 {
 	test_rec_at();
+	test_gradient(8, 3); test_gradient(8, 0); test_gradient(0, 0); test_gradient(0, 2);
 	uint32_t ctx = 100;
 	bn = 0; b1(6); b8(0x44a951bc88fa83e7ULL); cfstr("opacity"); roots_after("remove_animation (6)", ctx++);
 	bn = 0; b1(5); b8(0x44a951bc88fa83e7ULL); roots_after("remove_all_animations (5)", ctx++);
@@ -63,6 +78,10 @@ int main(void)
 	bn = 0; b1(0x24); b1(1); roots_after("0x24", ctx++);
 	bn = 0; b1(0x28); b8(0); roots_after("set_glitch_request (0x28)", ctx++);
 	bn = 0; b1(0x11); b8(0x44a951bc88fa83e7ULL); b4(0); roots_after("0x11", ctx++);
+	bn = 0; b1(9); b1(0); roots_after("set_colorspace (9), kind 0", ctx++);
+	bn = 0; b1(9); b1(1); b1(2); roots_after("set_colorspace (9), a named one", ctx++);
+	bn = 0; b1(9); b1(2); b1(5); b8(0x240); for (int i = 0; i < 72; i++) b8(0x4040404040404040ULL); roots_after("set_colorspace (9), ICC data of 576 bytes (read as two bytes it gave \"unknown command 0x40\")", ctx++);
+	bn = 0; b1(0x17); b8(0x44a951bc88fa83e7ULL); b4(1); b4(2); b4(3); b1(0); b4(4); b4(5); roots_after("ImageProvider::set_subimage (0x17)", ctx++);
 	/* several of them in a row, as AppKit sends them when a window's animations are cancelled */
 	bn = 0; for (int i = 0; i < 20; i++) { b1(6); b8(0x44a951bc88fa8000ULL + 16u * i); cfstr(i & 1 ? "opacity" : "position"); b1(5); b8(0x44a951bc88fa8000ULL + 16u * i); } roots_after("40 commands in a row", ctx++);
 	ca_reset();

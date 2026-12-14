@@ -356,19 +356,24 @@ static void payload_cf(rd *r, uint32_t key, uint32_t ctx)
 		} else skip_cf(r, 1);
 	}
 }
+/* CA::Render::Decoder::decode_colorspace (decompiled): i8 kind 0..4; 1: i8 the name of a system colour space; 2, 4: a CF object (ICC data / a property list); 0, 3: nothing more */
+static void skip_colorspace(rd *r)
+{
+	switch (u8(r)) {
+	case 0: case 3: break;
+	case 1: u8(r); break;
+	case 2: case 4: skip_cf(r, 0); break;
+	default: r->err = 1;
+	}
+}
 /* CA::Render::Texture::decode (the end of an Image): colorspace, i32, 4 x i16, shape, i32, i32, and 0x14 bytes when the Image flags say so (decompilation of QuartzCore) */
 static int32_t tt_shape[4]; static int tt_has_shape;	/* the bounds of the valid part of an Image (the shape of texture_tail, n == -2) */
 static float tt_tint[4]; static int tt_has_tint;	/* the 5 floats at the end of an Image with flag 0x1000: (r, g, b, a, 0), the colour of an alpha-only image (white in the dark appearance, black in the light one) */
 static uint32_t tt_a, tt_b; static uint16_t tt_h[4];	/* what texture_tail read: the four 16-bit words and the last two 32-bit words (the size of a Surface) */
 static void texture_tail(rd *r, uint32_t image_flags)
 {
-	uint8_t cs = u8(r);
-	switch (cs) {
-	case 0: case 3: break;
-	case 1: u8(r); break;
-	case 2: case 4: skip_cf(r, 0); break;
-	default: r->err = 1; return;
-	}
+	skip_colorspace(r);
+	if (r->err) return;
 	u32(r); for (int i = 0; i < 4; i++) tt_h[i] = u16(r);
 	{	/* the shape: -2 bounds (4 x i32), 0 none, -1 all, else a list of n words (3 are the header) */
 		int32_t n = (int32_t)u32(r);
@@ -559,7 +564,7 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 		break; }
 	case 0x40: u32(r); u64(r); skip_cf(r, 0); u8(r); break;		/* SeparatedOptions: i32, i64, a CF dictionary, i8 */
 	case 7: u32(r); if (ct) ct->cls = 'C'; break;		/* Object (QuartzCore decode_object: a bare Object: its flags): the render object of a CAChameleonLayer (CA::Render::ChameleonLayer has Object::encode as its encode, type 7; -[CAChameleonLayer _copyRenderLayer:] makes it with a zero colour) */
-	case 0x14: {		/* GradientLayer: Object flags, Gradient (vm_size_t n, i32 width = 5, i32 flags, n*5*4 bytes, locations n*4 if flags & 2, interpolations n*0x20-0x20 if flags & 4), 2 x 2 cgfloats, 2 x 2 cgfloats, atom, i32, a texture object if Object flags bit 11, colorspace */
+	case 0x14: {		/* GradientLayer: Object flags, Gradient (vm_size_t n, i32 width = 5, i32 flags, n*5*4 bytes, locations n*4 if flags & 2, interpolations n*0x20-0x20 if flags & 4), 2 x 2 cgfloats, 2 x 2 cgfloats, atom, i32, a texture object if Object flags bit 11, a colorspace */
 		uint32_t of = u32(r); uint64_t n = u64(r); u32(r); uint32_t fl = u32(r) & 0xff;
 		size_t gv = r->p; if (n) { raw(r, 20 * n); if (fl & 2) raw(r, 4 * n); if ((fl & 4) && n > 0) raw(r, 0x20 * n - 0x20); }
 		size_t gp = r->p; raw(r, 16); raw(r, 16); skip_atom(r); u32(r);
@@ -567,9 +572,9 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 			grad_t *g = calloc(1, sizeof *g);
 			if (g) { g->n = (int)n; g->v = malloc(20 * n); g->loc = fl & 2 ? malloc(4 * n) : NULL; if (g->v) { memcpy(g->v, r->b + gv, 20 * n); if (g->loc) memcpy(g->loc, r->b + gv + 20 * n, 4 * n); memcpy(g->s, r->b + gp, 16); memcpy(g->e, r->b + gp + 16, 16); g->atom = r->b[gp + 32]; ct->grad = g; if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: gradient layer: %d stops, atom %#x, start %g %g end %g %g\n", g->n, g->atom, g->s[0], g->s[1], g->e[0], g->e[1]); } else free(g); }
 		}
-		if ((of >> 8) & 8) skip_obj(r, depth + 1, NULL);
+		if (of & 8) skip_obj(r, depth + 1, NULL);		/* the cached texture of the gradient: Object flags bit 11 (the word on the wire is flags >> 8) */
 		size_t csp = r->p;
-		if (r->p < r->n && r->b[r->p] <= 4) { uint8_t cs = u8(r); switch (cs) { case 0: case 3: break; case 1: u8(r); break; case 2: case 4: skip_cf(r, 0); break; } }		/* the colorspace: absent in the streams seen (the next byte is the 0xfe of a following object) */
+		skip_colorspace(r);		/* always (GradientLayer::encode and ::GradientLayer(Decoder*), disassembled) */
 		if (ct && ct->grad && !r->err) {		/* the stops are in the colourspace of the stream (an ICC matrix profile): convert them to sRGB */
 			for (size_t q = csp; q + 24 < r->p && q + 24 < r->n; q++) if (!memcmp(r->b + q + 4, "appl", 4) && !memcmp(r->b + q + 12, "mntrRGB ", 8)) {
 				icc_t ic; size_t isz = (size_t)be32(r->b + q); if (q + isz > r->n) break;
@@ -832,7 +837,7 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 			else fprintf(stderr, "ca_scene: out of memory: the root of context %u of client %u is never painted\n", (unsigned)msg_ctx, (unsigned)S->ctx);
 		}
 		else if (op == 3 || op == 0x1a || op == 0x1c || op == 0x1d || op == 0x1e || op == 0x26 || op == 0xb || op == 0xc) u64(&r);		/* 0x26: a double like 0x1d and 0x1e (a time), the commit trailer of every small commit seen in captures: 1d + 8 bytes, 26 + 8 bytes, 1e + 8 bytes, 0; it dropped the rest of the commit */
-		else if (op == 9) { u8(&r); u8(&r); }
+		else if (op == 9) skip_colorspace(&r);			/* set_colorspace */
 		else if (op == 8) payload_cf(&r, S ? S->ctx : 0, msg_ctx);
 		else if (op == 10) skip_cf(&r, 0);
 		else if (op == 0xd) u32(&r);
@@ -858,6 +863,7 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 		else if (op == 0x10 || op == 0x12) { u32(&r); u32(&r); }	/* transfer_slot(from, to); flush_image_queue(slot, count) */
 		else if (op == 0x11 || op == 0x16) { u64(&r); u32(&r); }	/* an object of the context's table that is looked up (and deleted by 0x11): id, generation */
 		else if (op == 0x14) { u64(&r); u32(&r); u32(&r); }		/* ImageProvider::set_image_size(id, w, h) */
+		else if (op == 0x17) { u64(&r); u32(&r); u32(&r); u32(&r); skip_obj(&r, 0, NULL); u32(&r); u32(&r); }	/* ImageProvider::set_subimage(id, three int32, object, two int32) */
 		else if (op == 0x18) { u64(&r); for (int q = 0; q < 6; q++) u32(&r); }	/* ImageProvider::invalidate(id, six int32: the rectangle and the count) */
 		else if (op == 0x1b || op == 0x24) u8(&r);			/* set_frame_stall_skip_request(bool) */
 		else if (op == 0x22) raw(&r, 32);				/* set_unobscured_roi(CA::Rect: four doubles) */
