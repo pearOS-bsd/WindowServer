@@ -926,7 +926,7 @@ static int do_simple(conn *c, const uint8_t *buf, size_t len)
 		if (!t) return reply_simple(c->fd, h, 0x3ea);          /* unknown connection: 1002 */
 		sls_pid_version_rep r; memset(&r, 0, sizeof r);
 		{ mach_msg_header_t rh; fill_reply_header(&rh, h, sizeof r, 0); memcpy(&r.h, &rh, sizeof rh); }
-		r.ndr = WS_NDR; r.value = (uint64_t)(uint32_t)t->pid;   /* the original copies 8 bytes of connection state; layout inferred */
+		r.ndr = WS_NDR; r.value = (uint64_t)(uint32_t)wsd_conn_pid(t);   /* the original copies 8 bytes of connection state; layout inferred */
 		struct iovec v = { &r, sizeof r };
 		return ws_ipc_send(c->fd, &v, 1, NULL, 0);
 	}
@@ -1001,7 +1001,7 @@ static int do_simple(conn *c, const uint8_t *buf, size_t len)
 	case SLS_MSG_GetTypingFocusProcess: {
 		if (!simple_ok(h, len, sizeof(sls_header_only_req))) return reply_simple(c->fd, h, MIG_BAD_ARGUMENTS);
 		conn *t = conn_by_id(ws_keyfocus_holder(srv, NULL));
-		return t ? reply_value(c->fd, h, t->pid) : reply_simple(c->fd, h, -600);
+		return t ? reply_value(c->fd, h, wsd_conn_pid(t)) : reply_simple(c->fd, h, -600);
 	}
 	case SLS_MSG_HideCursor: case SLS_MSG_ObscureCursor: case SLS_MSG_RevealCursor: {
 		if (!simple_ok(h, len, sizeof(sls_terminate_req))) return reply_simple(c->fd, h, MIG_BAD_ARGUMENTS);
@@ -1242,7 +1242,7 @@ static conn *process_for_psn(uint32_t lo, uint32_t hi)
 	for (int i = 0; i < MAXCONN; i++) {
 		conn *t = &conns[i];
 		if (t->fd < 0) continue;
-		if (lo == 1 && t->pid && (uint32_t)t->pid == hi) return t;            /* the pid-style PSN */
+		if (lo == 1 && wsd_conn_pid(t) && (uint32_t)wsd_conn_pid(t) == hi) return t;            /* the pid-style PSN */
 		if (t->registered && t->psn_lo == lo && t->psn_hi == hi) return t;
 	}
 	return NULL;
@@ -1647,9 +1647,9 @@ static int dispatch2(conn *c, uint8_t *buf, size_t len, int *fds, int nfds)
 }
 
 conn *wsd_conn_by_psn(uint32_t hi, uint32_t lo) { for (int i = 0; i < MAXCONN; i++) if (conns[i].fd >= 0 && conns[i].registered && conns[i].psn_hi == hi && conns[i].psn_lo == lo) return &conns[i]; return NULL; }
-int wsd_conns_for_pid(int pid, uint32_t *ids, int max) { int n = 0; for (int i = 0; i < MAXCONN && n < max; i++) if (conns[i].fd >= 0 && conns[i].pid == pid) ids[n++] = conns[i].id; return n; }
 conn *wsd_conn_by_id(uint32_t id) { for (int i = 0; i < MAXCONN; i++) if (conns[i].fd >= 0 && conns[i].id == id) return &conns[i]; return NULL; }
 int wsd_conn_ids_of_pid(int pid, uint32_t *ids, int max) { int n = 0; for (int i = 0; i < MAXCONN && n < max; i++) if (conns[i].fd >= 0 && (conns[i].cpid ? conns[i].cpid : conns[i].pid) == pid && pid > 0) ids[n++] = conns[i].id; return n; }	/* every connection of a process (an AppKit program has several; a Mac program's connections come through wsbridge: cpid is the program) */
+int wsd_conns_for_pid(int pid, uint32_t *ids, int max) { return wsd_conn_ids_of_pid(pid, ids, max); }
 static conn *conn_by_fd(int fd) { for (int i = 0; i < MAXCONN; i++) if (conns[i].fd == fd) return &conns[i]; return NULL; }
 
 

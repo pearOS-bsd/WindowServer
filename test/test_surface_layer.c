@@ -64,6 +64,8 @@ int main(void)
 	{ size_t sz = 0; uint8_t *p = ool_load_dump(0, 2, &sz); CHECK(p && sz == 12 && p[0] == 7, "the picture's memory that was looked at is gone"); free(p); }
 	{ size_t sz = 0; static int again; (void)again; ool_back.msg = 0; ool_back.desc = 5; ool_back.p = malloc(12); ool_back.sz = 12; memcpy(ool_back.p, "IOSURFID\1\0\0\0", 12);
 	  CHECK(ool_load_memory(0, 5, &sz) == NULL, "the mark of a surface was taken as the memory of a picture"); }
+	{ uint8_t px[4] = { 0x11, 10, 20, 30 }; img_t im; memset(&im, 0, sizeof im); im.w = 1; im.h = 1; im.bpp = 4; im.stride = 4; im.px = px; to_bgra(&im, 3);	/* XRGB (image format 2: the picture of the Quick Look panel) */
+	  CHECK(px[0] == 30 && px[1] == 20 && px[2] == 10 && px[3] == 255, "an XRGB pixel was not turned into opaque BGRA"); }
 	printf(fail ? "test_surface_layer: %d FAILED\n" : "test_surface_layer: ok\n", fail);
 	return fail != 0;
 }
