@@ -37,6 +37,24 @@ static uint8_t *feed(void *ctx, int msg, int desc, size_t *sz)	/* port 0: nothin
 	*sz = 12; return p;
 }
 
+/* a transaction as the payload of a context (command 8): in the stream, or (large: a length of all ones) in the message's out-of-line descriptor */
+static uint8_t got[64]; static size_t got_n;
+static void took(uint32_t key, uint32_t ctx, const uint8_t *txn, size_t n) { (void)key; (void)ctx; got_n = n; memcpy(got, txn, n < sizeof got ? n : sizeof got); }
+static uint8_t *far_txn(void *ctx, int msg, int desc, size_t *sz) { (void)ctx; (void)msg; if (desc) return NULL; uint8_t *p = malloc(4); memcpy(p, "far!", 4); *sz = 4; return p; }
+static void commit_txn(int out_of_line)
+{
+	uint8_t m[128]; size_t n = 0x1c; memset(m, 0, sizeof m);
+#define PUT(v, l) do { uint64_t x_ = (v); memcpy(m + n, &x_, l); n += l; } while (0)
+	if (out_of_line) { m[3] = 0x80; m[0x18] = 1; m[n + 11] = 1; n += 16; }
+	PUT(3, 4); PUT(9, 4); PUT(0, 8);	/* the commit's header: the context 9 */
+	PUT(8, 1); PUT(7, 1); PUT(1, 8);	/* command 8: a dictionary of one pair */
+	PUT(2, 1); PUT(1, 1); PUT(7, 8); memcpy(m + n, "SLSTxn", 7); n += 7;
+	PUT(5, 1); if (out_of_line) PUT(~0ULL, 8); else { PUT(4, 8); memcpy(m + n, "near", 4); n += 4; }
+	PUT(0, 1);
+#undef PUT
+	got_n = 0; ca_feed_key(1, m, n);
+}
+
 int main(void)
 {
 	int idx; S = scene_for(1, &idx); cur_ctx = 1;
@@ -66,6 +84,9 @@ int main(void)
 	  CHECK(ool_load_memory(0, 5, &sz) == NULL, "the mark of a surface was taken as the memory of a picture"); }
 	{ uint8_t px[4] = { 0x11, 10, 20, 30 }; img_t im; memset(&im, 0, sizeof im); im.w = 1; im.h = 1; im.bpp = 4; im.stride = 4; im.px = px; to_bgra(&im, 3);	/* XRGB (image format 2: the picture of the Quick Look panel) */
 	  CHECK(px[0] == 30 && px[1] == 20 && px[2] == 10 && px[3] == 255, "an XRGB pixel was not turned into opaque BGRA"); }
+	ca_set_payload_handler(took); ca_set_ool_loader(far_txn, NULL);
+	commit_txn(0); CHECK(got_n == 4 && !memcmp(got, "near", 4), "a transaction in the stream did not arrive (%zu bytes)", got_n);
+	commit_txn(1); CHECK(got_n == 4 && !memcmp(got, "far!", 4), "an out-of-line transaction did not arrive (%zu bytes)", got_n);
 	printf(fail ? "test_surface_layer: %d FAILED\n" : "test_surface_layer: ok\n", fail);
 	return fail != 0;
 }
