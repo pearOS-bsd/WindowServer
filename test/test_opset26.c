@@ -59,6 +59,17 @@ int main(void)
 		CHECK(ws_transaction_commit(c, st, n, 1) == 0);
 		ws_rect fr; CHECK(ws_win_get_bounds(c, &menu, &fr) == 0 && fr.x == 300 && fr.y == 443);
 	}
+	{ /* EnsureSpaceSwitchToActiveProcess (112) has no arguments: the operations after it (AppKit: the order-front) are still applied */
+		uint8_t st[64]; size_t n = 0; int lv = -1, in = 0;
+		ws_win w; CHECK(ws_win_create(c, (ws_rect){ 10, 10, 40, 40 }, 0, &w) == 0);
+		st[n++] = 112;
+		st[n++] = 6; n += ws_tx_packed(st + n, w.id); n += ws_tx_packed(st + n, 7);
+		st[n++] = 91; n += ws_tx_packed(st + n, w.id); n += ws_tx_packed(st + n, 0); n += ws_tx_packed(st + n, 0); n += ws_tx_packed(st + n, 0);	/* OrderWindowGroupFrontConditionally */
+		st[n++] = 0xff;
+		CHECK(ws_transaction_commit(c, st, n, 1) == 0);
+		CHECK(ws_win_get_level(c, &w, &lv) == 0 && lv == 7);
+		CHECK(ws_win_is_ordered_in(c, &w, &in) == 0 && in == 1);
+	}
 	/* truncated arguments are still refused */
 	{ uint8_t st[4] = { 65, 0x10, 0x05, 0xff }; CHECK(ws_transaction_commit(c, st, 4, 0) == 1001); }
 	ws_disconnect(c);
