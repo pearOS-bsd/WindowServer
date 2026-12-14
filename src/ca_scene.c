@@ -358,7 +358,7 @@ static void skip_cf(rd *r, int depth)
 	case 2: if (u8(r)) { uint64_t n = u64(r); raw(r, n); } break;
 	case 3: u8(r); u64(r); break;
 	case 4: u8(r); break;
-	case 5: { uint64_t n = u64(r); if (n != 0xffffffffULL && n != ~0ULL) raw(r, n); break; }
+	case 5: { uint64_t n = u64(r); if (n != 0xffffffffULL && n != ~0ULL) raw(r, n); else ool_taken++; break; }	/* a length of all ones: the data is the next out-of-line descriptor (see payload_cf) */
 	case 6: { uint64_t n = u64(r); for (uint64_t i = 0; i < n && !r->err; i++) skip_cf(r, depth + 1); break; }
 	case 7: { uint64_t n = u64(r); for (uint64_t i = 0; i < n && !r->err; i++) { skip_cf(r, depth + 1); skip_cf(r, depth + 1); } break; }
 	case 8: skip_colorspace(r); break;
@@ -373,7 +373,10 @@ static void do_layer(rd *r, int depth, uint64_t id);
 static ca_payload_fn payload_handler;
 void ca_set_payload_handler(ca_payload_fn fn) { payload_handler = fn; }
 /* command 8 (the payload of the context): a CF dictionary; the data under SLSTxn goes to the payload handler.  Strings are type 2: an encoding byte, a u64 length
- * (with the NUL), the bytes; data is type 5: a u64 length and the bytes (the bytes of a commit captured on pearOS, research/menubar-wire/README.md) */
+ * (with the NUL), the bytes; data is type 5: a u64 length and the bytes (the bytes of a commit captured on pearOS, research/menubar-wire/README.md).  Large data
+ * does not come in the stream: the length is all ones and the bytes are the next out-of-line descriptor of the message (CA::Render::Decoder::decode_data,
+ * QuartzCore 26.7.2).  A transaction with a window's corner mask or many operations is that large: read as empty it was thrown away with every operation in it,
+ * and the window that it ordered in never came to the screen (Quick Look's panel). */
 static void payload_cf(rd *r, uint32_t key, uint32_t ctx)
 {
 	if (r->p >= r->n || r->b[r->p] != 7) { skip_cf(r, 0); return; }
@@ -387,8 +390,14 @@ static void payload_cf(rd *r, uint32_t key, uint32_t ctx)
 		} else skip_cf(r, 1);
 		if (is_txn && r->p < r->n && r->b[r->p] == 5) {
 			r->p++;
-			uint64_t n = u64(r); const uint8_t *d = n != 0xffffffffULL && n != ~0ULL ? raw(r, n) : NULL;
-			if (d && payload_handler) payload_handler(key, ctx, d, n);
+			uint64_t n = u64(r);
+			if (n != 0xffffffffULL && n != ~0ULL) { const uint8_t *d = raw(r, n); if (d && payload_handler) payload_handler(key, ctx, d, n); }
+			else {
+				size_t sz = 0; uint8_t *d = cur_ool_msg >= 0 && ool_taken < n_ool ? ool_load_dump(cur_ool_msg, ool_desc[ool_taken++], &sz) : NULL;
+				if (d && payload_handler) payload_handler(key, ctx, d, sz);
+				else if (!d) fprintf(stderr, "ca_scene: context %u: the out-of-line data of a transaction is missing: its operations are lost\n", (unsigned)ctx);
+				free(d);
+			}
 		} else skip_cf(r, 1);
 	}
 }
