@@ -1,0 +1,49 @@
+name: first Mach-O window (no Mac disk)
+# libwsclient and a C program as Mach-O on our own libSystem, run under darwinator in a root with only our files, drawing in our WindowServer
+on:
+  push:
+    paths: ['src/**', 'include/**', 'demo/**', '.github/workflows/macho.yml']
+  workflow_dispatch:
+jobs:
+  freebsd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: WindowServer }
+      - uses: actions/checkout@v4
+        with: { repository: pearOS-bsd/SkyLight, path: SkyLight }
+      - uses: actions/checkout@v4
+        with: { repository: pearOS-bsd/Metal, path: Metal }
+      - uses: actions/checkout@v4
+        with: { repository: pearOS-bsd/dyld, path: dyld }
+      - uses: actions/checkout@v4
+        with: { repository: pearOS-bsd/darwinator, path: darwinator }
+      # libsystem: the branch of the same name while it is not merged, else main
+      - uses: actions/checkout@v4
+        with: { repository: pearOS-bsd/libsystem, path: libsystem, ref: feat/no-mac-m1 }
+      - name: Build and run on FreeBSD
+        uses: cross-platform-actions/action@v1.7.0
+        with:
+          operating_system: freebsd
+          version: '14.5'
+          memory: 6G
+          shell: sh
+          run: |
+            set -e
+            sudo pkg install -y git python3 perl5 llvm21 gmake pkgconf >/dev/null
+            REL="$(freebsd-version -u | sed 's/-p[0-9]*$//')"
+            fetch -q -o /tmp/src.txz "https://download.freebsd.org/releases/amd64/$REL/src.txz"
+            sudo tar -xf /tmp/src.txz -C / usr/src/sys
+            (cd darwinator && make SYSDIR=/usr/src/sys)
+            sudo kldload "$PWD/darwinator/darwinator.ko"
+            (cd WindowServer && gmake SKYLIGHT="$PWD/../SkyLight" METAL="$PWD/../Metal" WindowServer wswins wsshot)
+            sh libsystem/tools/build.sh "$PWD/dyld" /tmp/oss /tmp/root > build.log 2>&1 || { tail -60 build.log; exit 1; }
+            sh WindowServer/demo/build-macho.sh /tmp/root /tmp/oss "$PWD/SkyLight"
+            sudo sh WindowServer/demo/m1.sh /tmp/root "$PWD/m1-out"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m1-window
+          path: m1-out
+          if-no-files-found: warn
