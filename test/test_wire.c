@@ -117,6 +117,18 @@ int main(void)
 #endif
 		pq.wid = 99999; sls_simple_reply se;
 		CHECK(xchg(cfd, &pq, sizeof pq, &se, sizeof se, NULL, NULL) == (int)sizeof se && se.retcode == 0x3ea);
+#if defined(__APPLE__) || defined(__FreeBSD__)
+		/* a program of the Mac comes through wsbridge, whose hello names the program: that pid is the connection's, not the peer of the socket (ViewBridge's broker refuses a view service whose window "belongs" to another process) */
+		{
+			uint32_t hello[7] = { 0, sizeof hello, 0, 0, 0, 0x50494400, (uint32_t)getppid() };
+			struct iovec hv = { hello, sizeof hello };
+			CHECK(ws_ipc_send(cfd, &hv, 1, NULL, 0) == 0);
+			pq.wid = rep.connection_id;
+			CHECK(xchg(cfd, &pq, sizeof pq, &pr, sizeof pr, NULL, NULL) == (int)sizeof pr && pr.retcode == 0 && (uint32_t)pr.value == (uint32_t)getppid());
+			hello[6] = (uint32_t)getpid();
+			CHECK(ws_ipc_send(cfd, &hv, 1, NULL, 0) == 0);
+		}
+#endif
 
 		/* WarpCursorPosition: moves the cursor even when the interval is invalid (1007); GetCursorScale is 1.0 */
 		sls_warp_req wq; memset(&wq, 0, sizeof wq); hdr(&wq.h, sizeof wq, SLS_MSG_WarpCursorPosition, 0); wq.ndr = WS_NDR; wq.x = 111; wq.y = 222;

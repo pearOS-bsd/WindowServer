@@ -31,6 +31,8 @@ extern ws_server *srv;
 extern int wsd_dirty;                                   /* set when something visible may have changed */
 conn *wsd_conn_by_id(uint32_t id);
 conn *wsd_conn_by_client_pid(int pid);
+/* the process that a connection belongs to: a program of the Mac reaches the server through wsbridge, so the peer of its socket is wsbridge and the program is the pid of its hello (cpid).  Every pid told to a client is this one. */
+static inline int wsd_conn_pid(const conn *c) { return c->cpid ? c->cpid : c->pid; }
 int wsd_window_state_shm(uint32_t wid);
 void wsd_window_state_moved(uint32_t wid);
 void wsd_window_state_sync(void);
