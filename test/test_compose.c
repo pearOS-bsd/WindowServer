@@ -35,7 +35,7 @@ static void test_shadow_props(void)
 		const ws_surface *sh = l.v[0].shadow; int px = 100 - l.v[0].shadow_x, py = 100 - l.v[0].shadow_y;
 		int below = sh->px[(size_t)(py + 200 + 4) * sh->stride + (size_t)(px + 150) * 4 + 3], above = sh->px[(size_t)(py - 4) * sh->stride + (size_t)(px + 150) * 4 + 3];
 		CHECK(below > 90 && above < below / 3);
-		CHECK(sh->px[(size_t)(py + 200 + 90) * sh->stride + (size_t)(px + 150) * 4 + 3] < 12);            /* gone at 90 pixels */
+		CHECK(py + 200 + 90 >= sh->h || sh->px[(size_t)(py + 200 + 90) * sh->stride + (size_t)(px + 150) * 4 + 3] < 12);            /* gone at 90 pixels */
 	}
 	CHECK(l.v[0].active && l.v[0].shadow != NULL);                                       /* a window of AppKit has the shadow of a key window with the key appearance (SetWindowHasKeyAppearance) */
 	uint32_t gen = l.v[0].shadow_gen;

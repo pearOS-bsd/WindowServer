@@ -670,13 +670,14 @@ int wsd_window_state_shm(uint32_t wid)
 	}
 	int fd = ws_shm_create_anon();
 	if (fd < 0) return -1;
-	if (ftruncate(fd, 4096) != 0 || pwrite(fd, st, sizeof st, 0) != (ssize_t)sizeof st) { close(fd); return -1; }
+	/* filled through a mapping: a shared memory object of macOS takes no write() */
+	void *m = ftruncate(fd, 4096) == 0 ? mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+	if (m == MAP_FAILED) { close(fd); return -1; }
+	memcpy(m, st, sizeof st);
 	/* int at 0x98: the connection that owns the window.  _CGSWindowFinalize of the Mac's SkyLight takes the port it sends TerminateWindow to from it (decompiled, macOS 26.7.2). */
-	{ uint32_t owner = ws_window_owner(srv, wid); if (pwrite(fd, &owner, 4, 0x98) != 4) { close(fd); return -1; } }
-	if (slot < 0) return fd;							/* no room to keep it: the state stays as it began */
+	{ uint32_t owner = ws_window_owner(srv, wid); memcpy((uint8_t *)m + 0x98, &owner, 4); }
+	if (slot < 0) { munmap(m, 4096); return fd; }				/* no room to keep it: the state stays as it began */
 	if (wstate[slot].map) { munmap(wstate[slot].map, 4096); close(wstate[slot].fd); wstate[slot].map = NULL; }
-	void *m = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-	if (m == MAP_FAILED) return fd;
 	wstate[slot].wid = wid; wstate[slot].fd = fd; wstate[slot].map = m;
 	wsd_window_state_moved(wid);
 	return dup(fd);

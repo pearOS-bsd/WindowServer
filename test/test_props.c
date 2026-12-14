@@ -1190,12 +1190,18 @@ int main(void)
 		hdr(m, 0x24, 30038, 1); CHECK(rc(fd, m, 0x24) == -304); w32(m, 0x18, 2); hdr(m, 0x28, 30038, 1); w32(m, 0x18, 2); CHECK(rc(fd, m, 0x28) == -304);
 		{ /* the descriptor is a semaphore of the client (wsbridge makes it one end of a socketpair): the server writes a datagram to it once the updates are enabled and closes it (SkyLight waits for it one second) */
 			int sv[2], nf2 = 0, fds2[4]; uint8_t rep[0x100]; struct iovec v = { m, 0x28 };
+#ifdef __APPLE__
+			CHECK(socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) == 0);		/* macOS has no local SOCK_SEQPACKET (and a datagram socket sees no end of file) */
+#else
 			CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv) == 0);
+#endif
 			memset(m, 0, sizeof m); hdr(m, 0x28, 30038, 1); memcpy(m + 0x18, &one, 4); m[0x26] = 0x11; m[0x27] = 0;
 			CHECK(ws_ipc_send(fd, &v, 1, &sv[1], 1) == 0); close(sv[1]); CHECK(ws_ipc_recv(fd, rep, sizeof rep, fds2, &nf2) >= 0x24 && r32(rep, 0x20) == 0);
 			struct timeval tv = { 2, 0 }; setsockopt(sv[0], SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
 			CHECK(recv(sv[0], rep, sizeof rep, 0) >= 24);                                 /* the datagram */
+#ifndef __APPLE__
 			CHECK(recv(sv[0], rep, sizeof rep, 0) == 0);                                  /* then the server closed its end */
+#endif
 			close(sv[0]);
 		}
 	}
