@@ -222,7 +222,8 @@ static void dump_img(uint64_t id, const img_t *im)
 	}
 }
 /* the Image record's format byte says in what order a 4 byte pixel is (measured with test/mac/layerorder.m: a CGImage with the alpha last, as AppKit's window buttons: 11; premultiplied first in the
- * default order: 0; 32 bit little endian, BGRA: 1).  The compositors work on BGRA, so the others are turned here, once, as they arrive. */
+ * default order: 0; 32 bit little endian, BGRA: 1; 2: the first byte is skipped, XRGB, as QuickLookUIService's picture of a PNG without alpha arrives: read as BGRA it showed blue over the
+ * background with red and green exchanged).  The compositors work on BGRA, so the others are turned here, once, as they arrive. */
 static void to_bgra(img_t *im, int order)
 {
 	if (im->bpp != 4 || order == 0) return;
@@ -231,7 +232,7 @@ static void to_bgra(img_t *im, int order)
 		for (int x = 0; x < im->w; x++, q += 4) {
 			uint8_t a = q[0], b = q[1], c = q[2], d = q[3];
 			if (order == 1) { q[0] = c; q[2] = a; }				/* RGBA -> BGRA */
-			else { q[0] = d; q[1] = c; q[2] = b; q[3] = a; }		/* ARGB -> BGRA */
+			else { q[0] = d; q[1] = c; q[2] = b; q[3] = order == 3 ? 255 : a; }		/* ARGB, XRGB -> BGRA */
 		}
 	}
 }
@@ -620,7 +621,7 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 		else { uint64_t n = u64(r); if (n != 0xffffffffULL && n != ~0ULL) { const uint8_t *ip = raw(r, n); if (ct && ip) { ct->inl = ip; ct->inl_n = (size_t)n; } } else if (ct) { ct->kind = 1; ct->attached = 1; } }
 		texture_tail(r, flags_i);
 		contents_t own; int anim = in_anim && !ct; if (anim) { memset(&own, 0, sizeof own); own.kind = 1; own.attached = 0; ct = &own; }
-		if (ct) ct->order = fmt == 11 ? 1 : fmt == 0 && w ? 2 : 0;
+		if (ct) ct->order = fmt == 11 ? 1 : fmt == 0 && w ? 2 : fmt == 2 && w ? 3 : 0;
 		if (ct) { ct->kind = 1; ct->w = (int)w; ct->h = (int)h; ct->bpp = !w ? 4 : fmt == 1 ? 4 : fmt == 18 ? 2 : (row0 < 2ull * w ? 1 : row0 < 4ull * w ? 2 : row0 < 8ull * w ? 4 : 8);	/* the format byte when it is known (1: BGRA8, the status items' and the magnifier's images; 18: grey + alpha, two bytes a pixel: the text of an NSTextField, 225 pixels in 512 row bytes, read as BGRA it showed twice 128 pixels apart), else the row bytes */ ct->has_tint = tt_has_tint; memcpy(ct->tint, tt_tint, 16); ct->has_shape = tt_has_shape; memcpy(ct->shape, tt_shape, 16); ct->stride = (int)row0;	/* the rows are padded (128 bytes for 33 BGRA pixels, 64 for 34 A8): the pixel size is told by how many row bytes a pixel has at least */ }
 		if (anim) {		/* an image that only an animation carries (the from / to of a "contents" animation): read now, the message's out-of-line data and ports are taken in order */
 			if (anim_imgid) { static layer_t none; own.imgid = anim_imgid; load_image(&none, 0, &own); }
