@@ -49,6 +49,7 @@ int wsd_conn_ids_of_pid(int pid, uint32_t *ids, int max);                       
 conn *wsd_conn_by_psn(uint32_t hi, uint32_t lo);                                    /* the connection that registered this process (CreateApplication), NULL if none */
 
 /* replies: 0x24 simple, 0x28 with one value, MIG error, header for custom layouts */
+void wsd_session_state(uid_t *uid, int *on_console, int *login_done);	/* wsd.c */
 void fill_reply_header(mach_msg_header_t *r, const mach_msg_header_t *req, uint32_t size, int complex);
 int reply_simple(int fd, const mach_msg_header_t *req, int32_t retcode);
 int reply_value(int fd, const mach_msg_header_t *req, int32_t value);

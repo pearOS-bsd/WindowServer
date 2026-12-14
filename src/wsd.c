@@ -57,6 +57,14 @@ static void sess_refresh(void)
 	snprintf(path, sizeof path, "%s/sessions", d); sess_n = 0; if ((fp = fopen(path, "r"))) { while (sess_n < 32 && fgets(line, sizeof line, fp)) if (line[0] >= '0' && line[0] <= '9') sess_uids[sess_n++] = (uid_t)strtoul(line, NULL, 10); fclose(fp); }
 	snprintf(path, sizeof path, "%s/console", d); console_uid = (uid_t)-1; fus_active = 0; if ((fp = fopen(path, "r"))) { fus_active = 1; if (fgets(line, sizeof line, fp) && line[0] >= '0' && line[0] <= '9') console_uid = (uid_t)strtoul(line, NULL, 10); fclose(fp); }
 }
+/* what the session dictionary says of a client's session: is it on the console, and is a user logged in there (the login window leaves the console file empty) */
+void wsd_session_state(uid_t *uid, int *on_console, int *login_done)
+{
+	sess_refresh();
+	if (fus_active && console_uid != (uid_t)-1 && (*uid == 0 || *uid == geteuid())) *uid = console_uid;	/* a front (wsbridge) connects as root for its clients: the account on the screen */
+	*on_console = !fus_active || *uid == console_uid || *uid == 0;
+	*login_done = !fus_active || console_uid != (uid_t)-1;
+}
 static int uid_has_session(uid_t u) { sess_refresh(); for (int i = 0; i < sess_n; i++) if (sess_uids[i] == u) return 1; return 0; }
 
 #define DEFAULT_SOCKET ws_default_socket_path()
