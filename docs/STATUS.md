@@ -57,4 +57,4 @@ Measured 2026-12-14 with the same program on macOS 26.7.2 and on pearOS (its own
 - `contentsRect` is the vector at index 5 of the extension block's objects; `contentsGravity` is bits 12..15 of the second flag word.
 - A surface is drawn into again without new contents (only a new `contentsRect`): the copy is taken again with every record of a layer that shows it.
 - Not handled: `contentsScale` (taken as 1); non-resize gravities on layers that have a size; a surface redrawn with no commit at all.
-
+- The mark is not memory: every path that takes "the next port with data" as the pixels of a picture or a queue reads through `ool_load_memory`, which skips it.  Without that the Finder's desktop icons disappeared and Window > Move and Resize failed (e2e s01, s36).
