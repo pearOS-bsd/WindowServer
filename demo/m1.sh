@@ -22,6 +22,7 @@ $R/wsshot $O/m1.ppm
 wait $app; st=$?
 cat $O/pearwindow.log $O/windows.txt
 kdump -f $O/m1.ktrace | sed -n 's/.*NAMI  "\(.*\)"/\1/p' | sort -u > $O/files.txt
+chmod -R a+rX $O	# run as root: the caller (CI) must be able to read the results
 [ $st -eq 0 ] || { echo "FAIL: pearwindow status $st"; exit 1; }
 grep -q "bounds 380,220 520x320" $O/windows.txt || { echo "FAIL: no window on screen"; exit 1; }
 # the proof: chroot lets the program see ROOT only, and ROOT holds only what the two build scripts wrote (no Apple binary, no /System)
