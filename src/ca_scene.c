@@ -123,6 +123,14 @@ static uint8_t *ool_load_dump(int msg, int desc, size_t *sz)
 	if (p && d && *d) { char nm[600]; snprintf(nm, sizeof nm, "%s/ca-ool-%02d-%d.bin", d, raw_msg, desc); FILE *f = fopen(nm, "wb"); if (f) { fwrite(p, 1, *sz, f); fclose(f); } }
 	return p;
 }
+/* the data of a port that is to be the memory of a picture or of a queue: the mark of a surface port (surface_of_next_port) is not memory and counts as a
+ * port without data, as such a port did before carender-stub sent the mark.  (Taken as memory it cost the Finder's desktop its icons.) */
+static uint8_t *ool_load_memory(int msg, int desc, size_t *sz)
+{
+	uint8_t *p = ool_load_dump(msg, desc, sz);
+	if (p && *sz == 12 && !memcmp(p, "IOSURFID", 8)) { free(p); return NULL; }
+	return p;
+}
 void ca_set_ool_loader(ca_ool_fn fn, void *ctx) { ool_loader = fn ? fn : file_ool; ool_ctx = ctx; }
 int ca_nlayers(void) { int n = 0; for (int i = 0; i < nscenes; i++) n += scenes[i]->nlayers; return n; }
 int ca_nimages(void) { int n = 0; for (int i = 0; i < nscenes; i++) n += scenes[i]->nimages; return n; }
@@ -781,8 +789,8 @@ static void load_image(layer_t *l, uint64_t id, contents_t *cp)
 	contents_t ct = *cp;
 		if (ct.kind == 1 && ct.attached == 2 && cur_ool_msg >= 0) {		/* shared memory: the next memory-entry port of the message that carender-stub could map */
 			uint8_t *px = NULL; size_t sz = 0;
-			if (ct.has_sub && ct.w == 0) { if (port_taken < n_port) px = ool_load_dump(cur_ool_msg, port_desc[port_taken++], &sz); }		/* the texture of a Subtexture has the one descriptor that is its own: not the next that can be loaded */
-			else while (px == NULL && port_taken < n_port) px = ool_load_dump(cur_ool_msg, port_desc[port_taken++], &sz);
+			if (ct.has_sub && ct.w == 0) { if (port_taken < n_port) px = ool_load_memory(cur_ool_msg, port_desc[port_taken++], &sz); }		/* the texture of a Subtexture has the one descriptor that is its own: not the next that can be loaded */
+			else while (px == NULL && port_taken < n_port) px = ool_load_memory(cur_ool_msg, port_desc[port_taken++], &sz);
 			if (px && ct.has_sub && ct.w == 0) {		/* the texture of a Subtexture is an IOSurface of CoreAnimation (the glyphs of AppKit's buttons: A8): the memory behind the port starts with the header of a CA Shmem (u32: 2, 2, data offset, format 9 = A8, buffer width, buffer height, picture width, height); its size is not in the stream */
 				const uint32_t *hd = (const uint32_t *)px; int ok = 0;
 				if (sz >= 0x20 && hd[0] == 2 && hd[1] == 2 && hd[2] >= 0x20 && hd[2] < sz && hd[4] > 0 && hd[5] > 0 && hd[4] <= 4096 && hd[5] <= 4096) {
@@ -809,7 +817,7 @@ static void load_image(layer_t *l, uint64_t id, contents_t *cp)
 			}
 		} else if (ct.kind == 1 && ct.attached == 3 && cur_ool_msg >= 0) {		/* an image queue: its memory is the next memory-entry port; the side that has it mapped is asked to watch it */
 			uint8_t *px = NULL; size_t sz = 0; int desc = -1;
-			while (px == NULL && port_taken < n_port) { desc = port_desc[port_taken++]; px = ool_load_dump(cur_ool_msg, desc, &sz); }
+			while (px == NULL && port_taken < n_port) { desc = port_desc[port_taken++]; px = ool_load_memory(cur_ool_msg, desc, &sz); }
 			if (px) {
 				free(px);
 				if (ct.imgid == 0) { ct.imgid = id ^ 0x5149000000000000ULL; l->img = ct.imgid; }	/* an ImageQueue given inline (not an object definition) has no id of its own: the layer's */

@@ -62,6 +62,8 @@ int main(void)
 	CHECK(surface_of_next_port() == 4242 && port_taken == 2, "the surface's mark was not found after a port without data");
 	CHECK(surface_of_next_port() == 0 && port_taken == 2, "a picture's memory was taken for a surface");
 	{ size_t sz = 0; uint8_t *p = ool_load_dump(0, 2, &sz); CHECK(p && sz == 12 && p[0] == 7, "the picture's memory that was looked at is gone"); free(p); }
+	{ size_t sz = 0; static int again; (void)again; ool_back.msg = 0; ool_back.desc = 5; ool_back.p = malloc(12); ool_back.sz = 12; memcpy(ool_back.p, "IOSURFID\1\0\0\0", 12);
+	  CHECK(ool_load_memory(0, 5, &sz) == NULL, "the mark of a surface was taken as the memory of a picture"); }
 	printf(fail ? "test_surface_layer: %d FAILED\n" : "test_surface_layer: ok\n", fail);
 	return fail != 0;
 }
