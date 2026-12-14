@@ -47,6 +47,7 @@ typedef struct {
 	int tracks_luma;		/* its tracksLuma: bit 2 of the BackdropLayer's Object flags (update_backdrop_luma takes only render backdrops whose word at +0xc & 0x4ff is 0x403: type 3 with that bit, moved to 0x400) */
 	char cls;			/* the class of the layer by its class object: 0 plain, 'E' CASDFElementLayer (0x2f), 'S' CASDFLayer (0x30), 'B' CABackdropLayer (3) */
 	double dd[6]; uint32_t unk[5];	/* the doubles of the record (position, ?, ?, size) and the words between the colour and them */
+	double crect[4]; int has_crect;	/* contentsRect (x0, y0, x1, y1 in unit coordinates of the contents): the Vector at index 5 of the extension block's objects */
 	double ccenter[4]; int has_ccenter;	/* contentsCenter: the Vector at index 6 of the extension block's objects (Layer::set_contents_center writes ext + 0x30) */
 	int32_t shape[4]; int has_shape;	/* the valid part of the Image: (x0, y0, ...) of the shape record */
 	float shoff[2], shrad; int has_sh;	/* shadowOffset, shadowRadius */
@@ -113,8 +114,11 @@ void ca_set_dir(const char *d) { cadir = d; }
 /* CA_RAW=dir: the commits as they arrive (ca.bin: u32 length + message, repeated) and their out-of-line data (ca-ool-<msg>-<desc>.bin) are written to dir, in the form of carender-stub's CARENDER_TRACE capture: tools/caoffline
  * paints them again without a window server (the Cocoa Finder's scroll views were worked out that way).  Read at every commit: with the window server's environment file it is switched on and off at run time. */
 static int raw_msg, raw_n;	/* the number of the current message among the dumped ones that carry out-of-line data: caoffline numbers them from 0 */
+/* one piece of out-of-line data that was looked at and not taken (surface_of_next_port) */
+static struct { int msg, desc; uint8_t *p; size_t sz; } ool_back;
 static uint8_t *ool_load_dump(int msg, int desc, size_t *sz)
 {
+	if (ool_back.p && ool_back.msg == msg && ool_back.desc == desc) { uint8_t *b = ool_back.p; *sz = ool_back.sz; ool_back.p = NULL; return b; }
 	uint8_t *p = ool_loader(ool_ctx, msg, desc, sz); const char *d = getenv("CA_RAW");
 	if (p && d && *d) { char nm[600]; snprintf(nm, sizeof nm, "%s/ca-ool-%02d-%d.bin", d, raw_msg, desc); FILE *f = fopen(nm, "wb"); if (f) { fwrite(p, 1, *sz, f); fclose(f); } }
 	return p;
@@ -274,7 +278,7 @@ static void images_gc(void)
 }
 
 /* ---- decoder ---- */
-typedef struct { int kind; uint64_t id; int attached; const uint8_t *inl; size_t inl_n; shape_t *pshape; grad_t *grad; int w, h, bpp, stride; uint64_t imgid; char cls; double vec[4]; int nvec; float tint[4]; int has_tint; int32_t shape[4]; int has_shape; int order; int qcap; uint64_t bid; uint32_t bflags; int32_t bint[4]; int sdf_kind, sdf_merge; float sdf_smooth, sdf_gauss, sdf_off; uint8_t el_mode, el_op; uint32_t hostctx; uint64_t psrc; uint32_t pfl; int has_sub; int32_t sub[4]; int shm; } contents_t;	/* kind: 0 none, 1 image, 2 reference */
+typedef struct { int kind; uint64_t id; int attached; const uint8_t *inl; size_t inl_n; shape_t *pshape; grad_t *grad; int w, h, bpp, stride; uint64_t imgid; char cls; double vec[4]; int nvec; float tint[4]; int has_tint; int32_t shape[4]; int has_shape; int order; int qcap; uint64_t bid; uint32_t bflags; int32_t bint[4]; int sdf_kind, sdf_merge; float sdf_smooth, sdf_gauss, sdf_off; uint8_t el_mode, el_op; uint32_t hostctx; uint64_t psrc; uint32_t pfl; int has_sub; int32_t sub[4]; int shm; int ios; } contents_t;	/* kind: 0 none, 1 image, 2 reference */
 static int cur_ool_msg;			/* the file number of the message being read, or -1 */
 static int ool_desc[256], n_ool;		/* descriptor indexes of its out-of-line data */
 static int ool_taken;
@@ -598,7 +602,7 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 		}
 		for (int i = 0; i < 7; i++) u8(r);
 		texture_tail(r, 0);
-		if (ct) { ct->kind = 1; ct->w = (int)tt_a; ct->h = (int)tt_b; ct->bpp = 4; ct->stride = ((int)tt_a * 4 + 15) & ~15; ct->attached = shm && tt_a && tt_b ? 2 : 0; ct->shm = shm; }	/* a Surface of 0 x 0 has no memory behind it, so no port descriptor belongs to it: the layer of NSScrollPocket's mask carries one (src 1, size 0 x 0); it took the port of the next layer that had pixels, and every picture after it (the labels of the Finder's sidebar, 40 of 72 in a window) went to the layer before its own */
+		if (ct) { ct->kind = 1; ct->w = (int)tt_a; ct->h = (int)tt_b; ct->bpp = 4; ct->stride = ((int)tt_a * 4 + 15) & ~15; ct->attached = shm && tt_a && tt_b ? 2 : 0; ct->shm = shm; ct->ios = shm && !(tt_a && tt_b); }	/* a Surface of 0 x 0 has no memory behind it, so no port descriptor belongs to it: the layer of NSScrollPocket's mask carries one (src 1, size 0 x 0); it took the port of the next layer that had pixels, and every picture after it (the labels of the Finder's sidebar, 40 of 72 in a window) went to the layer before its own */
 		break; }
 	case 0x17: {
 		uint32_t flags_i = u32(r); uint8_t fmt = u8(r); uint8_t np = u8(r); uint32_t w = u32(r), h = u32(r); uint64_t row0 = 0;
@@ -718,6 +722,59 @@ static void apply_pod(layer_t *l, const uint8_t *pod, const double *d, const flo
 	if (mask & 0x10) { l->w = d[4]; l->h = d[5]; memcpy(l->dd + 2, d + 2, 4 * sizeof *d); }
 	if (mask & 0x8000) { memcpy(l->col, col, 5 * sizeof *col); l->any_col = col[0] != 0 || col[1] != 0 || col[2] != 0 || col[3] != 0 || col[4] != 0; }
 }
+struct iosurf_open_ws { uint32_t id; int32_t fd; uint32_t width, height, bytes_per_row, pixel_format, bytes_per_element, pad; uint64_t alloc_size; };
+#define IOSURF_IOC_OPEN_WS 0xc0285301UL
+/* a copy of the pixels of IOSurface `surface`, mapped through darwinator's /dev/iosurface (src/iosurface_dev.h there): 1 with *im filled (im->px malloc'd) */
+static int surface_image(uint32_t surface, img_t *im)
+{
+	static int dfd = -1;
+	if (dfd < 0) dfd = open("/dev/iosurface", O_RDWR);
+	struct iosurf_open_ws io; memset(&io, 0, sizeof io); io.id = surface;
+	if (dfd < 0 || ioctl(dfd, IOSURF_IOC_OPEN_WS, &io) != 0) { if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: IOSurface %u: %s\n", surface, strerror(errno)); return 0; }
+	size_t len = ((size_t)io.alloc_size + 4095) & ~(size_t)4095;
+	uint8_t *m = mmap(NULL, len, PROT_READ, MAP_SHARED, io.fd, 0);
+	close(io.fd);
+	if (m == MAP_FAILED) return 0;
+	int bpp = io.bytes_per_element ? (int)io.bytes_per_element : 4;
+	im->w = (int)io.width; im->h = (int)io.height; im->bpp = bpp; im->stride = (int)io.bytes_per_row; im->px = malloc((size_t)im->stride * im->h);
+	if (im->px) memcpy(im->px, m, (size_t)im->stride * im->h);
+	munmap(m, len);
+	if (!im->px) return 0;
+	return 1;
+}
+/* the images that are IOSurfaces: the render server of the Mac reads a surface when it draws, so a client draws into it again (RenderBox's atlas) without
+ * sending new contents.  We keep a copy: it is taken again with every record of a layer that shows the image */
+static struct { uint64_t img; uint32_t ctx, surface; } surfimg[64];
+static int nsurfimg;
+static void surface_note(uint64_t img, uint32_t surface)
+{
+	int k; for (k = 0; k < 64; k++) if (surfimg[k].surface && surfimg[k].img == img && surfimg[k].ctx == cur_ctx) break;
+	if (k == 64) k = nsurfimg++ % 64;
+	surfimg[k].img = img; surfimg[k].ctx = cur_ctx; surfimg[k].surface = surface;
+}
+static void surface_refresh(uint64_t img)
+{
+	for (int k = 0; k < 64; k++) if (surfimg[k].surface && surfimg[k].img == img && surfimg[k].ctx == cur_ctx) {
+		img_t im; if (surface_image(surfimg[k].surface, &im)) setimg(img, &im);
+		return;
+	}
+}
+
+/* The IOSurface that the next port of the message names: carender-stub sends "IOSURFID" and the id in the place of the memory of a port that is a surface
+ * (IOSurfaceLookupFromMachPort).  Ports before it that have no data are skipped; a port whose data is memory belongs to a later picture and is left (a Surface
+ * of size 0 without a port also exists: the mask of NSScrollPocket).  0: none. */
+static uint32_t surface_of_next_port(void)
+{
+	for (int j = port_taken; j < n_port; j++) {
+		size_t sz = 0; uint8_t *p = ool_load_dump(cur_ool_msg, port_desc[j], &sz);
+		if (!p) continue;
+		uint32_t id = 0;
+		if (sz == 12 && !memcmp(p, "IOSURFID", 8)) { memcpy(&id, p + 8, 4); free(p); port_taken = j + 1; return id; }
+		ool_back.msg = cur_ool_msg; ool_back.desc = port_desc[j]; free(ool_back.p); ool_back.p = p; ool_back.sz = sz;
+		return 0;
+	}
+	return 0;
+}
 /* the pixels of an Image that came with this message: in the stream, out of line or in shared memory (l: the layer an image queue belongs to) */
 static void load_image(layer_t *l, uint64_t id, contents_t *cp)
 {
@@ -814,10 +871,15 @@ static void do_layer(rd *r, int depth, uint64_t id)
 		if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: layer %llx contents: kind %d image %llx attached %d %dx%d bpp %d stride %d (ool %d taken %d of %d)\n", (unsigned long long)id, ct.kind, (unsigned long long)ct.imgid, ct.attached, ct.w, ct.h, ct.bpp, ct.stride, cur_ool_msg, ool_taken, n_ool);
 		l->img = ct.imgid; l->has_tint = ct.has_tint; memcpy(l->tint, ct.tint, 16); l->has_shape = ct.has_shape; memcpy(l->shape, ct.shape, 16);
 		if (ct.has_shape && getenv("CA_DEBUG_EXT")) fprintf(stderr, "ca_scene: layer %llx image %dx%d shape %d %d %d %d\n", (unsigned long long)id, ct.w, ct.h, ct.shape[0], ct.shape[1], ct.shape[2], ct.shape[3]);
+		if (ct.kind == 1 && ct.ios && !ct.has_sub && cur_ool_msg >= 0) {		/* contents that are an IOSurface: its size is the surface's, not in the stream */
+			uint32_t sid = surface_of_next_port(); img_t im;
+			if (sid && surface_image(sid, &im)) { setimg(ct.imgid, &im); surface_note(ct.imgid, sid); if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: layer %llx contents: IOSurface %u %dx%d\n", (unsigned long long)id, sid, im.w, im.h); }
+		}
 		load_image(l, id, &ct);
 	}
 	if (ct.kind && ct.has_sub) l->img = sub_image(ct.imgid, ct.sub);
 	float mult[5] = { 1, 1, 1, 1, 1 }; int swz = 0;	/* contentsMultiplyColor and contentsSwizzle: the defaults of a record without an extension block */
+	if (l->img && !(ct.kind == 1 && ct.ios)) surface_refresh(l->img);	/* a record of a layer that shows a surface: a new contentsRect alone comes with no contents */
 	double anc_new[2] = { 0.5, 0.5 }; int anc_in = 0;	/* the anchor of this record's extension block: applied at the end, by the group mask of the record */
 	filt_t of; filt_take(l, &of);	/* the filters of this record are read into an empty layer and merged by its group mask below */
 	uint64_t g_saved = g_flayer; g_flayer = id;
@@ -828,6 +890,7 @@ static void do_layer(rd *r, int depth, uint64_t id)
 		{ contents_t cc6, cx[12]; memset(&cc6, 0, sizeof cc6); memset(cx, 0, sizeof cx);
 		if (getenv("CA_DEBUG_EXT") && r->p < r->n) fprintf(stderr, "ca_scene: ext of layer %llx: first object type %#x\n", (unsigned long long)id, r->b[r->p]);
 		for (int i = 0; i < 1 + 6 + 1 + 4; i++) { if (getenv("CA_DEBUG_EXT") && r->p < r->n) fprintf(stderr, "ca_scene: ext object %d of layer %llx type %#x\n", i, (unsigned long long)id, r->b[r->p]); skip_obj(r, depth + 1, i == 0 ? &cls0 : &cx[i]); if (i == 6) cc6 = cx[6]; }
+		if (id && !r->err) { layer_t *lq = get(id); if (lq) { lq->has_crect = cx[5].nvec == 4; if (lq->has_crect) memcpy(lq->crect, cx[5].vec, 32); } }
 		if (getenv("CA_DEBUG_EXT")) for (int i = 1; i < 12; i++) if (cx[i].nvec) fprintf(stderr, "ca_scene: ext object %d of layer %llx is a vector: %g %g %g %g\n", i, (unsigned long long)id, cx[i].vec[0], cx[i].vec[1], cx[i].vec[2], cx[i].vec[3]);
 		if (cc6.nvec == 4 && id && !r->err) { layer_t *lq = get(id); if (lq) { memcpy(lq->ccenter, cc6.vec, 32); lq->has_ccenter = 1; } } }
 		skip_arr(r, depth, NULL, NULL); skip_arr(r, depth, NULL, NULL);
@@ -1516,6 +1579,27 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 		if (win->clip) { if (x0 < win->cx0) x0 = win->cx0; if (y0 < win->cy0) y0 = win->cy0; if (x1 > win->cx1) x1 = win->cx1; if (y1 > win->cy1) y1 = win->cy1; }
 		win->clip = 1; win->cx0 = x0; win->cy0 = y0; win->cx1 = x1; win->cy1 = y1;
 	}
+	/* Contents at their natural size on a layer without one: RenderBox's surface layers have bounds 0 x 0 (on the Mac too), a corner contentsGravity and a
+	 * contentsRect that picks their piece of the surface.  contentsGravity is bits 12..15 of the second flag word (center 0, top 1, bottom 2, left 3, right 4,
+	 * topLeft 5, topRight 6, bottomLeft 7, bottomRight 8, resize 9: compared with the layer tree of the same program on the Mac).  "bottom" is the smaller y of the
+	 * layer's own coordinates: seen as the top where those are flipped.  contentsScale is not read yet (taken as 1). */
+	if ((l->w <= 0 || l->h <= 0) && op2 > 0) {
+		img_t *zi = l->img ? getimg(l->img) : NULL; int grav = (l->unk[1] >> 12) & 0xf;
+		if (zi && zi->px && (zi->bpp == 4 || zi->bpp == 8) && grav <= 8) {
+			double c0 = l->has_crect ? l->crect[0] : 0, c1 = l->has_crect ? l->crect[1] : 0, c2 = l->has_crect ? l->crect[2] : 1, c3 = l->has_crect ? l->crect[3] : 1;
+			int sx0 = (int)lround(c0 * zi->w), sy0 = (int)lround(c1 * zi->h), nw = (int)lround(c2 * zi->w) - sx0, nh = (int)lround(c3 * zi->h) - sy0;
+			int flipped = (depth > 0 && pflip) != ((l->unk[2] & CA_FLIPPED) != 0), lf = grav == 3 || grav == 5 || grav == 7, rt = grav == 4 || grav == 6 || grav == 8;
+			int miny = grav == 2 || grav == 7 || grav == 8, maxy = grav == 1 || grav == 5 || grav == 6;
+			int bx = (int)x - (lf ? 0 : rt ? nw : nw / 2), by = (int)(H - y) - (miny ? (flipped ? 0 : nh) : maxy ? (flipped ? nh : 0) : nh / 2);
+			if (getenv("CA_PAINT_DEBUG")) fprintf(stderr, "ca_scene: natural size contents of layer %llx: %dx%d at %d,%d from %d,%d of %dx%d, gravity %d flipped %d\n", (unsigned long long)id, nw, nh, bx, by, sx0, sy0, zi->w, zi->h, grav, flipped);
+			if (sx0 >= 0 && sy0 >= 0 && nw > 0 && nh > 0 && sx0 + nw <= zi->w && sy0 + nh <= zi->h)
+				for (int j = 0; j < nh; j++) for (int i = 0; i < nw; i++) {
+					const uint8_t *q = zi->px + (size_t)(sy0 + j) * zi->stride + (size_t)(sx0 + i) * zi->bpp;	/* a surface's pixels are premultiplied */
+					if (zi->bpp == 8) { const uint16_t *f = (const uint16_t *)q; blend_pm(win, bx + i, by + j, half(f[0]) * op2, half(f[1]) * op2, half(f[2]) * op2, half(f[3]) * op2); }
+					else blend_pm(win, bx + i, by + j, q[2] / 255.0 * op2, q[1] / 255.0 * op2, q[0] / 255.0 * op2, q[3] / 255.0 * op2);
+				}
+		}
+	}
 	if (l->w > 0 && l->h > 0 && op2 > 0) {
 		int bx = (int)x, by = (int)(H - (y + l->h)), iw = (int)l->w, ih = (int)l->h;
 		if (l->has_sh && (l->unk[0] >> 8 & 0xff) && a > 0) {	/* the shadow: the layer's rectangle blurred (gaussian, sigma = radius / 2), black, drawn under the layer, before its fill */
@@ -1853,27 +1937,14 @@ void ca_paint_scene(int idx, uint8_t *bgra, int w_, int h_, int stride)
 	S = scenes[idx]; paint_scene(&cv);
 }
 
-/* the newest image of a queue is the IOSurface `surface`: its pixels (mapped through darwinator's /dev/iosurface, src/iosurface_dev.h there) become the queue's image */
-struct iosurf_open_ws { uint32_t id; int32_t fd; uint32_t width, height, bytes_per_row, pixel_format, bytes_per_element, pad; uint64_t alloc_size; };
-#define IOSURF_IOC_OPEN_WS 0xc0285301UL
+/* the newest image of a queue is the IOSurface `surface`: its pixels become the queue's image */
 int ca_queue_frame(int msg, int desc, uint32_t surface)
 {
 	int q;
 	for (q = 0; q < MAXQ; q++) if (Q[q].used && Q[q].msg == msg && Q[q].desc == desc) break;
 	if (q == MAXQ) return -1;
-	static int dfd = -1;
-	if (dfd < 0) dfd = open("/dev/iosurface", O_RDWR);
-	struct iosurf_open_ws io; memset(&io, 0, sizeof io); io.id = surface;
-	if (dfd < 0 || ioctl(dfd, IOSURF_IOC_OPEN_WS, &io) != 0) { if (getenv("CA_DEBUG")) fprintf(stderr, "ca_scene: IOSurface %u: %s\n", surface, strerror(errno)); return -1; }
-	size_t len = ((size_t)io.alloc_size + 4095) & ~(size_t)4095;
-	uint8_t *m = mmap(NULL, len, PROT_READ, MAP_SHARED, io.fd, 0);
-	close(io.fd);
-	if (m == MAP_FAILED) return -1;
-	int bpp = io.bytes_per_element ? (int)io.bytes_per_element : 4;
-	img_t im; im.w = (int)io.width; im.h = (int)io.height; im.bpp = bpp; im.stride = (int)io.bytes_per_row; im.px = malloc((size_t)im.stride * im.h);
-	if (im.px) memcpy(im.px, m, (size_t)im.stride * im.h);
-	munmap(m, len);
-	if (!im.px) return -1;
+	img_t im;
+	if (!surface_image(surface, &im)) return -1;
 	struct scene *was = S; uint32_t was_ctx = cur_ctx; S = Q[q].scene; cur_ctx = Q[q].ctx; setimg(Q[q].imgid, &im); S = was; cur_ctx = was_ctx;
 	for (int i = 0; i < nscenes; i++) if (scenes[i] == Q[q].scene) return i;
 	return -1;

@@ -49,3 +49,12 @@ Evidence from disassembly (`Render::Layer::encode`, `-[CALayer _copyRenderLayer:
 - The colour of an Image belongs to the Image: a record that refers to it by id keeps it.
 - Property groups of a record (bit of the group mask): 0x200 filters, 0x400 background filters, 0x800 compositingFilter, 0x8000 multiply colour and swizzle. A record with the bit replaces the values, also by nothing. A captured appearance change replaces `plusD` by `plusL` this way.
 - Test: `test_multiply`.
+
+## Contents that are an IOSurface (RenderBox: SwiftUI `Canvas`, gradients, `drawingGroup`)
+Measured 2026-12-14 with the same program on macOS 26.7.2 and on pearOS (its own layer tree is identical on both):
+- RenderBox's surface layer has position 0,0 and bounds **0 x 0** on the Mac too.  Its `contentsGravity` is `bottomLeft`, its `contentsRect` picks its piece of a shared (atlas) surface, and the contents are seen at their natural size.
+- In the commit the contents are a `Surface` object without a size, and the pixels are a **port of the surface** (`IOSurfaceCreateMachPort`), not a memory entry.  `carender-stub` (repository `d`) looks up the id and sends `IOSURFID` + id in the place of the memory; `ca_scene.c` maps the surface through `/dev/iosurface`.
+- `contentsRect` is the vector at index 5 of the extension block's objects; `contentsGravity` is bits 12..15 of the second flag word.
+- A surface is drawn into again without new contents (only a new `contentsRect`): the copy is taken again with every record of a layer that shows it.
+- Not handled: `contentsScale` (taken as 1); non-resize gravities on layers that have a size; a surface redrawn with no commit at all.
+
