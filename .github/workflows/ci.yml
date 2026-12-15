@@ -16,6 +16,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with: { repository: pearOS-bsd/SkyLight, path: SkyLight }
+      - name: the SkyLight branch of the same name, when there is one (a change across both repositories)
+        run: git -C SkyLight fetch -q --depth 1 origin "$GITHUB_REF_NAME" && git -C SkyLight checkout -q FETCH_HEAD || true
       - uses: actions/checkout@v4
         with: { repository: pearOS-bsd/Metal, path: Metal }
       - name: Build, test and render on FreeBSD x86_64
@@ -48,6 +50,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with: { repository: pearOS-bsd/SkyLight, path: SkyLight }
+      - name: the SkyLight branch of the same name, when there is one (a change across both repositories)
+        run: git -C SkyLight fetch -q --depth 1 origin "$GITHUB_REF_NAME" && git -C SkyLight checkout -q FETCH_HEAD || true
       - uses: actions/checkout@v4
         with: { repository: pearOS-bsd/Metal, path: Metal }
       - name: Build, test and render
