@@ -120,6 +120,19 @@ static void render_frame(ws_surface *dst, int with_cursor)
 	if (with_cursor) ws_draw_cursor(srv, dst);
 }
 
+/* The composed pixels of a part of the screen (without the windows that exclude themselves from capture), in a new shared memory object of w * h BGRA pixels: its descriptor, -1 on failure */
+int wsd_capture_shm(int x, int y, int w, int h, int with_cursor)
+{
+	render_frame(screen, with_cursor);
+	int fd = -1; ws_surface *out = ws_surface_shm_anon(w, h, &fd);
+	if (!out) return -1;
+	ws_fill(out, (ws_rect){ 0, 0, w, h }, 0, 0, 0, 0);
+	ws_copy(out, 0, 0, screen, (ws_rect){ x, y, w, h });
+	ws_capture_apply_exclusions(srv, out, x, y);
+	ws_surface_free(out);
+	return fd;
+}
+
 /* shared buffers registered by clients (the IOSurface counterpart) and the surface slots bound to them */
 #define MAXBUF 256
 #define MAXSURF 512
@@ -1553,16 +1566,12 @@ static int do_private(conn *c, const uint8_t *buf, size_t len)
 		if (a[4]) { ws_rect f; if (ws_window_frame(srv, (ws_wid)a[4], &f)) return reply_mig_error(c->fd, h, MIG_BAD_ID); x = (int)f.x; y = (int)f.y; w = (int)f.w; hh = (int)f.h; }
 		else if (w <= 0 || hh <= 0) { x = 0; y = 0; w = wsd_screen_w; hh = wsd_screen_h; }
 		if (w <= 0 || hh <= 0 || w > 16384 || hh > 16384) { r.retcode = CGS_ERROR_FAILURE; break; }
-		render_frame(screen, a[5] & 1);
-		int fd = -1; ws_surface *out = ws_surface_shm_anon(w, hh, &fd);
-		if (!out) { r.retcode = CGS_ERROR_FAILURE; break; }
-		ws_fill(out, (ws_rect){ 0, 0, w, hh }, 0, 0, 0, 0);
-		ws_copy(out, 0, 0, screen, (ws_rect){ x, y, w, hh });
-		ws_capture_apply_exclusions(srv, out, x, y);
+		int fd = wsd_capture_shm(x, y, w, hh, a[5] & 1);
+		if (fd < 0) { r.retcode = CGS_ERROR_FAILURE; break; }
 		r.a[0] = w; r.a[1] = hh;
 		struct iovec cv = { &r, sizeof r };
 		int rc = ws_ipc_send(c->fd, &cv, 1, &fd, 1);
-		ws_surface_free(out); close(fd);
+		close(fd);
 		return rc;
 	}
 	case WSX_GET_FPS: r.a[0] = (int32_t)(ws_fps_rate() * 100 + 0.5); r.a[1] = (int32_t)(ws_fps_compose_ms() * 100 + 0.5); r.a[2] = (int32_t)(ws_fps_total() & 0x7fffffff); break;
