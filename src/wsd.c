@@ -821,6 +821,8 @@ static int do_simple(conn *c, const uint8_t *buf, size_t len)
 		if (holds_rights(c, q->wid)) ws_set_window_alpha(srv, q->wid, bits2f(q->alpha_bits));
 		return reply_simple(c->fd, h, 0);
 	}
+	case SLS_MSG_GetWindowShmemReference:                        /* we have no shared window state: the error that the Mac's server gives for a window without it (harvest id 30082, variants 0 and 2: 1000).  The recorded success reply carried a port that stood for nothing: the client could not map it, asked again every time (NotificationCenter: 80 times a second) and each reply left a port behind in wsbridge */
+		return reply_simple(c->fd, h, 1000);
 	case SLS_MSG_GetWindowLevel: {
 		if (!simple_ok(h, len, sizeof(sls_wid_req))) return reply_simple(c->fd, h, MIG_BAD_ARGUMENTS);
 		int lv;
