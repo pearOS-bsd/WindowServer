@@ -469,6 +469,30 @@ static void tap_aux_key(void *ctx, int nx_key, int down, int repeat)
 	if (n) sls_tap_deliver(14, rec, n);
 }
 
+conn *wsd_conn_by_id(uint32_t id);
+/* hot keys (after the event taps, as on the Mac): the press goes to the connection that registered it as a system-defined event of subtype 6 (data1: its id) and to no window; the release and repeats of that key are swallowed */
+static int hot_key_filter(int key, int down)
+{
+	static uint8_t held[256];
+	uint32_t owner; uint64_t id;
+	if (key < 0 || key > 255) return 0;
+	if (!down) { int was = held[key]; held[key] = 0; return was; }
+	if (held[key]) return 1;
+	if (!sls_hotkey_match(key, ws_server_modifier_flags(srv), &owner, &id)) return 0;
+	conn *c = wsd_conn_by_id(owner);
+	if (!c || !c->mach || c->efd < 0) return 0;
+	held[key] = 1;
+	uint8_t rec[512], dg[640]; int cx = 0, cy = 0; struct timespec tsp;
+	static uint32_t evno = 0x7c000;
+	ws_cursor_pos(srv, &cx, &cy);
+	size_t n = ws_evrec_make_system(rec, sizeof rec, 6, ws_server_modifier_flags(srv), (float)cx, (float)cy, (int32_t)id, (int32_t)id);
+	clock_gettime(CLOCK_MONOTONIC, &tsp);
+	size_t dn = n ? evrec_to_datagram(rec, n, dg, sizeof dg, 0, ++evno, (float)cx, (float)cy, (uint64_t)tsp.tv_sec * 1000000000ull + (uint64_t)tsp.tv_nsec) : 0;
+	if (dn) wsd_datagram_push(c, 0, dg, (uint32_t)dn);
+	if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer: hot key: keycode %d to conn %u, id %llu\n", key, owner, (unsigned long long)id);
+	return 1;
+}
+
 static int tap_key_filter(void *ctx, int key, int down)
 {
 	(void)ctx;
@@ -478,7 +502,8 @@ static int tap_key_filter(void *ctx, int key, int down)
 		e.type = down ? WS_EV_KEY_DOWN : WS_EV_KEY_UP; e.key = key; e.flags = ws_server_modifier_flags(srv); e.x = cx; e.y = cy;
 		tap_deliver(&e);
 	}
-	return sls_tap_filter_key(key, down);
+	int taken = sls_tap_filter_key(key, down);
+	return taken ? taken : hot_key_filter(key, down);
 }
 
 static float bits2f(uint32_t v) { float f; memcpy(&f, &v, sizeof f); return f; }
