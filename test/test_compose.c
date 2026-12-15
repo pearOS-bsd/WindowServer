@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
@@ -474,6 +475,27 @@ static void glass_demo(const char *path)
 	ws_surface_free(out); ws_server_free(srv);
 }
 
+/* a window of another program that takes the keyboard by appearing gives it back to the window that had it, also to a panel above level 0 (Quick Look's panel and the windows of its view service) */
+static void test_key_given_back(void)
+{
+	ws_server *srv = ws_server_new(600, 400);
+	int fd1 = -1, fd2 = -1;
+	ws_wid panel = ws_create_window_fd(srv, (ws_rect){ 100, 100, 300, 200 }, 1, &fd1), other = ws_create_window_fd(srv, (ws_rect){ 0, 0, 300, 300 }, 2, &fd2);
+	ws_set_window_level(srv, panel, 3);
+	ws_order_window(srv, panel, WS_ABOVE, 0);
+	CHECK(ws_set_key_window(srv, panel) == 0 && ws_key_window(srv) == panel);
+	ws_order_window(srv, other, WS_ABOVE, 0);
+	CHECK(ws_key_window(srv) == other);
+	ws_order_window(srv, other, WS_OUT, 0);
+	CHECK(ws_key_window(srv) == panel);
+	ws_order_window(srv, other, WS_ABOVE, 0);
+	ws_release_window(srv, other);                                                       /* released while it has the keyboard */
+	CHECK(ws_key_window(srv) == panel);
+	if (fd1 >= 0) close(fd1);
+	if (fd2 >= 0) close(fd2);
+	ws_server_free(srv);
+}
+
 int main(void)
 {
 	if (getenv("GLASS_DEMO")) { glass_demo(getenv("GLASS_DEMO")); return 0; }
@@ -594,7 +616,7 @@ int main(void)
 	CHECK(ws_write_ppm(scr, "out.ppm") == 0);
 	ws_surface_free(scr);
 	ws_server_free(srv);
-	test_walk(); test_shadow_props(); test_glass(); test_menu_material();
+	test_walk(); test_shadow_props(); test_glass(); test_menu_material(); test_key_given_back();
 	test_transform(); test_transform_glass();
 	test_invert();
 	test_brightness();
