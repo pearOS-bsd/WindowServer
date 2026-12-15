@@ -81,7 +81,7 @@ struct ws_server {
 	int cx, cy, buttons, cursor_visible;
 	uint32_t active_space; int space_seen; long space_since; int reveal_top, reveal_bottom;       /* the space on the screen (0: the desktop); in a full-screen space the menu bar and the Dock come back while the pointer rests at the top / bottom edge */
 	ws_wid wdrag; int wdx, wdy; void (*moved_cb)(ws_wid), (*drag_end_cb)(ws_wid);		/* a window the window server drags with the pointer (SLSPackagesDragWindowRelativeToMouse): its id, where in it the pointer holds it, who is told when it moved */
-	ws_wid grab, key_win; uint32_t active_owner; uint32_t key_pending[8]; int nkey_pending;	/* key_pending: the connections of an application that was activated with no window on the screen yet: its next window ordered in takes the keyboard */       /* the application that had key focus last: its menu bar is the one on the screen */
+	ws_wid grab, key_win, key_lent; uint32_t active_owner; uint32_t key_pending[8]; int nkey_pending;	/* key_pending: the connections of an application that was activated with no window on the screen yet: its next window ordered in takes the keyboard */       /* the application that had key focus last: its menu bar is the one on the screen */
 	ws_event_sink sink; void *sink_ctx;
 	uint64_t gen;
 	ws_surface *cursor_img; int cursor_hx, cursor_hy; uint32_t cursor_serial; int cursor_shape; ws_wid cursor_win;       /* cursor_win: the window under the pointer when a non-arrow shape was set */
@@ -250,7 +250,7 @@ int ws_release_window(ws_server *s, ws_wid id)
 	sls_render_window_released(id);		/* may release windows of its own: w is looked up again */
 	if (!(w = get(s, id))) return -1;
 	if (s->grab == id) s->grab = 0;
-	if (s->key_win == id) s->key_win = 0;
+	if (s->key_win == id) { window *l = s->key_lent != id ? get(s, s->key_lent) : NULL; s->key_win = l && l->on_screen ? l->id : 0; s->key_lent = 0; }	/* (see order_group: a borrowed keyboard goes back) */
 	for (size_t i = 0; i < s->n; i++) { if (s->win[i].parent == id) s->win[i].parent = 0; if (s->win[i].mvparent == id) s->win[i].mvparent = 0; if (s->win[i].ogparent == id) s->win[i].ogparent = 0; if (s->win[i].afollow == id) s->win[i].afollow = 0; }       /* children of a destroyed window lose their parent / groups */
 	ws_surface_free(w->backing); ws_surface_free(w->under); ws_surface_free(w->shadow); ws_surface_free(w->front); ws_surface_free(w->scrim_px); free(w->shape); free(w->gclip); free(w->evshape); free(w->cap_excl); free(w->mesh);
 	bump(s);
@@ -539,15 +539,18 @@ static int order_group(ws_server *s, ws_wid id, int mode, ws_wid rel, int depth)
 	if (mode == WS_OUT) {
 		w->on_screen = 0; bump(s);
 		if (depth == 0 && s->key_win == id) {                              /* the key window went away: the frontmost ordinary window takes the keyboard (as on a Mac), else nobody */
-			window *best = NULL;
-			for (size_t i = 0; i < s->n; i++) { window *c = &s->win[i]; if (c->on_screen && space_shown(s, c) && c->id != id && takes_key(c) && (!best || c->order > best->order)) best = c; }
+			window *best = NULL, *l = s->key_lent != id ? get(s, s->key_lent) : NULL;
+			/* a window that took the keyboard by appearing gives it back to the window that had it, whatever its level: Quick Look's panel (level 3) lost it for good when a window of the
+			 * view service came and went, and every key after it was dropped */
+			if (l && l->on_screen && space_shown(s, l)) best = l;
+			else for (size_t i = 0; i < s->n; i++) { window *c = &s->win[i]; if (c->on_screen && space_shown(s, c) && c->id != id && takes_key(c) && (!best || c->order > best->order)) best = c; }
 			set_key_window(s, best ? best->id : 0);
 		}
 	} else {
 		int was_on = w->on_screen;
 		place(s, w, mode == WS_BELOW ? WS_BELOW : WS_ABOVE, rel ? get(s, rel) : NULL);
 		if (depth == 0 && !was_on && mode != WS_BELOW && w->owner && pending_key_owner(s, w->owner) && w->level >= 0 && w->level < 24) { s->nkey_pending = 0; set_key_window(s, id); }	/* the activated application's first window ordered in (Spotlight's panel, level 8; no size test: a window of AppKit is 1 x 1 until its root layer gives the size) */
-		else if (depth == 0 && !was_on && mode != WS_BELOW && takes_key(w) && !(w->owner != 0 && s->key_win != id && get(s, s->key_win) && get(s, s->key_win)->on_screen && key_owner(s, s->key_win) == w->owner)) set_key_window(s, id);      /* (a second window of a program that has the keyboard does not take it: AppKit asks for the key window itself; SwiftUI's text field opens a helper window) */      /* a window that appears becomes the key window, the one the keys go to */
+		else if (depth == 0 && !was_on && mode != WS_BELOW && takes_key(w) && !(w->owner != 0 && s->key_win != id && get(s, s->key_win) && get(s, s->key_win)->on_screen && key_owner(s, s->key_win) == w->owner)) { ws_wid from = s->key_win; set_key_window(s, id); s->key_lent = from; }      /* (a second window of a program that has the keyboard does not take it: AppKit asks for the key window itself; SwiftUI's text field opens a helper window) */      /* a window that appears becomes the key window, the one the keys go to */
 	}
 	if (depth < 8)                                                      /* the windows grouped with this one for ordering follow it: out with it, else above / below it */
 		for (size_t i = 0; i < s->n; i++) {
@@ -892,6 +895,7 @@ static uint32_t g_key_requester;
 static void set_key_window(ws_server *s, ws_wid id)
 {
 	if (s->key_win == id) return;
+	s->key_lent = 0;
 	if (getenv("WSD_DEBUG")) fprintf(stderr, "WindowServer: key window %u -> %u\n", (unsigned)s->key_win, (unsigned)id);
 	window *o = get(s, s->key_win), *n = get(s, id);
 	/* a key change that the owner asked for is not echoed to it (g_key_requester): it knows its windows, and the echoes arriving late made an application with two or three windows pass the key around forever (every echo made a window key, which asked again) */
