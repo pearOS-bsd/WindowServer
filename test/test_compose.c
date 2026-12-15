@@ -496,6 +496,28 @@ static void test_key_given_back(void)
 	ws_server_free(srv);
 }
 
+/* a floating panel (level 3) of the program that has the keyboard takes it when it appears, also when a window of the view service came first and took it; a panel of another program does not */
+static void test_key_panel(void)
+{
+	ws_server *srv = ws_server_new(600, 400);
+	int fd[4] = { -1, -1, -1, -1 };
+	ws_wid app = ws_create_window_fd(srv, (ws_rect){ 0, 0, 400, 300 }, 1, &fd[0]), helper = ws_create_window_fd(srv, (ws_rect){ 50, 50, 300, 200 }, 2, &fd[1]);
+	ws_wid panel = ws_create_window_fd(srv, (ws_rect){ 100, 100, 300, 200 }, 1, &fd[2]), alien = ws_create_window_fd(srv, (ws_rect){ 120, 120, 200, 150 }, 3, &fd[3]);
+	ws_set_window_level(srv, panel, 3); ws_set_window_level(srv, alien, 3);
+	ws_order_window(srv, app, WS_ABOVE, 0);
+	CHECK(ws_set_key_window(srv, app) == 0 && ws_key_window(srv) == app);
+	ws_order_window(srv, helper, WS_ABOVE, 0);
+	CHECK(ws_key_window(srv) == helper);
+	ws_order_window(srv, panel, WS_ABOVE, 0);
+	CHECK(ws_key_window(srv) == panel);
+	ws_order_window(srv, helper, WS_OUT, 0);
+	CHECK(ws_key_window(srv) == panel);
+	ws_order_window(srv, alien, WS_ABOVE, 0);
+	CHECK(ws_key_window(srv) == panel);
+	for (int i = 0; i < 4; i++) if (fd[i] >= 0) close(fd[i]);
+	ws_server_free(srv);
+}
+
 int main(void)
 {
 	if (getenv("GLASS_DEMO")) { glass_demo(getenv("GLASS_DEMO")); return 0; }
@@ -616,7 +638,7 @@ int main(void)
 	CHECK(ws_write_ppm(scr, "out.ppm") == 0);
 	ws_surface_free(scr);
 	ws_server_free(srv);
-	test_walk(); test_shadow_props(); test_glass(); test_menu_material(); test_key_given_back();
+	test_walk(); test_shadow_props(); test_glass(); test_menu_material(); test_key_given_back(); test_key_panel();
 	test_transform(); test_transform_glass();
 	test_invert();
 	test_brightness();

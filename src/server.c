@@ -551,6 +551,9 @@ static int order_group(ws_server *s, ws_wid id, int mode, ws_wid rel, int depth)
 		place(s, w, mode == WS_BELOW ? WS_BELOW : WS_ABOVE, rel ? get(s, rel) : NULL);
 		if (depth == 0 && !was_on && mode != WS_BELOW && w->owner && pending_key_owner(s, w->owner) && w->level >= 0 && w->level < 24) { s->nkey_pending = 0; set_key_window(s, id); }	/* the activated application's first window ordered in (Spotlight's panel, level 8; no size test: a window of AppKit is 1 x 1 until its root layer gives the size) */
 		else if (depth == 0 && !was_on && mode != WS_BELOW && takes_key(w) && !(w->owner != 0 && s->key_win != id && get(s, s->key_win) && get(s, s->key_win)->on_screen && key_owner(s, s->key_win) == w->owner)) { ws_wid from = s->key_win; set_key_window(s, id); s->key_lent = from; }      /* (a second window of a program that has the keyboard does not take it: AppKit asks for the key window itself; SwiftUI's text field opens a helper window) */      /* a window that appears becomes the key window, the one the keys go to */
+		/* a floating panel (level 3: Quick Look's, an inspector) of the program that has the keyboard, or lent it to a helper window that came with the panel, becomes the key window when it appears: on the Mac its
+		 * makeKeyAndOrderFront: is the key change, and Esc, the arrows and Space reach the panel.  Here AppKit sends no key request for it (QUICKLOOK.md: every key after the picture was dropped). */
+		else if (depth == 0 && !was_on && mode != WS_BELOW && w->level == 3 && w->owner != 0 && (key_owner(s, s->key_win) == w->owner || (s->key_lent && key_owner(s, s->key_lent) == w->owner))) { set_key_window(s, id); }
 	}
 	if (depth < 8)                                                      /* the windows grouped with this one for ordering follow it: out with it, else above / below it */
 		for (size_t i = 0; i < s->n; i++) {
