@@ -416,6 +416,9 @@ int main(void)
 		g.wid = 99999;
 		sls_simple_reply er;
 		CHECK(xchg(a, &g, sizeof g, &er, sizeof er, NULL, NULL) == (int)sizeof er && er.retcode == CGS_ERROR_FAILURE && er.h.msgh_size == 0x24);   /* unknown window: 1000, short reply */
+		/* GetWindowShmemReference: no shared window state here, so the error, never a port that stands for nothing (a client polls with it) */
+		g.h.msgh_id = SLS_MSG_GetWindowShmemReference; g.wid = w1;
+		CHECK(xchg(a, &g, sizeof g, &er, sizeof er, NULL, NULL) == (int)sizeof er && er.retcode == CGS_ERROR_FAILURE && er.h.msgh_size == 0x24 && !(er.h.msgh_bits & 0x80000000u));
 		g.h.msgh_id = SLS_MSG_GetWindowAlpha; g.wid = w1;
 		CHECK(xchg(a, &g, sizeof g, &vr, sizeof vr, NULL, NULL) == (int)sizeof vr && vr.retcode == 0);
 		{ float f; memcpy(&f, &vr.value, 4); CHECK(f == 0.25f); }       /* the 44 byte fade step set it after the 40 byte request */
