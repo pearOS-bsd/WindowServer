@@ -20,6 +20,7 @@
 #include "ws_evrec.h"
 #include "ws_input.h"
 #include "ws_buffer.h"
+#include "ws_indicator.h"
 #ifdef WS_GL
 #include "ws_gl.h"
 #endif
@@ -117,6 +118,11 @@ static void render_frame(ws_surface *dst, int with_cursor)
 	}
 #endif
 	if (!done) ws_compose_scene(srv, dst);
+	if (ws_ind_mask()) {                                       /* the privacy indicator: above every window, every frame */
+		int sc = dst->w >= 2560 ? 2 : 1;
+		ws_ind_draw(dst, sc);
+		ws_server_overdraw(srv, (ws_rect){ dst->w - 24 * sc - 7 * sc, 11 * sc - 7 * sc, 14 * sc, 14 * sc });
+	}
 	if (with_cursor) ws_draw_cursor(srv, dst);
 }
 
@@ -159,6 +165,7 @@ void wsd_rights_cleanup(uint32_t cid);
 static void owner_cleanup(uint32_t owner)
 {
 	wsd_rights_cleanup(owner);
+	{ unsigned g0 = ws_ind_generation(); ws_ind_owner_cleanup(owner); if (ws_ind_generation() != g0) ws_server_invalidate(srv); }      /* the indicator lasts as long as its connection */
 	sls_ext_owner_cleanup(owner);
 	cursors_owner_cleanup(owner);
 	for (int i = 0; i < MAXSURF; i++) if (surfs[i].used && surfs[i].owner == owner) surfs[i].used = 0;
@@ -1168,6 +1175,17 @@ static int do_simple(conn *c, const uint8_t *buf, size_t len)
 		for (uint32_t i = 0; i < n; i++) { surf *sf = surf_find(wid, rd32(buf, 0x28 + 4 * i)); if (sf) sf->alpha = a; else bad = 1; }
 		return reply_simple(c->fd, h, bad ? 0x3e9 : 0);
 	}
+	case WS_MSG_PrivacyIndicator: {                                                /* the privacy indicator on or off (ws_indicator.h); the peer is the process on the socket, not what it says about itself */
+		int pid = 0;
+#ifdef __FreeBSD__
+		struct xucred cr; socklen_t cl = sizeof cr;
+		if (getsockopt(c->fd, 0, LOCAL_PEERCRED, &cr, &cl) == 0) pid = cr.cr_pid;
+#endif
+		unsigned g0 = ws_ind_generation();
+		int rc = ws_ind_request(c->id, pid, buf, len, h->msgh_size);
+		if (ws_ind_generation() != g0) ws_server_invalidate(srv);
+		return reply_simple(c->fd, h, rc);
+	}
 	default: return sls_ext_dispatch(c, buf, len);
 	}
 }
@@ -1681,7 +1699,7 @@ static int dispatch2(conn *c, uint8_t *buf, size_t len, int *fds, int nfds)
 	if (h->msgh_id == SLS_MSG_PostEventRecordTo) { dirty = 1; return do_post_event_record_to(c, buf, len); }
 	if (h->msgh_id == SLS_MSG_PostFilteredEventTapData || h->msgh_id == SLS_MSG_PostFilteredEventTapDataSync) { dirty = 1; return do_post_tap_data(c, buf, len, 0); }
 	if (h->msgh_id == SLS_MSG_PostFilteredEventTapDataOOL) { dirty = 1; return do_post_tap_data(c, buf, len, 1); }
-	if ((h->msgh_id >= 29000 && h->msgh_id < 29042) || (h->msgh_id >= SLS_MSGID_BASE && h->msgh_id < SLS_MSGID_END) ||
+	if (h->msgh_id == WS_MSG_PrivacyIndicator || (h->msgh_id >= 29000 && h->msgh_id < 29042) || (h->msgh_id >= SLS_MSGID_BASE && h->msgh_id < SLS_MSGID_END) ||
 	    (h->msgh_id >= 32000 && h->msgh_id < 32074) || (h->msgh_id >= 33000 && h->msgh_id < 33029) || (h->msgh_id >= 34000 && h->msgh_id < 34010)) {
 		int rc = do_simple(c, buf, len);
 		if (rc != -2) { dirty = 1; return rc; }
