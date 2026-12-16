@@ -380,6 +380,24 @@ int main(void)
 		if (s) { s->px[0] = 7; ws_surface_free(s); }           /* the mapping is writable and sized w*h*4 */
 		close(fd);
 	}
+	/* HWCaptureWindowListToIOSurface (30259): one window id with a null rectangle gives the picture of the window's frame: reply 30359, 0x34 bytes, complex, one descriptor and the shared pixels (300 x 150 x 4) with the width in the descriptor's unused word */
+	{
+		uint8_t q[0x70]; memset(q, 0, sizeof q);   /* 0x6c + 4 * n, n = 1 */
+		mach_msg_header_t qh; hdr(&qh, sizeof q, 30259, 0); memcpy(q, &qh, sizeof qh); memcpy(q + 0x18, &WS_NDR, 8);
+		double inf = 1.0 / 0.0, nul[4] = { inf, inf, 0, 0 };
+		memcpy(q + 0x20, nul, sizeof nul); memcpy(q + 0x40, nul, sizeof nul); wr32(q, 0x60, 1); wr32(q, 0x64, w1);
+		uint8_t rp[0x60]; int cf[WS_IPC_MAX_FDS], cn = 0;
+		int n = xchg(a, q, sizeof q, rp, sizeof rp, cf, &cn);
+		mach_msg_header_t *rh = (mach_msg_header_t *)rp;
+		CHECK(n == 0x34 && rh->msgh_id == 30359 && rh->msgh_size == 0x34 && (rh->msgh_bits & MACH_MSGH_BITS_COMPLEX));
+		CHECK(cn == 1 && cf[0] >= 0);
+		uint32_t wd; memcpy(&wd, rp + 0x20, 4);
+		CHECK(wd == 300);
+		if (cn == 1 && cf[0] >= 0) { off_t sz = lseek(cf[0], 0, SEEK_END); CHECK(sz == 300 * 150 * 4); close(cf[0]); }
+		/* a count of zero or of more than 0x400 ids: MIG_BAD_ARGUMENTS (-304) as a simple reply */
+		wr32(q, 0x60, 0);
+		CHECK(rc_of(a, q, sizeof q, 30359) == MIG_BAD_ARGUMENTS);
+	}
 	/* window types: 0 and 1 rejected, 3 and 5 accepted (mask 0x2c); the live system rejected 0 and 1 and accepted 2 */
 	int fd2 = -1;
 	CHECK(create(a, (ws_rect){ 0, 0, 10, 10 }, 0, &fd2, &rc) == 0 && rc == CGS_ERROR_ILLEGAL_ARGUMENT);
