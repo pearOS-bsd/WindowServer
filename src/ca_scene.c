@@ -623,7 +623,11 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 	case 0x39:		/* Surface in the type table of macOS 26 (Decoder::decode_object): a CAMetalLayer drawable registered with its image queue (CAImageQueueCommit, set_object of the buffer: mode 0, source 1 = an IOSurface port) */
 	case 0x53: {		/* CA::Render::Surface::encode (decompiled): the pixels of a CABackingStore, an IOSurface or a shared memory; see docs: SwiftUI/docs/EVIDENCE.md, 54th pass */
 		uint8_t mode = u8(r); uint32_t w0 = u32(r); int shm = 0;
-		if (mode == 1) { skip_obj(r, depth + 1, NULL); if ((w0 >> 21) & 1) u8(r); }
+		if (mode == 1) {		/* a Surface that wraps another one (WebKit's layer.contents = IOSurface on macOS 26: the page's tiles): the pixels are the inner one's memory or IOSurface port, the next descriptor of the commit */
+			contents_t in; memset(&in, 0, sizeof in);
+			skip_obj(r, depth + 1, &in); shm = in.shm;
+			if ((w0 >> 21) & 1) u8(r);
+		}
 		else {
 			uint8_t src; u32(r); src = u8(r);
 			if (src == 2) { u64(r); for (int i = 0; i < 4; i++) u32(r); }
