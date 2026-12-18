@@ -301,7 +301,8 @@ typedef struct { int kind; uint64_t id; int attached; const uint8_t *inl; size_t
 static int cur_ool_msg;			/* the file number of the message being read, or -1 */
 static int ool_desc[256], n_ool;		/* descriptor indexes of its out-of-line data */
 static int ool_taken;
-static int port_desc[256], n_port, port_taken;	/* the descriptors that are ports (the memory entries of shared pixels), in order */
+#define MAXPORTD 8192		/* darwinator's bound of the port descriptors of one message: a commit has one memory entry for each image of its layer tree (Font Book's grid: hundreds) */
+static int port_desc[MAXPORTD], n_port, port_taken;	/* the descriptors that are ports (the memory entries of shared pixels), in order */
 
 static void skip_obj(rd *r, int depth, contents_t *ct);
 /* The Subtextures that were defined (id of the Subtexture -> the id of its texture and the piece): a later layer refers to the Subtexture by its id alone.  Small, kept for the life of the server. */
@@ -983,7 +984,7 @@ static void message(const uint8_t *m, size_t n, int *nmsg)
 	if (bits & 0x80000000u) {
 		uint32_t nd; memcpy(&nd, m + 0x18, 4);
 		for (uint32_t i = 0; i < nd && st + 12 <= n; i++) {
-			if (st + 12 <= n && m[st + 11] == 1) { if (n_ool < 256) ool_desc[n_ool++] = (int)i; st += 16; } else { if (m[st + 11] == 0 && n_port < 256) port_desc[n_port++] = (int)i; st += 12; }
+			if (st + 12 <= n && m[st + 11] == 1) { if (n_ool < 256) ool_desc[n_ool++] = (int)i; st += 16; } else { if (m[st + 11] == 0 && n_port < MAXPORTD) port_desc[n_port++] = (int)i; st += 12; }
 		}
 		cur_ool_msg = (*nmsg)++;
 	}
