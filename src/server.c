@@ -1029,7 +1029,15 @@ int ws_activate_owners(ws_server *s, const uint32_t *owners, int nown)
 	if (nown <= 0) return -1;
 	for (size_t i = 0; i < s->n; i++) { window *c = &s->win[i]; int mine = 0; for (int k = 0; k < nown; k++) if (c->owner && c->owner == owners[k]) mine = 1; if (mine && c->on_screen && space_shown(s, c) && c->level >= 0 && c->level < 24 && c->frame.w >= 100 && c->frame.h >= 30 && EFFA(c) > 0 && (!best || c->level > best->level || (c->level == best->level && c->order > best->order))) best = c; }
 	if (!best) for (size_t i = 0; i < s->n; i++) { window *c = &s->win[i]; int mine = 0; for (int k = 0; k < nown; k++) if (c->owner && c->owner == owners[k]) mine = 1; if (mine && c->on_screen && space_shown(s, c) && c->level >= 0 && c->level < 24 && EFFA(c) > 0 && (!best || c->level > best->level || (c->level == best->level && c->order > best->order))) best = c; }	/* a window of AppKit is 1 x 1 until its root layer gives the size: ordered in before the activation, it is still the one */
-	if (best) { s->nkey_pending = 0; set_key_window(s, best->id); return 0; }
+	if (best) {
+		/* the application's ordinary windows (level 0) come in front of those of the other applications, in the order they had: on the Mac activating an application brings all its windows forward (a second Dock
+		 * click on a running application left its window behind another one's although the menu bar already named it, ISO 44) */
+		ws_wid ids[64]; int nid = 0;
+		for (size_t i = 0; i < s->n && nid < 64; i++) { window *c = &s->win[i]; int mine = 0; for (int k = 0; k < nown; k++) if (c->owner && c->owner == owners[k]) mine = 1; if (mine && c->on_screen && space_shown(s, c) && c->level == 0 && takes_key(c)) ids[nid++] = c->id; }
+		for (int a = 1; a < nid; a++) for (int b = a; b > 0 && get(s, ids[b])->order < get(s, ids[b - 1])->order; b--) { ws_wid t = ids[b]; ids[b] = ids[b - 1]; ids[b - 1] = t; }
+		for (int a = 0; a < nid; a++) order_group(s, ids[a], WS_ABOVE, 0, 0);
+		s->nkey_pending = 0; set_key_window(s, best->id); return 0;
+	}
 	s->nkey_pending = nown > 8 ? 8 : nown; for (int k = 0; k < s->nkey_pending; k++) s->key_pending[k] = owners[k]; return 1;
 }
 int ws_set_key_window(ws_server *s, ws_wid id) { window *w = get(s, id); if (!w || !w->on_screen) return -1; set_key_window(s, id); return 0; }
