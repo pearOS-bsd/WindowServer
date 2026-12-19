@@ -54,6 +54,16 @@ void wsd_vt_acquire_ack(void) { if (vtfd >= 0) {
 #endif
 } }
 
+int wsd_vt_activate(int n)
+{
+#ifdef __FreeBSD__
+	if (vtfd < 0 || n < 1 || n > 16) return -1;
+	return ioctl(vtfd, VT_ACTIVATE, n);                   /* the kernel then sends SIGUSR1 (release); the loop acknowledges it */
+#else
+	(void)n; return -1;
+#endif
+}
+
 void wsd_vt_restore(void)
 {
 #ifdef __FreeBSD__
