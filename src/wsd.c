@@ -1049,7 +1049,12 @@ static int do_simple(conn *c, const uint8_t *buf, size_t len)
 		if (!holder) return reply_simple(c->fd, h, -600);                       /* procNotFound */
 		sls_keyproc_reply r; memset(&r, 0, sizeof r);
 		fill_reply_header(&r.h, h, sizeof r, 0);
-		r.ndr = WS_NDR; r.psn_lo = holder; r.is_default = dflt;                   /* no PSNs here: the connection id stands in for the low word */
+		/* the PSN of the process that holds key focus: the one its main connection registered (CreateApplication), the same that GetCurrentProcess / GetFrontProcess give it.  HIToolbox's
+		 * TSMAppActivationHandler and CurrentProcessHasKeyFocus compare it with the current process (SLPSEqualProcess): with the connection id as the low word they never matched, so
+		 * the text services (TSM) of a process were never made active and an input method never got a key.  A holder with no registered process keeps the old stand-in. */
+		conn *kc = conn_by_id(holder), *kp = kc ? wsd_conn_by_client_pid(wsd_conn_pid(kc)) : NULL;
+		r.ndr = WS_NDR; r.is_default = dflt;
+		if (kp && kp->registered) { r.psn_hi = kp->psn_hi; r.psn_lo = kp->psn_lo; } else r.psn_lo = holder;
 		struct iovec v = { &r, sizeof r };
 		return ws_ipc_send(c->fd, &v, 1, NULL, 0);
 	}

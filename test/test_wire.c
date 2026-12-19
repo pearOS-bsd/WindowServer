@@ -179,7 +179,7 @@ int main(void)
 			CHECK(xchg(cfd, &ho, sizeof ho, &pr2, sizeof pr2, NULL, NULL) == (int)sizeof(sls_simple_reply) && ((sls_simple_reply *)&pr2)->retcode == -600);   /* nobody has focus */
 			hdr(&kq.h, sizeof kq, SLS_MSG_StealKeyFocusReturningID, 0); kq.ndr = WS_NDR; kq.wid = 0;
 			CHECK(xchg(cfd, &kq, sizeof kq, &kr, sizeof kr, NULL, NULL) == (int)sizeof kr && kr.retcode == 0 && kr.h.msgh_size == 0x28 && kr.value == 0x65);
-			CHECK(xchg(cfd, &ho, sizeof ho, &pr2, sizeof pr2, NULL, NULL) == (int)sizeof pr2 && pr2.retcode == 0 && pr2.h.msgh_size == 0x30 && pr2.psn_lo == me && pr2.is_default == 0);
+			CHECK(xchg(cfd, &ho, sizeof ho, &pr2, sizeof pr2, NULL, NULL) == (int)sizeof pr2 && pr2.retcode == 0 && pr2.h.msgh_size == 0x30 && pr2.psn_lo == 0x77 && pr2.psn_hi == 0 && pr2.is_default == 0);
 			hdr(&ho, sizeof ho, SLS_MSG_GetTypingFocusProcess, 0);
 			CHECK(xchg(cfd, &ho, sizeof ho, &kr, sizeof kr, NULL, NULL) == (int)sizeof kr && kr.retcode == 0 && kr.h.msgh_size == 0x28);
 			hdr(&kq.h, sizeof kq, SLS_MSG_StealKeyFocusReturningID, 0);
