@@ -409,6 +409,22 @@ void wsd_tell_window_drag_end(uint32_t wid)
 	if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer: drag of window %u ended: AppKit-defined event (subtype 0x15) to conn %u\n", wid, c->id);
 }
 
+/* an application got or lost the keyboard: an AppKit-defined event of subtype 1 (NSEventSubtypeApplicationActivated) / 2 (deactivated), for no window, as the Mac's window server sends it (CGEventCreateData of the event
+ * seen with lldb at CreateAndPostEventWithCGEvent of HIToolbox: type 13, window 0, flags 0x40, subtype 1, 15 zero data words).  HIToolbox makes the Carbon event kEventAppActivated of it (TSMSimulateAppActivated ->
+ * TSMAppActivationHandler -> TSMHandleAppActivatedEvent), which turns the text services of the process on (IsTSMContextActive, ProcessHasKeyFocus) */
+void wsd_tell_app_active(uint32_t owner, int active)
+{
+	conn *c = wsd_conn_by_id(owner);
+	uint8_t rec[256], dg[384];
+	static uint32_t evno3 = 0x7c000;
+	if (!c || !c->mach || c->efd < 0) return;
+	size_t n = ws_evrec_make_appkit_flags(rec, sizeof rec, active ? 1 : 2, 0, 0x40, 0, 0, active ? 0x0e : 0, 0);	/* data1 0x0e as in the Mac's activation event */
+	struct timespec tsp; clock_gettime(CLOCK_MONOTONIC, &tsp);
+	size_t dn = n ? evrec_to_datagram(rec, n, dg, sizeof dg, 0, ++evno3, 0, 0, (uint64_t)tsp.tv_sec * 1000000000ull + (uint64_t)tsp.tv_nsec) : 0;
+	if (dn) wsd_datagram_push(c, 0, dg, (uint32_t)dn);
+	if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer: application %s: AppKit-defined event (subtype %d) to conn %u\n", active ? "activated" : "deactivated", active ? 1 : 2, c->id);
+}
+
 void wsd_tell_window_moved(uint32_t wid)
 {
 	conn *c = wsd_conn_by_id(ws_window_owner(srv, wid));
@@ -1853,6 +1869,7 @@ int main(int argc, char **argv)
 	ca_set_chameleon_source(chameleon_source);
 	ws_server_set_window_moved_cb(srv, wsd_tell_window_moved);
 	ws_server_set_window_drag_end_cb(srv, wsd_tell_window_drag_end);
+	ws_server_set_app_active_cb(srv, wsd_tell_app_active);
 	screen = ws_surface_new(w, h);
 	if (!srv || !screen) { fprintf(stderr, "WindowServer: out of memory\n"); return 1; }
 	if (!strcmp(renderer, "gl")) {

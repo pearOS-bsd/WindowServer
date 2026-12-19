@@ -80,7 +80,7 @@ struct ws_server {
 	ws_compositor *comp;
 	int cx, cy, buttons, cursor_visible;
 	uint32_t active_space; int space_seen; long space_since; int reveal_top, reveal_bottom;       /* the space on the screen (0: the desktop); in a full-screen space the menu bar and the Dock come back while the pointer rests at the top / bottom edge */
-	ws_wid wdrag; int wdx, wdy; void (*moved_cb)(ws_wid), (*drag_end_cb)(ws_wid);		/* a window the window server drags with the pointer (SLSPackagesDragWindowRelativeToMouse): its id, where in it the pointer holds it, who is told when it moved */
+	ws_wid wdrag; int wdx, wdy; void (*moved_cb)(ws_wid), (*drag_end_cb)(ws_wid); void (*app_active_cb)(uint32_t owner, int active);		/* a window the window server drags with the pointer (SLSPackagesDragWindowRelativeToMouse): its id, where in it the pointer holds it, who is told when it moved */
 	ws_wid grab, key_win, key_lent, key_prev; uint32_t active_owner; uint32_t key_pending[8]; int nkey_pending;	/* key_pending: the connections of an application that was activated with no window on the screen yet: its next window ordered in takes the keyboard */       /* the application that had key focus last: its menu bar is the one on the screen */
 	ws_event_sink sink; void *sink_ctx;
 	uint64_t gen;
@@ -910,8 +910,13 @@ static void set_key_window(ws_server *s, ws_wid id)
 	/* a key change that the owner asked for is not echoed to it (g_key_requester): it knows its windows, and the echoes arriving late made an application with two or three windows pass the key around forever (every echo made a window key, which asked again) */
 	if (o && !(g_key_requester && o->owner == g_key_requester)) post(o, WS_EV_FOCUS_OUT, 0, 0, 0, 0);
 	if (s->key_win) s->key_prev = s->key_win;                          /* the window that had the keyboard before: it gets it back when this one goes away (order_group) */
+	uint32_t old_owner = o ? key_owner(s, o->id) : 0;
 	s->key_win = id; refresh_menubars(s);
 	if (n && !(g_key_requester && n->owner == g_key_requester)) post(n, WS_EV_FOCUS_IN, 0, 0, 0, 0);
+	/* the application that has the keyboard changed: the one that lost it is told it was deactivated, the one that got it that it was activated (an AppKit-defined event, subtype 2 / 1: HIToolbox turns it into
+	 * the Carbon event kEventAppActivated, which makes the text services (TSM) of the process active: without it the input method of the selected input source is never started) */
+	uint32_t new_owner = n ? key_owner(s, n->id) : 0;
+	if (s->app_active_cb && old_owner != new_owner) { if (old_owner) s->app_active_cb(old_owner, 0); if (new_owner) s->app_active_cb(new_owner, 1); }
 }
 
 static void track_update(ws_server *s, int x, int y);
@@ -929,6 +934,7 @@ void ws_server_decouple(ws_server *s, uint32_t owner, int on)
 }
 
 void ws_server_set_window_moved_cb(ws_server *s, void (*cb)(ws_wid)) { s->moved_cb = cb; }
+void ws_server_set_app_active_cb(ws_server *s, void (*cb)(uint32_t, int)) { s->app_active_cb = cb; }
 void ws_server_set_window_drag_end_cb(ws_server *s, void (*cb)(ws_wid)) { s->drag_end_cb = cb; }
 /* SLSPackagesDragWindowRelativeToMouse: from now on the window follows the pointer while the left button is down; (gx, gy): where in the window the pointer holds it (< 0: where the pointer is now).  0 or -1 (the button is not down) */
 int ws_server_begin_window_drag(ws_server *s, ws_wid id, int gx, int gy)

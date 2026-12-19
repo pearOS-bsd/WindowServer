@@ -36,6 +36,7 @@ int ws_evrec_click_state(const ws_evrec *r);                /* field 1 */
 size_t ws_evrec_make_scroll(uint8_t *out, size_t cap, float x, float y, uint32_t flags, int dx_pts, int dy_pts, int continuous, uint64_t ts);
 size_t ws_evrec_make_mouse(uint8_t *out, size_t cap, int type, float x, float y, uint32_t flags, int click_state, int button, uint64_t ts);
 size_t ws_evrec_make_appkit(uint8_t *out, size_t cap, int subtype, uint32_t wid, float x, float y, int32_t data1, int32_t data2);   /* type 13; subtype 4 = window moved */
+size_t ws_evrec_make_appkit_flags(uint8_t *out, size_t cap, int subtype, uint32_t wid, uint32_t flags, float x, float y, int32_t data1, int32_t data2);   /* the same with the flags word: the activation event (subtype 1, window 0) carries 0x40 */
 /* type 14 (NSSystemDefined / NX_SYSDEFINED): the same NXEventData.compound as type 13; subtype 8 (NX_SUBTYPE_AUX_CONTROL_BUTTONS) has data1 = key << 16 | (0x0a down, 0x0b up) << 8 | repeat */
 size_t ws_evrec_make_system(uint8_t *out, size_t cap, int subtype, uint32_t flags, float x, float y, int32_t data1, int32_t data2);
 size_t ws_evrec_make_key(uint8_t *out, size_t cap, int down, int keycode, uint32_t flags, float x, float y, uint64_t ts, int ch, int f50);

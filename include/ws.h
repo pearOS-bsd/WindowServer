@@ -114,6 +114,7 @@ ws_surface *ws_window_pixels(ws_server *, ws_wid, uint64_t *serial);   /* what t
 int ws_move_window(ws_server *, ws_wid, int x, int y);
 int ws_server_begin_window_drag(ws_server *, ws_wid, int grab_x, int grab_y);      /* the window follows the pointer while the left button is down (SLSPackagesDragWindowRelativeToMouse) */
 void ws_server_set_window_drag_end_cb(ws_server *, void (*cb)(ws_wid));        /* called when a drag of the window server ends (the button went up): AppKit's drag monitor waits for it (an AppKit-defined event, subtype 21) */
+void ws_server_set_app_active_cb(ws_server *, void (*cb)(uint32_t owner, int active));  /* called when the application that has the keyboard changes: the connection that lost it (active 0) and the one that got it (active 1) */
 void ws_server_set_window_moved_cb(ws_server *, void (*cb)(ws_wid));           /* called when the window server moved a window by a drag, and when the drag ends */
 void ws_owner_usage(ws_server *, uint32_t owner, int *windows, double *bytes);   /* windows owned and bytes of their backing stores */
 /* movement groups (the group follows when a member moves) and ordering groups (kept, grouped windows are listed) */

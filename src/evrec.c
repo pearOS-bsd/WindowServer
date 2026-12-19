@@ -139,6 +139,21 @@ size_t ws_evrec_make_appkit(uint8_t *out, size_t cap, int subtype, uint32_t wid,
 	return w.bad ? 0 : w.n;
 }
 
+/* the same with the flags word (field 0x3b): the activation event of the Mac's window server carries 0x40 */
+size_t ws_evrec_make_appkit_flags(uint8_t *out, size_t cap, int subtype, uint32_t wid, uint32_t flags, float x, float y, int32_t data1, int32_t data2)
+{
+	wbuf w = { out, cap, 0, 0 };
+	w32(&w, 2);
+	i32f(&w, 0x35, 0); i32f(&w, 0x36, 0); i32f(&w, 0x37, 13);
+	f2f(&w, 0x38, x, y); f2f(&w, 0x39, x, y);
+	i64f(&w, 0x3a, 0); i32f(&w, 0x3b, flags);
+	i32f(&w, 0x33, wid); i32f(&w, 0x34, 0);
+	i32f(&w, 0x6a, 0); i32f(&w, 0x6b, 0);
+	i32f(&w, 0x53, (uint32_t)subtype);
+	w32(&w, 0x000f4000u | 0x54); w32(&w, (uint32_t)data1); w32(&w, (uint32_t)data2); for (int i = 2; i < 15; i++) w32(&w, 0);
+	return w.bad ? 0 : w.n;
+}
+
 size_t ws_evrec_make_system(uint8_t *out, size_t cap, int subtype, uint32_t flags, float x, float y, int32_t data1, int32_t data2)
 {
 	wbuf w = { out, cap, 0, 0 };
