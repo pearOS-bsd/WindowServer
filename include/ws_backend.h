@@ -38,5 +38,6 @@ int wsd_vt_setup(const char *console);       /* takes over the VT behind the con
 void wsd_vt_release_ack(void);
 void wsd_vt_acquire_ack(void);
 void wsd_vt_restore(void);
+int wsd_vt_activate(int n);                  /* Ctrl+Alt+F<n>: ask the kernel to switch to console n (1-based); the K_RAW keyboard of the VT gives the kernel no chance to see the chord */
 #endif
 #endif

@@ -16,7 +16,13 @@
 #include <dev/evdev/input.h>
 /* ---- evdev ---- */
 #define MAXDEV 16
-struct ws_evdev { int n, fd[MAXDEV]; dev_t rdev[MAXDEV]; char dir[256]; ws_input in; int in_init; int abs[MAXDEV][2][2]; int has_abs[MAXDEV]; int is_tp[MAXDEV]; ws_tp tp[MAXDEV]; };
+struct ws_evdev { int n, fd[MAXDEV]; dev_t rdev[MAXDEV]; char dir[256]; ws_input in; int in_init; int abs[MAXDEV][2][2]; int has_abs[MAXDEV]; int is_tp[MAXDEV]; ws_tp tp[MAXDEV]; char ctrl[MAXDEV], alt[MAXDEV]; };
+
+static void rescue_trigger(void)
+{
+	int fd = open("/var/run/pearos-rescue.trigger", O_WRONLY | O_NONBLOCK);       /* no reader (no rescue service): ENXIO, nothing happens */
+	if (fd >= 0) { (void)!write(fd, "rescue\n", 7); close(fd); }
+}
 
 static int add_device(ws_evdev *e, const char *path)
 {
@@ -88,6 +94,16 @@ int ws_evdev_dispatch(ws_evdev *e, int i, ws_server *srv, int sw, int sh)
 			if (getenv("WSD_INPUT_LOG") && ev[j].type != 0) fprintf(stderr, "WindowServer: input dev %d type %d code %d value %d\n", i, ev[j].type, ev[j].code, ev[j].value);
 			if (e->is_tp[i]) { ws_tp_event(&e->tp[i], &e->in, srv, ev[j].type, ev[j].code, ev[j].value, ev[j].time.tv_sec * 1000.0 + ev[j].time.tv_usec / 1000.0); continue; }
 			if (ev[j].type == EV_ABS && e->has_abs[i]) { ws_input_set_abs_range(&e->in, 0, e->abs[i][0][0], e->abs[i][0][1]); ws_input_set_abs_range(&e->in, 1, e->abs[i][1][0], e->abs[i][1][1]); }
+			if (ev[j].type == EV_KEY) {                                              /* Ctrl+Alt+F1..F12: the VT is in K_RAW, vt(4) does not see the chord: switch the console here (as Xorg does) */
+				int c = ev[j].code, v = ev[j].value;
+				/* Ctrl+Option+Command+Esc: the rescue console (the service wsbsd_rescue reads this FIFO); handled here, before any program sees the keys, so it works when the Dock, the Finder and Spotlight do not.
+				 * Not an Apple chord (Command+Option+Esc is Force Quit; this one has Control as well). */
+				if (c == 1 && v == 1 && (e->in.flags & 0x1c0000u) == 0x1c0000u) { rescue_trigger(); continue; }
+				if (c == 29 || c == 97) e->ctrl[i] = v != 0; else if (c == 56 || c == 100) e->alt[i] = v != 0;
+				else if (v == 1 && e->ctrl[i] && e->alt[i] && ((c >= 59 && c <= 68) || c == 87 || c == 88)) {
+					for (int k = 0; k < 4; k++) { static const int mods[4] = { 29, 97, 56, 100 }; ws_input_feed(&e->in, srv, EV_KEY, mods[k], 0); }     /* the releases happen on the other console: let go of the modifiers here */
+					e->ctrl[i] = e->alt[i] = 0; wsd_vt_activate(c <= 68 ? c - 58 : c - 76); continue; }
+			}
 			ws_input_feed(&e->in, srv, ev[j].type, ev[j].code, ev[j].value);       /* EV_SYN / EV_KEY / EV_REL / EV_ABS share the numbers of ws_input.h */
 		}
 	}
