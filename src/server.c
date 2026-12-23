@@ -1379,14 +1379,14 @@ static void draw_splash(ws_surface *screen)
 {
 	for (int y = 0; y < screen->h; y++) memset(screen->px + (size_t)y * screen->stride, 0, (size_t)screen->w * 4);
 	for (int y = 0; y < screen->h; y++) { uint32_t *p = (uint32_t *)(screen->px + (size_t)y * screen->stride); for (int x = 0; x < screen->w; x++) p[x] = 0xff000000u; }
-	int ox = (screen->w - (int)pear_w) / 2, oy = (screen->h - (int)pear_h) / 2;       /* exactly where the kernel's boot logo (the pear patched into vt(4), iso/tools/patch_vt_logo.py) is: the two screens are one picture */
-	if (!g_shutdown_splash) {       /* the progress bar under the logo (not on the way down): a rounded track (white 18 %) with a white fill that runs with the time since the window server started (the real progress of the boot is not known to it): fast at first, never quite full */
+	int ox = (screen->w - (int)pear_w) / 2, oy = (screen->h - (int)pear_h) / 2;       /* exactly where loader.efi and the kernel's vt(4) draw it (pearOS-bsd/base): the three screens are one picture */
+	if (!g_shutdown_splash) {       /* the progress bar (not on the way down), where boot.efi and xnu have it: 234 x 6 (x 2 from 2560 wide), its middle at 94 % of the height minus 34 points.  loader.efi and the kernel fill the first half; the rest is ours and runs with the time since the window server started (the real progress of the desktop is not known to it): fast at first, never quite full */
 		double t = mono_now() - splash_t0; double p = 1.0 - exp(-t / 7.0); if (p > 0.96) p = 0.96;
-		int bw = screen->w / 9, bh = screen->h / 160 > 4 ? screen->h / 160 : 4, bx = (screen->w - bw) / 2, by = oy + (int)pear_h + screen->h / 12, fill = (int)(bw * p);
+		int s = screen->w >= 2560 ? 2 : 1, bw = 234 * s, bh = 6 * s, bx = (screen->w - bw) / 2, by = screen->h * 94 / 100 - 34 * s - bh / 2, fill = (int)(bw * (0.5 + p / 2));
 		for (int yy = 0; yy < bh; yy++) for (int xx = 0; xx < bw; xx++) {
 			int cx = bx + xx, cy = by + yy; if (cx < 0 || cy < 0 || cx >= screen->w || cy >= screen->h) continue;
 			double rx = xx < bh / 2 ? bh / 2 - xx : xx >= bw - bh / 2 ? xx - (bw - bh / 2 - 1) : 0, ry = yy - (bh - 1) / 2.0; if (rx > 0 && rx * rx + ry * ry > (bh / 2.0) * (bh / 2.0)) continue;       /* rounded ends */
-			unsigned v = xx < fill ? 255 : 46; *(uint32_t *)(screen->px + (size_t)cy * screen->stride + (size_t)cx * 4) = 0xff000000u | v << 16 | v << 8 | v;
+			unsigned v = xx < fill ? 212 : 38; *(uint32_t *)(screen->px + (size_t)cy * screen->stride + (size_t)cx * 4) = 0xff000000u | v << 16 | v << 8 | v;
 		}
 	}
 	for (unsigned y = 0; y < pear_h; y++) for (unsigned x = 0; x < pear_w; x++) { int dx = ox + (int)x, dy = oy + (int)y; if (dx < 0 || dy < 0 || dx >= screen->w || dy >= screen->h) continue; unsigned a = pear_a[y * pear_w + x]; *(uint32_t *)(screen->px + (size_t)dy * screen->stride + (size_t)dx * 4) = 0xff000000u | a << 16 | a << 8 | a; }
