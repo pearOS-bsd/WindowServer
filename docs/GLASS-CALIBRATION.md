@@ -19,3 +19,9 @@ The real Control Center has no glass panel: every control is its own glass shape
 
 ## The real Control Center over a known wallpaper (2026-11-19)
 `Solarium/captures/27.0-arm64-cc-real/` holds the same 480 x 964 rectangle of a real Mac with and without Control Center (dark appearance). `tools/glass-calib/fit5.py` renders our small glass on the empty rectangle, at the 13 glass controls of that capture, and compares the control interiors: 19.8 -> 15.7 (mean abs error 0..255) after the refit of `WS_G10_SIGMA` (2.59), `RING` (0.164), `RINGW` (30), `RIM` (0.39), `SMIX` (1.0), `REFR` (0.8). The tone curve of the uniform-backdrop probe fits worse now (2.5 -> 9.9): the glass of Control Center is darker over a real wallpaper than the generic `NSGlassEffectView` of the probe, so the wide darker band wins for this panel. A flavour switch for the two cases is the open item. A window capture of the real panel holds no glass (the server composes it over the screen), only the screen rectangle does.
+
+## Without a GPU: the clear lens (the Dock bar)
+
+The software compositor (wsd-fb) has no QuartzCore shader. A shape whose glassBackground filter has a small inputBlurRadius (< 8) and an inner refraction is a clear lens: it is drawn from the
+filter values themselves (blur radius, inner refraction amount and height, face colour matrix and fill) with the same quarter-circle refraction profile and lit rim as the regular glass
+(`blur.c`, `glass_is_lens`; `test/test_lens.c`). Shapes with a wide blur keep the fitted materials. Not fitted pixel by pixel against the Mac: compared by eye with the GPU compositor.

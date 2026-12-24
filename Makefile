@@ -37,6 +37,9 @@ test_damage: $(CORE) test/test_damage.c $(HDRS)
 test_space: $(CORE) test/test_space.c $(HDRS)
 	$(CC) $(CFLAGS) -o $@ $(CORE) test/test_space.c $(LDLIBS)
 
+test_lens: $(CORE) test/test_lens.c $(HDRS)
+	$(CC) $(CFLAGS) -o $@ $(CORE) test/test_lens.c $(LDLIBS)
+
 test_fxcache: $(CORE) test/test_fxcache.c $(HDRS)
 	$(CC) $(CFLAGS) -o $@ $(CORE) test/test_fxcache.c $(LDLIBS)
 
@@ -163,7 +166,7 @@ gl: clean
 full: clean
 	$(MAKE) WindowServer test_window EXTRA_SRC="src/backend_kms.c src/evdev.c src/touchpad.c src/vt_switch.c src/compositor_gl.c" EXTRA_CFLAGS="-DWS_KMS -DWS_GL -DWS_GBM -DWS_EGL `pkg-config --cflags libdrm egl gbm glesv2`" EXTRA_LIBS="`pkg-config --libs libdrm egl gbm glesv2`"
 
-check: test_indicator test_window_release test_alpha_follow test_multiply test_subtexture test_ringmove test_space test_boxpx test_glass_group test_scroll test_portal test_chameleon test_roots test_ctxfree test_cmdops test_surface_wrap test_surface_layer test_cadelete test_bplist test_input test_touchpad test_fxcache test_damage test_compose test_region test_evrec test_buffer test_diff WindowServer test_wire test_interactive test_robust test_golden test_generic test_props test_opset26 test_shim test_shim2 test_shim3 test_shim4 test_shim2
+check: test_indicator test_window_release test_alpha_follow test_multiply test_subtexture test_ringmove test_space test_boxpx test_glass_group test_scroll test_portal test_chameleon test_roots test_ctxfree test_cmdops test_surface_wrap test_surface_layer test_cadelete test_bplist test_input test_touchpad test_fxcache test_lens test_damage test_compose test_region test_evrec test_buffer test_diff WindowServer test_wire test_interactive test_robust test_golden test_generic test_props test_opset26 test_shim test_shim2 test_shim3 test_shim4 test_shim2
 	@if [ -d "$(COREUI)" ]; then $(MAKE) -C "$(COREUI)" check; else echo "(CoreUI not found: skipping its tests; COREUI=path of the CoreUI repository)"; fi
 	./test_indicator
 	./test_subtexture
@@ -175,6 +178,7 @@ check: test_indicator test_window_release test_alpha_follow test_multiply test_s
 	./test_input
 	./test_touchpad
 	./test_fxcache
+	./test_lens
 	./test_damage 600 1 && ./test_damage 600 2 1 && ./test_damage 600 3 1
 	./test_compose
 	./test_region
@@ -273,7 +277,7 @@ demo: WindowServer test_window
 	OUT="$(OUT)" sh test/run_demo.sh
 
 clean:
-	rm -rf stage wsbsd-*.tar.gz; rm -f test_window_release test_input test_touchpad test_fxcache libwsclient.a src/*.client.o wsshot wsshow wsclick wskey wsdrag test_generic test_space test_alpha_follow WindowServer test_window test_interactive test_robust test_golden test_props test_shim test_compose test_region test_wire test_evrec test_buffer test_diff test_bplist carepl out.ppm window.ppm window.png
+	rm -rf stage wsbsd-*.tar.gz; rm -f test_window_release test_input test_touchpad test_fxcache test_lens libwsclient.a src/*.client.o wsshot wsshow wsclick wskey wsdrag test_generic test_space test_alpha_follow WindowServer test_window test_interactive test_robust test_golden test_props test_shim test_compose test_region test_wire test_evrec test_buffer test_diff test_bplist carepl out.ppm window.ppm window.png
 
 test_indicator: src/indicator.c test/test_indicator.c include/ws_indicator.h
 	$(CC) $(CFLAGS) -o $@ src/indicator.c test/test_indicator.c

@@ -185,6 +185,11 @@ static float glass_intensity(void)
 }
 int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy);	/* glass_gpu.c: QuartzCore's own glass shaders through the Metal helper */
 __attribute__((weak)) int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy) { (void)img; (void)g; (void)ox; (void)oy; return 0; }	/* the tests link without glass_gpu.c: the software glass then */
+/* A clear lens: a shape whose glassBackground filter asks for an inner refraction and nearly no blur (the Dock's bar: inputBlurRadius 3, inner refraction -60 over 20 px; the panels and controls keep
+ * the class's wide blur and stay with the fitted materials below).  Without a GPU the compositor draws it from the filter's own values; the size of the shape says nothing about it (the Dock's bar is
+ * lower than the 160 pt under which ca_scene calls a shape a small control). */
+#define GK(g, key, d) ((g)->set[(key) - WS_GLASS_KEY0] ? (g)->p[(key) - WS_GLASS_KEY0][0] : (d))
+static int glass_is_lens(const ws_glass *g) { return (g->mode == 9 || g->mode == 10) && g->has_params && g->set[0x164 - WS_GLASS_KEY0] && g->p[0x164 - WS_GLASS_KEY0][0] < 8.0f && GK(g, 0x182, 0) != 0; }
 void ws_glass_regions(ws_surface *img, const ws_glass *g, int n, int ox, int oy)
 {
 	if (!img || !g || n <= 0) return;
@@ -219,12 +224,12 @@ void ws_glass_regions(ws_surface *img, const ws_glass *g, int n, int ox, int oy)
 	if (cx1 <= cx0 || cy1 <= cy0) return;
 	int ox0 = bx0 < 0 ? 0 : bx0, oy0 = by0 < 0 ? 0 : by0, ox1 = bx1 > img->w ? img->w : bx1, oy1 = by1 > img->h ? img->h : by1;
 	uint64_t gkey = fx_mix(fx_mix(fx_mix(2 + (uint64_t)(gi * 1000) * 7, (uint64_t)n), (uint64_t)(ox + 100000) << 32 | (uint32_t)(oy + 100000)), (uint64_t)img->w << 20 | (uint64_t)img->h);
-	for (int i = 0; i < n; i++) { gkey = fx_mix(gkey, (uint64_t)(g[i].rect.x + 100000) << 32 | (uint32_t)(g[i].rect.y + 100000)); gkey = fx_mix(gkey, (uint64_t)g[i].rect.w << 40 ^ (uint64_t)g[i].rect.h << 20 ^ (uint64_t)g[i].radius << 8 ^ (uint64_t)g[i].mode); }
+	for (int i = 0; i < n; i++) { gkey = fx_mix(gkey, (uint64_t)(g[i].rect.x + 100000) << 32 | (uint32_t)(g[i].rect.y + 100000)); gkey = fx_mix(gkey, (uint64_t)g[i].rect.w << 40 ^ (uint64_t)g[i].rect.h << 20 ^ (uint64_t)g[i].radius << 8 ^ (uint64_t)g[i].mode); if (glass_is_lens(&g[i])) gkey = fx_mix(gkey, 1 + (uint64_t)(g[i].p[0x164 - WS_GLASS_KEY0][0] * 100)); }
 	uint64_t ghash = fx_hash_rect(img, cx0, cy0, cx1, cy1);
 	if (ox1 > ox0 && oy1 > oy0 && fx_restore(img, gkey, ghash, ox0, oy0, ox1, oy1)) return;
 	ws_surface *tmp = ws_surface_new(cx1 - cx0, cy1 - cy0); if (!tmp) return;                 /* the backdrop as it is now: the lens samples from it while the result is written to the image */
 	for (int y = cy0; y < cy1; y++) memcpy(tmp->px + (size_t)(y - cy0) * tmp->stride, img->px + (size_t)y * img->stride + (size_t)cx0 * 4, (size_t)(cx1 - cx0) * 4);
-	ws_surface *bl = NULL, *bl5 = NULL, *bl9 = NULL, *bl10 = NULL, *bls = NULL;                                                     /* the menu materials work on a blurred copy of the backdrop: modes 3, 4 (Menu.caar) sigma 30, mode 5 (the context menu as measured on the Mac) sigma 4.5 */
+	ws_surface *bl = NULL, *bl5 = NULL, *bl9 = NULL, *bl10 = NULL, *bls = NULL, *bll = NULL;                                        /* the menu materials work on a blurred copy of the backdrop: modes 3, 4 (Menu.caar) sigma 30, mode 5 (the context menu as measured on the Mac) sigma 4.5 */
 	for (int i = 0; i < n; i++) { if (g[i].mode == 3 || g[i].mode == 4) { if (!bl) bl = ws_surface_new(tmp->w, tmp->h); } else if ((g[i].mode == 5 || g[i].mode == 6 || g[i].mode == 7 || g[i].mode == 8) && !bl5) bl5 = ws_surface_new(tmp->w, tmp->h); }
 	for (int i = 0; i < n; i++) { if (g[i].mode == 9 && !bl9) bl9 = ws_surface_new(tmp->w, tmp->h); if (g[i].mode == 10 && !bl10) bl10 = ws_surface_new(tmp->w, tmp->h); if ((g[i].mode == 9 || g[i].mode == 10) && !bls) bls = ws_surface_new(tmp->w, tmp->h); }
 	fx_off++;
@@ -233,6 +238,7 @@ void ws_glass_regions(ws_surface *img, const ws_glass *g, int n, int ox, int oy)
 	if (bl9) { memcpy(bl9->px, tmp->px, (size_t)tmp->stride * tmp->h); ws_blur_region(bl9, (ws_rect){ 0, 0, bl9->w, bl9->h }, (ws_rect){ 0, 0, bl9->w, bl9->h }, g9a("WS_G9_SIGMA", 9.97f, -1e9f)); }       /* the regular glass of macOS 26: one wide blur (the fits of Solarium docs/ALGORITHM-BACKGROUND.md: block radius 46-60, LOD 5.6-5.9, sigma about 14) */
 	if (bl10) { memcpy(bl10->px, tmp->px, (size_t)tmp->stride * tmp->h); ws_blur_region(bl10, (ws_rect){ 0, 0, bl10->w, bl10->h }, (ws_rect){ 0, 0, bl10->w, bl10->h }, g9a("WS_G10_SIGMA", 2.59f, -1e9f)); }       /* the small shapes of a container: a narrower blur (the system sets smaller blur opacities and bleed for them) */
 	if (bls) { memcpy(bls->px, tmp->px, (size_t)tmp->stride * tmp->h); ws_blur_region(bls, (ws_rect){ 0, 0, bls->w, bls->h }, (ws_rect){ 0, 0, bls->w, bls->h }, g9a("WS_GS_SIGMA", 3.93f, -1e9f)); }       /* the narrow blur that the pattern shows through (the real glass keeps the backdrop readable at the centre: the blur opacities of the filter mix a near and a far blur) */
+	for (int i = 0; i < n; i++) if (glass_is_lens(&g[i]) && !bll && (bll = ws_surface_new(tmp->w, tmp->h))) { memcpy(bll->px, tmp->px, (size_t)tmp->stride * tmp->h); ws_blur_region(bll, (ws_rect){ 0, 0, bll->w, bll->h }, (ws_rect){ 0, 0, bll->w, bll->h }, GK(&g[i], 0x164, 3)); }
 	fx_off--;
 	int x0 = bx0 < 0 ? 0 : bx0, y0 = by0 < 0 ? 0 : by0, x1 = bx1 > img->w ? img->w : bx1, y1 = by1 > img->h ? img->h : by1;
 	/* a single regular / clear shape: the part of it that lies deeper than 26 px (and than the corner radius) inside is the backdrop tinted, whatever the edge does; found without the distance field */
@@ -274,6 +280,21 @@ void ws_glass_regions(ws_surface *img, const ws_glass *g, int n, int ox, int oy)
 			float rim = mode == 7 ? 0.0f : mode == 6 ? ny * (floorf(dd) < 1.0f ? 0.292f : floorf(dd) < 9.0f ? 0.066f * expf(-0.55f * (floorf(dd) - 1.0f)) : 0.0f) * (1.0f - 0.26f * L - 0.17f * L * L) : dd < 1.0f ? 0.10f + 0.177f * ny : 0.042f * ny * expf(-(dd - 1.5f) / 3.8f);
 			uint8_t *dp = img->px + (size_t)y * img->stride + (size_t)x * 4;
 			for (int k = 0; k < 3; k++) { float o = f + 1.091f * (c[k] - L); o = clampf(o, 0, 1); o = o * (1 - rim) + rim; if (mode == 7 && dd < 1.0f) o *= 0.53f; dp[2 - k] = (uint8_t)(dp[2 - k] * (1 - cover) + o * 255.0f * cover + 0.5f); }
+			continue;
+		}
+		const ws_glass *lens = NULL; if (bll && (mode == 9 || mode == 10)) for (int q = 0; q < n && !lens; q++) if (glass_is_lens(&g[q]) && glass_sdf(&g[q], ox, oy, fx, fy) < 1.0f) lens = &g[q];
+		if (lens) {       /* the clear lens: the backdrop, hardly blurred, taken from further inside at the edge (a quarter circle over inputInnerRefractionHeight), through the face colour matrix (BT.709: black, white, saturation, then the fill colour over it), with the lit rim */
+			float dd = -sdf; if (dd < 0) dd = 0;
+			int dm; float gx = glass_field(g, n, ox, oy, fx + 1, fy, &dm) - glass_field(g, n, ox, oy, fx - 1, fy, &dm), gy = glass_field(g, n, ox, oy, fx, fy + 1, &dm) - glass_field(g, n, ox, oy, fx, fy - 1, &dm);
+			float gl = sqrtf(gx * gx + gy * gy), nx = gl > 1e-4f ? gx / gl : 0, ny = gl > 1e-4f ? gy / gl : -1;
+			float t = clampf(dd / fmaxf(GK(lens, 0x183, 20), 1.0f), 0, 1), s = GK(lens, 0x182, -60) * gi * (1.0f - sqrtf(t * (2.0f - t)));
+			float s3[3]; sample_bilinear(bll, (fx + nx * s) - cx0, (fy + ny * s) - cy0, s3);
+			float c[3] = { s3[2], s3[1], s3[0] }, L = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+			float black = GK(lens, 0x176, 0), white = GK(lens, 0x179, 1), sat = GK(lens, 0x178, 1), Lo = black + L * (white - black);
+			const float *fill = lens->set[0x177 - WS_GLASS_KEY0] ? lens->p[0x177 - WS_GLASS_KEY0] : NULL; float fa = fill ? clampf(fill[3], 0, 1) : 0;
+			float lit = 0.5f * fabsf(nx), top = ny < 0 ? -ny : 0, rim = expf(-dd / 1.3f) * (0.10f + 0.40f * lit + 0.12f * top) + expf(-dd / 7.0f) * 0.05f * (lit + top);
+			uint8_t *dp = img->px + (size_t)y * img->stride + (size_t)x * 4;
+			for (int k = 0; k < 3; k++) { float o = clampf(Lo + (c[k] - L) * sat, 0, 1); if (fa > 0) o = o * (1 - fa) + fill[k] * fa; o = o * (1 - rim) + rim; dp[2 - k] = (uint8_t)(dp[2 - k] * (1 - cover) + o * 255.0f * cover + 0.5f); }
 			continue;
 		}
 		if ((mode == 9 && bl9) || (mode == 10 && bl10)) {                                                                          /* regular Liquid Glass (macOS 26, GlassBackgroundFilter as set by NSGlassEffectView: Solarium docs/REAL-GLASS-VALUES.md): the backdrop blurred wide, pulled from inside at the rim by the inner refraction (amount -60 over 20 px, a quarter circle), a light tone, a faint rim; the face colour term is off in the fits */
@@ -330,7 +351,7 @@ void ws_glass_regions(ws_surface *img, const ws_glass *g, int n, int ox, int oy)
 		uint8_t *dp = img->px + (size_t)y * img->stride + (size_t)x * 4;
 		for (int c = 0; c < 3; c++) dp[c] = (uint8_t)(dp[c] * (1 - cover) + col[c] * 255.0f * cover + 0.5f);
 	}
-	ws_surface_free(tmp); if (bl) ws_surface_free(bl); if (bl5) ws_surface_free(bl5); if (bl9) ws_surface_free(bl9); if (bl10) ws_surface_free(bl10); if (bls) ws_surface_free(bls);
+	ws_surface_free(tmp); if (bl) ws_surface_free(bl); if (bl5) ws_surface_free(bl5); if (bl9) ws_surface_free(bl9); if (bl10) ws_surface_free(bl10); if (bls) ws_surface_free(bls); if (bll) ws_surface_free(bll);
 	if (ox1 > ox0 && oy1 > oy0) fx_store(img, gkey, ghash, ox0, oy0, ox1, oy1);
 }
 
