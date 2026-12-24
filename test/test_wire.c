@@ -5,6 +5,7 @@
 #include "ws_evrec.h"
 #include "ws_buffer.h"
 #include "sls_wire.h"
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -393,7 +394,7 @@ int main(void)
 		CHECK(cn == 1 && cf[0] >= 0);
 		uint32_t wd; memcpy(&wd, rp + 0x20, 4);
 		CHECK(wd == 300);
-		if (cn == 1 && cf[0] >= 0) { off_t sz = lseek(cf[0], 0, SEEK_END); CHECK(sz == 300 * 150 * 4); close(cf[0]); }
+		if (cn == 1 && cf[0] >= 0) { struct stat st; CHECK(fstat(cf[0], &st) == 0 && st.st_size >= 300 * 150 * 4);	/* a shm object: no lseek on macOS, size rounded to pages */ close(cf[0]); }
 		/* a count of zero or of more than 0x400 ids: MIG_BAD_ARGUMENTS (-304) as a simple reply */
 		wr32(q, 0x60, 0);
 		CHECK(rc_of(a, q, sizeof q, 30359) == MIG_BAD_ARGUMENTS);

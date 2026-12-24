@@ -19,9 +19,9 @@ jobs:
         with: { repository: pearOS-bsd/dyld, path: dyld }
       - uses: actions/checkout@v4
         with: { repository: pearOS-bsd/darwinator, path: darwinator }
-      # libsystem: the branch of the same name while it is not merged, else main
+      # libsystem main (the no-Mac branch this used is merged)
       - uses: actions/checkout@v4
-        with: { repository: pearOS-bsd/libsystem, path: libsystem, ref: feat/no-mac-m1 }
+        with: { repository: pearOS-bsd/libsystem, path: libsystem }
       - name: Build and run on FreeBSD
         uses: cross-platform-actions/action@v1.7.0
         with:
