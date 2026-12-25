@@ -16,7 +16,7 @@ software and GL compositors with shadows, rounded corners, alpha and background 
 Real applications on it: GNUstep AppKit programs (Sudoku, Gorm, the Terminal in `../terminal`), through the GNUstep back-end in `appkit/back-wsd`.
 
 Hardening: Capsicum sandbox (`-S`), per-connection limits, peer credential check, 0600 socket, VT switching with input discarded on other consoles.
-Product: `make install` / `make package`, rc.d script, `wsstart`, `WindowServer(8)`.
+Product: `make install` / `make package`, `wsstart`, `WindowServer(8)`.
 
 ## Not done
 - Routines needing more of the system: menu bar, display wall / HMD, selective sharing, capture streams, session management beyond the single session.

@@ -60,15 +60,12 @@ when
 is not given.
 .El
 .Sh FILES
-.Bl -tag -width "%%PREFIX%%/etc/rc.d/WindowServer"
-.It Pa %%PREFIX%%/etc/rc.d/WindowServer
-rc(8) script, see its header for the rc.conf variables.
+.Bl -tag -width "%%PREFIX%%/bin/wsstart"
 .It Pa %%PREFIX%%/bin/wsstart
 Starts a private server for the current user and runs a client on it.
 .El
 .Sh SEE ALSO
-.Xr capsicum 4 ,
-.Xr rc.conf 5
+.Xr capsicum 4
 .Sh SECURITY CONSIDERATIONS
 Connections from other users are refused, each connection is limited in windows,
 buffers, surfaces and memory, and with

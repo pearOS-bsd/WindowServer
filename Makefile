@@ -214,13 +214,12 @@ check: test_indicator test_window_release test_alpha_follow test_multiply test_s
 
 PREFIX  ?= /usr/local
 DESTDIR ?=
-# install: the server, the tools, the client library and headers, the rc script, wsstart and the manual page
+# install: the server, the tools, the client library and headers, wsstart and the manual page
 install: WindowServer tools_all
-	install -d $(DESTDIR)$(PREFIX)/sbin $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/include/wsbsd $(DESTDIR)$(PREFIX)/lib $(DESTDIR)$(PREFIX)/etc/rc.d $(DESTDIR)$(PREFIX)/share/man/man8
+	install -d $(DESTDIR)$(PREFIX)/sbin $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/include/wsbsd $(DESTDIR)$(PREFIX)/lib $(DESTDIR)$(PREFIX)/share/man/man8
 	install -m 0755 WindowServer $(DESTDIR)$(PREFIX)/sbin/WindowServer
 	install -m 0755 wsspace wsshot wsshow wscarender wsclick wskey wsdrag wswins wshit wsfps wsmove wscursor $(DESTDIR)$(PREFIX)/bin/
 	sed 's|%%PREFIX%%|$(PREFIX)|g' dist/wsstart > $(DESTDIR)$(PREFIX)/bin/wsstart && chmod 0755 $(DESTDIR)$(PREFIX)/bin/wsstart
-	sed 's|%%PREFIX%%|$(PREFIX)|g' dist/WindowServer.rc > $(DESTDIR)$(PREFIX)/etc/rc.d/WindowServer && chmod 0555 $(DESTDIR)$(PREFIX)/etc/rc.d/WindowServer
 	install -d $(DESTDIR)$(PREFIX)/etc/xdg/fastfetch $(DESTDIR)$(PREFIX)/share/wsbsd $(DESTDIR)$(PREFIX)/etc/profile.d
 	install -m 0644 dist/fastfetch.jsonc $(DESTDIR)$(PREFIX)/etc/xdg/fastfetch/config.jsonc
 	install -m 0644 dist/neofetch.conf $(DESTDIR)$(PREFIX)/share/wsbsd/neofetch.conf

@@ -274,12 +274,12 @@ that apply to them.
 ```
 gmake                      # or: gmake kms / gmake gl / gmake full on FreeBSD with libdrm / Mesa
 gmake check                # the whole test suite, including an install smoke test
-doas gmake install         # PREFIX=/usr/local: WindowServer, wsshot/wsclick/wskey/wsdrag, wsstart, libwsclient.a + headers, rc.d script, WindowServer(8)
+doas gmake install         # PREFIX=/usr/local: WindowServer, wsshot/wsclick/wskey/wsdrag, wsstart, libwsclient.a + headers, WindowServer(8)
 wsstart -- your-client     # a private server for this user, stopped when the client exits
 ```
 
-As a service: `sysrc wsd_enable=YES wsd_user=alice wsd_flags="-b kms -r gl -S"` then `service WindowServer start`; clients find the socket through
-`XDG_RUNTIME_DIR` (`/var/run/WindowServer/WindowServer.sock` with the rc script's defaults) or `WS_SOCKET`. See `man WindowServer` and `docs/FREEBSD.md`.
+As a service: pearOS has no rc(8).  The image starts the server from the launchd job `com.apple.WindowServer` (pearOS-bsd/iso `launchd/`).  Clients find the socket through
+`XDG_RUNTIME_DIR` or `WS_SOCKET`. See `man WindowServer` and `docs/FREEBSD.md`.
 
 ## Core Animation
 
