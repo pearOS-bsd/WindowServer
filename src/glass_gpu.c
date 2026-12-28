@@ -104,8 +104,15 @@ static unsigned gc_clock;
 
 /* the constant block of glass_background_sdf (Solarium docs/CONTROLCENTER-GLASS.md): SdfFragmentUniforms (48) + GlassBackgroundUniforms (272), as GlassBackgroundFilter::render
  * writes it, for a shape of sw x sh in a backdrop region of W x H; scale 1 (a point is a pixel here).  Shared by the Metal path and the GL compositor (compositor_gl.c) */
-void ws_glass_block(const ws_glass *g, int sw, int sh, int W, int H, uint8_t *u)
+void ws_glass_block(const ws_glass *g0, int sw, int sh, int W, int H, uint8_t *u)
 {
+	ws_glass gx = *g0; const ws_glass *g = &gx;
+	{	/* an experiment: WS_GLASS_FILL="0x1aa:14.4;0x1ab:0,2.5" gives the keys the stream did not carry a value (wsd.env sets it live) */
+		const char *e = getenv("WS_GLASS_FILL");
+		if (e && *e) { char buf[256]; strncpy(buf, e, sizeof buf - 1); buf[sizeof buf - 1] = 0; char *sp = NULL;
+			for (char *t = strtok_r(buf, ";", &sp); t; t = strtok_r(NULL, ";", &sp)) { char *c = strchr(t, ':'); if (!c) continue; *c = 0; int k = (int)strtol(t, NULL, 0) - WS_GLASS_KEY0;
+				if (k >= 0 && k < WS_GLASS_KEYS && !gx.set[k]) { char *q = c + 1; for (int j = 0; j < 4 && *q; j++) { gx.p[k][j] = (float)strtod(q, &q); if (*q == ',') q++; } gx.set[k] = 1; } } }
+	}
 	/* the uniforms (Solarium docs/CONTROLCENTER-GLASS.md): SdfFragmentUniforms (48) + GlassBackgroundUniforms (272); scale 1 (a point is a pixel here) */
 	memset(u, 0, 320);
 	float R = (float)(g->radius > 0 ? g->radius : 0.01f), hx = sw / 2.0f, hy = sh / 2.0f;

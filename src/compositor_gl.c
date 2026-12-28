@@ -793,6 +793,8 @@ static int sdf_glass(gl_compositor *c, const ws_visit *v)
 	}
 	for (int i = 0; i < v->nglass; i++) {
 		const ws_glass *g = &v->glass[i];
+		if (getenv("WS_GL_GLASS_DEBUG")) { static int dn, last; int k = g->rect.w * 131 + g->rect.h * 7 + g->radius + g->nfill * 3 + g->has_under; if (k != last && dn++ < 300) { last = k; fprintf(stderr, "gl sdf glass: window %u shape %d at %d,%d %dx%d r %d mode %d params %d nel %d nfill %d under %d src_blur %g\n", (unsigned)v->id, i, g->rect.x, g->rect.y, g->rect.w, g->rect.h, g->radius, g->mode, g->has_params, g->nel, g->nfill, g->has_under, g->src_blur);
+			if (g->has_params && dn < 40) for (int q = 0; q < WS_GLASS_KEYS; q++) if (g->set[q]) fprintf(stderr, "    key %#x = %g %g %g %g\n", WS_GLASS_KEY0 + q, g->p[q][0], g->p[q][1], g->p[q][2], g->p[q][3]); } }
 		if (!g->has_params || g->nel >= 2 || g->rect.w <= 3 || g->rect.h <= 3) continue;
 		int sx = v->frame.x + g->rect.x, sy = v->frame.y + g->rect.y, sw = g->rect.w, sh = g->rect.h, M = getenv("WS_GLASS_MARGIN") ? atoi(getenv("WS_GLASS_MARGIN")) : 160;
 		int x0 = sx - M < 0 ? 0 : sx - M, y0 = sy - M < 0 ? 0 : sy - M, x1 = sx + sw + M > c->w ? c->w : sx + sw + M, y1 = sy + sh + M > c->h ? c->h : sy + sh + M;
