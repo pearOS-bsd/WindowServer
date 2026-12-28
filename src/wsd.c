@@ -1732,7 +1732,7 @@ static void restart_layout_clients(void)
 		/* iconservicesagent first: the clients restarted here die in the middle of their icon requests, which can leave the agent's listener wedged (IconServices README); a new agent
 		 * starts on the next request */
 		static const char *const names[] = { "iconservicesagent", "Dock", "ControlCenter", "Spotlight", "SystemUIServer" };	/* SystemUIServer (the GNUstep bar): one of its windows stayed over the status items after a resize (they showed again when it was killed) */
-		for (int i = 0; i < 5; i++) { pid_t p = fork(); if (p == 0) { execlp("pkill", "pkill", "-x", names[i], (char *)NULL); _exit(127); } }
+		for (int i = 0; i < 5; i++) { pid_t p = fork(); if (p == 0) { execl("/usr/libexec/pearos/bsd/pkill", "pkill", "-x", names[i], (char *)NULL); _exit(127); } }
 	}
 }
 /* Display hotplug: the connector's preferred mode changed (the host resized a virtual display, another monitor was plugged in). The screen gets a new size: new scan-out buffers,
