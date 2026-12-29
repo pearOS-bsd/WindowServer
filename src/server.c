@@ -81,7 +81,7 @@ struct ws_server {
 	int cx, cy, buttons, cursor_visible;
 	uint32_t active_space; int space_seen; long space_since; int reveal_top, reveal_bottom;       /* the space on the screen (0: the desktop); in a full-screen space the menu bar and the Dock come back while the pointer rests at the top / bottom edge */
 	ws_wid wdrag; int wdx, wdy; void (*moved_cb)(ws_wid), (*drag_end_cb)(ws_wid);		/* a window the window server drags with the pointer (SLSPackagesDragWindowRelativeToMouse): its id, where in it the pointer holds it, who is told when it moved */
-	ws_wid grab, key_win, key_lent, key_prev; uint32_t active_owner; uint32_t key_pending[8]; int nkey_pending;	/* key_pending: the connections of an application that was activated with no window on the screen yet: its next window ordered in takes the keyboard */       /* the application that had key focus last: its menu bar is the one on the screen */
+	ws_wid grab, key_win, key_lent, key_prev; uint32_t active_owner; uint32_t key_pending[8]; int nkey_pending; uint32_t front_waiting;	/* key_pending: the connections of an application that was activated with no window on the screen yet: its next window ordered in takes the keyboard */       /* the application that had key focus last: its menu bar is the one on the screen */
 	ws_event_sink sink; void *sink_ctx;
 	uint64_t gen;
 	ws_surface *cursor_img; int cursor_hx, cursor_hy; uint32_t cursor_serial; int cursor_shape; ws_wid cursor_win;       /* cursor_win: the window under the pointer when a non-arrow shape was set */
@@ -364,6 +364,7 @@ void ws_release_owner(ws_server *s, uint32_t owner)
 {
 	{ int nown = ws_count_owned(s, owner); if (nown >= 8) fprintf(stderr, "WindowServer: release owner %u: %d windows of %zu\n", (unsigned)owner, nown, s->n); }
 	for (int i = 0; i < 64; i++) if (s->trk[i].used && ws_window_owner(s, s->trk[i].wid) == owner) { free(s->trk[i].r); memset(&s->trk[i], 0, sizeof s->trk[i]); }
+	if (s->front_waiting == owner) s->front_waiting = 0;
 	for (int i = 0; i < s->nkf;) { if (s->kf[i].cid == owner) kf_remove_at_fwd(s, i); else i++; }       /* a dying connection loses key focus ... */
 	for (int i = 0; i < s->nhide; i++) if (s->hide[i].cid == owner && s->hide[i].count) { s->hide[i].count = 0; s->cursor_serial++; }   /* ... and its cursor hides */
 	/* released one by one, the table looked at again from the start each time: releasing a window releases the render windows that show it (sls_render_window_released), and a release moves the last
@@ -903,6 +904,7 @@ uint32_t ws_active_owner(ws_server *s) { if (!s->active_owner || !sls_menubar_ow
 static uint32_t g_key_requester;
 static void set_key_window(ws_server *s, ws_wid id)
 {
+	s->front_waiting = 0;
 	if (s->key_win == id) return;
 	s->key_lent = 0;
 	if (getenv("WSD_DEBUG")) fprintf(stderr, "WindowServer: key window %u -> %u\n", (unsigned)s->key_win, (unsigned)id);
@@ -1038,7 +1040,8 @@ int ws_activate_owners(ws_server *s, const uint32_t *owners, int nown)
 		for (int a = 0; a < nid; a++) order_group(s, ids[a], WS_ABOVE, 0, 0);
 		s->nkey_pending = 0; set_key_window(s, best->id); return 0;
 	}
-	s->nkey_pending = nown > 8 ? 8 : nown; for (int k = 0; k < s->nkey_pending; k++) s->key_pending[k] = owners[k]; return 1;
+	s->nkey_pending = nown > 8 ? 8 : nown; for (int k = 0; k < s->nkey_pending; k++) s->key_pending[k] = owners[k];
+	s->front_waiting = owners[0]; return 1;
 }
 int ws_set_key_window(ws_server *s, ws_wid id) { window *w = get(s, id); if (!w || !w->on_screen) return -1; set_key_window(s, id); return 0; }
 int ws_set_key_window_by(ws_server *s, ws_wid id, uint32_t requester) { g_key_requester = requester; int r = ws_set_key_window(s, id); g_key_requester = 0; return r; }
@@ -1677,6 +1680,9 @@ uint32_t ws_keyfocus_holder(ws_server *s, int *is_default)
 {
 	if (s->nkf) { if (is_default) *is_default = 0; return s->kf[0].cid; }
 	if (is_default) *is_default = 1;
+	/* an application that was just activated and has no window on the screen yet has the key focus already, as the front process does on the Mac.  HIToolbox asks at the moment it
+	 * handles the activation (TSMAppActivationHandler): with the previous application's window as the answer it never made its text services active, and no input method got a key */
+	if (s->front_waiting) return s->front_waiting;
 	return s->key_win ? ws_window_owner(s, s->key_win) : 0;
 }
 

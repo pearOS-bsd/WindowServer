@@ -136,6 +136,12 @@ static void test_walk(void)
 		CHECK(ws_keyfocus_steal(srv, 0, 0, 0, NULL) == -600);
 		ws_release_owner(srv, 5);
 		CHECK(ws_keyfocus_holder(srv, &dflt) != 5);
+		/* an application activated with no window yet holds the key focus at once (HIToolbox asks when it handles the activation), until a window takes the keyboard or it goes */
+		ws_keyfocus_release(srv, 6, id2);
+		uint32_t fresh = 9;
+		CHECK(ws_activate_owners(srv, &fresh, 1) == 1 && ws_keyfocus_holder(srv, &dflt) == 9 && dflt == 1);
+		ws_release_owner(srv, 9);
+		CHECK(ws_keyfocus_holder(srv, &dflt) != 9);
 	}
 	/* cursor hide counts are per connection; force show clears one; obscure ends with the next mouse move */
 	{
