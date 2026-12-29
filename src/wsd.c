@@ -342,7 +342,7 @@ static void tap_deliver(const ws_event *e)
 	case WS_EV_KEY_UP: cg = 11; n = ws_evrec_make_key(rec, sizeof rec, 0, e->key, e->flags, gx, gy, 0, 0, 0x0a); break;
 	default: return;
 	}
-	if (n) sls_tap_deliver(cg, rec, n);
+	if (n && !ws_server_shielded(srv)) sls_tap_deliver(cg, rec, n);        /* no tap sees what happens on the login window */
 }
 
 
@@ -503,6 +503,7 @@ static int hot_key_filter(int key, int down)
 static int tap_key_filter(void *ctx, int key, int down)
 {
 	(void)ctx;
+	if (ws_server_shielded(srv)) return 0;        /* no tap or hot key behind the login window: the key goes to its window */
 	if (!ws_key_window(srv)) {		/* no window has the keyboard: the event goes to no window, but a session tap sees every key on the Mac (Spotlight's Command-Space works on an empty desktop); listen-only taps get it here */
 		ws_event e = { 0 }; int cx = 0, cy = 0;
 		ws_cursor_pos(srv, &cx, &cy);

@@ -81,6 +81,7 @@ struct ws_server {
 	int cx, cy, buttons, cursor_visible;
 	uint32_t active_space; int space_seen; long space_since; int reveal_top, reveal_bottom;       /* the space on the screen (0: the desktop); in a full-screen space the menu bar and the Dock come back while the pointer rests at the top / bottom edge */
 	ws_wid wdrag; int wdx, wdy; void (*moved_cb)(ws_wid), (*drag_end_cb)(ws_wid);		/* a window the window server drags with the pointer (SLSPackagesDragWindowRelativeToMouse): its id, where in it the pointer holds it, who is told when it moved */
+	ws_wid shield, shield_prev;      /* the login window's shield (shield_update) and the window that had the keyboard before it */
 	ws_wid grab, key_win, key_lent, key_prev; uint32_t active_owner; uint32_t key_pending[8]; int nkey_pending;	/* key_pending: the connections of an application that was activated with no window on the screen yet: its next window ordered in takes the keyboard */       /* the application that had key focus last: its menu bar is the one on the screen */
 	ws_event_sink sink; void *sink_ctx;
 	uint64_t gen;
@@ -127,6 +128,7 @@ void ws_server_resize(ws_server *s, int w, int h)
 	ws_server_force_full(s); bump(s);
 }
 static int space_shown(ws_server *s, const window *w);
+static void shield_update(ws_server *s);
 extern int (*ws_owner_visible_hook)(uint32_t owner);
 void ws_server_invalidate(ws_server *s) { bump(s); }
 static void refresh_menubars(ws_server *s);
@@ -257,6 +259,7 @@ int ws_release_window(ws_server *s, ws_wid id)
 	if (w->shm[0]) ws_shm_unlink(w->shm);
 	*w = s->win[--s->n];
 	refresh_menubars(s);                                      /* the application whose bar was shown may be gone */
+	shield_update(s);
 	return 0;
 }
 
@@ -570,7 +573,7 @@ static int order_group(ws_server *s, ws_wid id, int mode, ws_wid rel, int depth)
 		}
 	return 0;
 }
-int ws_order_window(ws_server *s, ws_wid id, int mode, ws_wid rel) { WINLOG("window %u order mode %d rel %u", (unsigned)id, mode, (unsigned)rel); return order_group(s, id, mode, rel, 0); }
+int ws_order_window(ws_server *s, ws_wid id, int mode, ws_wid rel) { WINLOG("window %u order mode %d rel %u", (unsigned)id, mode, (unsigned)rel); int r = order_group(s, id, mode, rel, 0); shield_update(s); return r; }
 
 int ws_window_invalidate_shadow(ws_server *s, ws_wid id) { window *w = get(s, id); if (!w) return -1; ws_surface_free(w->shadow); w->shadow = NULL; bump(s); return 0; }
 
@@ -729,6 +732,7 @@ int ws_set_window_level(ws_server *s, ws_wid id, int level)
 	if (!w) return -1;
 	if (w->level != level) WINLOG("window %u level %d (was %d)", (unsigned)id, level, w->level);
 	if (w->level != level) { w->level = level; bump(s); refresh_menubars(s); if (w->on_screen) place(s, w, WS_ABOVE, NULL); }   /* the real server brings it to the front of the new level */
+	shield_update(s);
 	return 0;
 }
 int ws_set_window_warp(ws_server *s, ws_wid id, int cols, int rows, const float *mesh)
@@ -770,7 +774,7 @@ static void key_pending_check(ws_server *s, window *w)
 {
 	if (s->nkey_pending && w->owner && pending_key_owner(s, w->owner) && w->on_screen && space_shown(s, w) && w->level >= 0 && w->level < 24 && w->frame.w >= 100 && w->frame.h >= 30 && EFFA(w) > 0) { s->nkey_pending = 0; set_key_window(s, w->id); }
 }
-int ws_set_window_alpha(ws_server *s, ws_wid id, float a) { window *w = get(s, id); if (!w) return -1; WINLOG("window %u alpha %g", (unsigned)id, (double)a); w->alpha = a < 0 ? 0 : a > 1 ? 1 : a; bump(s); key_pending_check(s, w); return 0; }
+int ws_set_window_alpha(ws_server *s, ws_wid id, float a) { window *w = get(s, id); if (!w) return -1; WINLOG("window %u alpha %g", (unsigned)id, (double)a); w->alpha = a < 0 ? 0 : a > 1 ? 1 : a; bump(s); key_pending_check(s, w); shield_update(s); return 0; }
 
 static int back_to_front(const void *a, const void *b)
 {
@@ -903,7 +907,7 @@ uint32_t ws_active_owner(ws_server *s) { if (!s->active_owner || !sls_menubar_ow
 static uint32_t g_key_requester;
 static void set_key_window(ws_server *s, ws_wid id)
 {
-	if (s->key_win == id) return;
+	if (s->key_win == id || (s->shield && id != s->shield)) return;      /* behind the shield no other window takes the keyboard */
 	s->key_lent = 0;
 	if (getenv("WSD_DEBUG")) fprintf(stderr, "WindowServer: key window %u -> %u\n", (unsigned)s->key_win, (unsigned)id);
 	window *o = get(s, s->key_win), *n = get(s, id);
@@ -989,6 +993,32 @@ void ws_server_mouse(ws_server *s, int x, int y, int buttons)
 	if (released && !buttons) s->grab = 0;
 	s->buttons = buttons;
 }
+
+/* The shield.  The login window (at the first login and over a locked session) covers the display with an opaque window of root's at level 2000 or above (above the screen saver's 1000).  While it is on
+ * the screen the keyboard is that window's: it gets it when it appears, no click, activation or request of another window takes it, and event taps and hot keys see nothing (wsd.c), as behind the Mac's
+ * lock screen.  Before this a locked session left the keyboard with the application in front (the password went to it) and clicks reached the Dock's tap. */
+#define SHIELD_LEVEL 2000
+static void shield_update(ws_server *s)
+{
+	window *best = NULL;
+	for (size_t i = 0; i < s->n; i++) {
+		window *w = &s->win[i];
+		if (w->level < SHIELD_LEVEL || !w->on_screen || !w->owner || EFFA(w) < 0.99f || w->frame.x > 0 || w->frame.y > 0 || w->frame.x + w->frame.w < s->w || w->frame.y + w->frame.h < s->h) continue;
+		if (!ws_owner_visible_hook || !(ws_owner_visible_hook(w->owner) & 2)) continue;       /* bit 1: a system window (root's) */
+		if (!best || w->level > best->level || (w->level == best->level && w->order > best->order)) best = w;
+	}
+	ws_wid id = best ? best->id : 0;
+	if (id == s->shield) return;
+	if (id) {
+		if (!s->shield) s->shield_prev = s->key_win;
+		s->shield = id; set_key_window(s, id);
+	} else {
+		window *p = get(s, s->shield_prev);
+		s->shield = 0; s->shield_prev = 0;
+		if (p && p->on_screen) set_key_window(s, p->id);
+	}
+}
+int ws_server_shielded(const ws_server *s) { return s->shield != 0; }
 
 static ws_key_filter key_filter; static void *key_filter_ctx;
 void ws_server_set_key_filter(ws_server *s, ws_key_filter fn, void *ctx) { (void)s; key_filter = fn; key_filter_ctx = ctx; }

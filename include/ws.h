@@ -174,6 +174,7 @@ uint32_t ws_server_modifier_flags(const ws_server *);
 int ws_next_event(ws_server *, ws_wid, ws_event *out);          /* 1 if an event was returned */
 void ws_cursor_pos(ws_server *, int *x, int *y);
 ws_wid ws_key_window(ws_server *);
+int ws_server_shielded(const ws_server *);       /* the login window covers the display: it alone has the keyboard */
 int ws_set_key_window(ws_server *, ws_wid id);                     /* the application asked for the keyboard (makeKeyWindow): a floating panel, which the pointer rule alone would not make key */
 int ws_set_key_window_by(ws_server *, ws_wid id, uint32_t requester);   /* the same for a request of a client: its own windows get no FOCUS events for the change (the echoes made an application with several windows pass the key around forever) */
 typedef void (*ws_event_sink)(void *ctx, uint32_t owner, const ws_event *e);
