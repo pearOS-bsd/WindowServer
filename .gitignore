@@ -5,3 +5,5 @@ WindowServer
 *.a
 window.ppm
 window.png
+test_glass_host
+test_under

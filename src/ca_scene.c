@@ -1824,6 +1824,7 @@ static layer_t *glass_vcm;	/* the last vibrantColorMatrix layer met in the walk 
 static struct { layer_t *l; double x, y; int used; } glass_vq[32]; static int glass_nvq;	/* every vibrantColorMatrix layer met, where it is: a shape takes the one at its place (two SwiftUI glass circles have two fills, met before both shapes) */
 static uint64_t glass_sdf_id; static float glass_sdf_k;
 static double glass_gbr[4];	/* where the last gaussianBlur backdrop met lies (walk coordinates): its blur feeds only the glass inside it (Control Center's panel), not a shape beside it (a window's title bar backdrop) */	/* the CASDFLayer whose subtree the walk is in, and its smoothness */
+static int glass_in_host;	/* the walk is inside a hosted context (CALayerHost) */
 static void glass_walk(uint64_t id, double ox, double oy, double pbx, double pby, int pflip, double ph, int H, ca_glass *out, int max, int *n, int depth, const layer_t *gl, float gb)
 {
 	layer_t *l = find(id); if (!l || depth > 64 || (l->unk[2] & CA_HIDDEN)) return;
@@ -1836,7 +1837,7 @@ static void glass_walk(uint64_t id, double ox, double oy, double pbx, double pby
 	if (l->cls == 'E' && l->w > 3 && l->h > 3 && *n < max) { out[*n].x = (int)(x + 0.5); out[*n].y = (int)(H - (y + l->h) + 0.5); out[*n].w = (int)(l->w + 0.5); out[*n].h = (int)(l->h + 0.5); out[*n].radius = (int)(l->cr + 0.5); out[*n].mode = (l->w < 160 || l->h < 160) ? 10 : 9;
 		out[*n].p = gl ? (const float (*)[4])gl->gp : NULL; out[*n].set = gl ? gl->gset : NULL; out[*n].src_blur = gb > 0 && x >= glass_gbr[0] - 1 && y >= glass_gbr[1] - 1 && x + l->w <= glass_gbr[0] + glass_gbr[2] + 1 && y + l->h <= glass_gbr[1] + glass_gbr[3] + 1 ? gb : 0;
 		out[*n].nel = 0; out[*n].sdf = glass_sdf_id; out[*n].smooth = glass_sdf_k;
-		out[*n].nfill = 0; out[*n].backdrop_id = gl && gl->bid && gl->tracks_luma ? gl->bid : 0;	/* only a backdrop that tracks its luma is reported (the Now Playing module's does not: its glass keeps the light style over a dark backdrop on the Mac) */
+		out[*n].nfill = 0; out[*n].backdrop_id = gl && gl->bid && gl->tracks_luma && !glass_in_host ? gl->bid : 0;	/* only a backdrop that tracks its luma is reported (the Now Playing module's does not: its glass keeps the light style over a dark backdrop on the Mac) */
 		{	/* the vibrant fills of the shape: every vibrantColorMatrix layer of its size at its place, in the order of the tree (a Control Center tile has two: a grey one with alpha 0 and a
 			 * saturating one; SwiftUI's regular glass one white one per element); with none at the place, the one of the same size met last (the older matching) */
 			int pick[4], np = 0, best = -1;
@@ -1858,6 +1859,11 @@ static void glass_walk(uint64_t id, double ox, double oy, double pbx, double pby
 	uint64_t sv_id = glass_sdf_id; float sv_k = glass_sdf_k;
 	if (l->cls == 'S') { glass_sdf_id = id; glass_sdf_k = l->sdf_smooth; }
 	if (l->gblur > 0) { gb = l->gblur; glass_gbr[0] = x; glass_gbr[1] = y; glass_gbr[2] = l->w; glass_gbr[3] = l->h; }
+	if (l->hostctx) {	/* a CALayerHost: the glass of the hosted context, placed as the painter places it.  The painter splits the tree at a hosted glass backdrop (a sidebar in the Open panel's service), so its shape has to be found here too */
+		struct scene *sv = S; uint32_t hc = l->hostctx;
+		for (int k = 0; k < nscenes; k++) for (int j = 0; j < scenes[k]->nroots; j++) if (scenes[k]->roots[j].used && scenes[k]->roots[j].ctx == hc && !(scenes[k] == sv && scenes[k]->roots[j].id == id)) {
+			S = scenes[k]; glass_in_host++; glass_walk(S->roots[j].id, x, y, 0, 0, 0, 0, H, out, max, n, depth + 1, gl, gb); glass_in_host--; S = sv; }
+	}
 	for (int i = 0; i < l->nsubs; i++) { layer_t *c = find(l->subs[i]); glass_walk(l->subs[i], x, y, l->dd[2], l->dd[3], (depth > 0 && pflip) != ((l->unk[2] & CA_FLIPPED) != 0), l->h, H, out, max, n, depth + 1, gl, gb); if (c && c->gp) gl = c; if (c && c->gblur > 0) gb = c->gblur; }
 	glass_sdf_id = sv_id; glass_sdf_k = sv_k;
 }

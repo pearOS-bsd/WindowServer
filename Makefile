@@ -81,6 +81,12 @@ test_chameleon: test/test_chameleon.c src/ca_scene.c include/ca_scene.h
 test_roots: test/test_roots.c src/ca_scene.c include/ca_scene.h
 	$(CC) $(CFLAGS) -Iinclude -Isrc -o $@ test/test_roots.c -lm
 
+test_glass_host: test/test_glass_host.c src/ca_scene.c include/ca_scene.h
+	$(CC) $(CFLAGS) -Iinclude -Isrc -o $@ test/test_glass_host.c -lm
+
+test_under: $(CORE) test/test_under.c $(HDRS)
+	$(CC) $(CFLAGS) -o $@ $(CORE) test/test_under.c $(LDLIBS)
+
 test_ctxfree: test/test_ctxfree.c src/ca_scene.c include/ca_scene.h
 	$(CC) $(CFLAGS) -Iinclude -Isrc -o $@ test/test_ctxfree.c -lm
 
@@ -169,10 +175,12 @@ gl: clean
 full: clean
 	$(MAKE) WindowServer test_window EXTRA_SRC="src/backend_kms.c src/evdev.c src/touchpad.c src/vt_switch.c src/compositor_gl.c" EXTRA_CFLAGS="-DWS_KMS -DWS_GL -DWS_GBM -DWS_EGL `pkg-config --cflags libdrm egl gbm glesv2`" EXTRA_LIBS="`pkg-config --libs libdrm egl gbm glesv2`"
 
-check: test_shield test_indicator test_window_release test_alpha_follow test_multiply test_subtexture test_ringmove test_space test_boxpx test_glass_group test_scroll test_portal test_chameleon test_roots test_ctxfree test_cmdops test_surface_wrap test_surface_layer test_cadelete test_bplist test_input test_touchpad test_fxcache test_lens test_damage test_compose test_region test_evrec test_buffer test_diff WindowServer test_wire test_interactive test_robust test_golden test_generic test_props test_opset26 test_shim test_shim2 test_shim3 test_shim4 test_shim2
+check: test_shield test_indicator test_window_release test_alpha_follow test_multiply test_subtexture test_ringmove test_space test_boxpx test_glass_group test_scroll test_portal test_chameleon test_roots test_glass_host test_under test_ctxfree test_cmdops test_surface_wrap test_surface_layer test_cadelete test_bplist test_input test_touchpad test_fxcache test_lens test_damage test_compose test_region test_evrec test_buffer test_diff WindowServer test_wire test_interactive test_robust test_golden test_generic test_props test_opset26 test_shim test_shim2 test_shim3 test_shim4 test_shim2
 	@if [ -d "$(COREUI)" ]; then $(MAKE) -C "$(COREUI)" check; else echo "(CoreUI not found: skipping its tests; COREUI=path of the CoreUI repository)"; fi
 	./test_indicator
 	./test_subtexture
+	./test_glass_host
+	./test_under
 	./test_surface_wrap
 	./test_ringmove
 	./test_multiply

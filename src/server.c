@@ -1575,6 +1575,12 @@ static void compose_impl(ws_server *s, ws_surface *screen, int reference)
 			if (!bskip) ws_blur_region(screen, (ws_rect){ bf.x - m, bf.y - m, bf.w + 2 * m, bf.h + 2 * m }, bf, sg);   /* the backdrop beyond the edges feeds the blur */
 		}
 		{
+			if (v[i]->has_under && v[i]->under && v[i]->nglass <= 0 && !v[i]->mesh) {	/* split at a glass backdrop, but no glass shape: what lies below it is still part of the window */
+				int ucr = EFF_CR(v[i]); ws_surface *ur = ucr > 0 ? round_corners(v[i]->under, ucr) : NULL; ws_surface *u = ur ? ur : v[i]->under;
+				if (v[i]->has_xf) { int uxo = 0, uyo = 0; ws_surface *ux = xform_surface(v[i], u, &uxo, &uyo); if (ux) { s->comp->over(s->comp, screen, v[i]->frame.x + uxo, v[i]->frame.y + uyo, ux, EFFV(s, v[i]), all); if (s->comp->flush) s->comp->flush(s->comp); ws_surface_free(ux); } }
+				else s->comp->over(s->comp, screen, v[i]->frame.x, v[i]->frame.y, u, EFFV(s, v[i]), all);
+				if (ur) { if (s->comp->flush) s->comp->flush(s->comp); ws_surface_free(ur); }
+			}
 			const ws_surface *px = (v[i]->content && v[i]->committed) ? (v[i]->front ? v[i]->front : v[i]->content) : v[i]->backing;
 			ws_surface *xs = NULL; int xo = 0, yo = 0;
 			ws_surface *inv = NULL;
