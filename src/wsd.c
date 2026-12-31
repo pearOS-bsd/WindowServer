@@ -1412,6 +1412,26 @@ void wsd_window_visible(conn *c, uint32_t wid)
 	}
 }
 
+/* A render context of a client is shown by a CALayerHost in a window of another process (a remote view: the Open and Save panels).  AppKit in the owner keeps the controls that give access to something
+ * disabled until the window server says that the view can be trusted (NSOcclusionDetectionView).  The notifications and their data, read from AppKit and SkyLight of the Mac: 818 (remote context status)
+ * {context, 3: the event shape is valid}, 1343 (drawn trusted) {context}, 1319 (unobscured) {context, 0, a 64-bit token}.  Told once, when the owner listens for 1319 (its view is set up by then). */
+void wsd_remote_context_hosted(uint32_t owner, uint32_t ctx)
+{
+	static struct { uint32_t conn, ctx; } told[64]; static int next;
+	conn *c = conn_by_id(owner);
+	if (!c || !c->mach) return;
+	for (int i = 0; i < 64; i++) if (told[i].conn == owner && told[i].ctx == ctx) return;
+	for (uint32_t k = 0; k < c->notify_n; k++) if (c->notify[k] == 1319) {
+		uint32_t status[2] = { ctx, 3 }, unobscured[4] = { ctx, 0, 1, 0 };
+		uint8_t rec[20]; uint32_t type = 818; memset(rec, 0, sizeof rec); memcpy(rec, &type, 4); memcpy(rec + 12, status, 8);	/* 818: a notify procedure of the process (SLSInstallRemoteContextNotificationHandlerV2), sent without asking the interest list */
+		wsd_datagram_push(c, 1, rec, sizeof rec);
+		wsd_note_mach(c, 1343, &ctx, sizeof ctx);
+		wsd_note_mach(c, 1319, unobscured, sizeof unobscured);
+		told[next].conn = owner; told[next].ctx = ctx; next = (next + 1) % 64;
+		return;
+	}
+}
+
 /* the client of a pid (the render server knows its clients by pid) */
 void wsd_window_visible_pid(int pid, uint32_t wid)
 {
