@@ -55,7 +55,7 @@ int main(void)
 
 	CHECK(ws_window_rect_obscured(s, host, (ws_rect){ 700, 100, 200, 50 }, &by), "partly off the screen: covered");
 	ws_set_window_alpha(s, host, 0.5f);
-	CHECK(!ws_window_drawn_trusted(s, host), "a translucent window is not drawn trusted");
+	CHECK(ws_window_drawn_trusted(s, host), "a translucent window stays drawn trusted, as on the Mac");
 	ws_order_window(s, host, WS_OUT, 0);
 	CHECK(ws_window_rect_obscured(s, host, view, &by), "a window that is not on the screen shows nothing");
 	printf(fail ? "test_remote_cover: %d FAILED\n" : "test_remote_cover: all passed\n", fail);

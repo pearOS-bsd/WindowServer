@@ -35,7 +35,7 @@ int main(void)
 	ca_host h[4] = { 0 };
 	int n = paint(app, h);
 	CHECK(n == 1 && h[0].ctx == 22, "one hosted context, got %d", n);
-	CHECK(n == 1 && !h[0].covered && !h[0].faded, "nothing above: not covered (%d %d)", h[0].covered, h[0].faded);
+	CHECK(n == 1 && !h[0].covered, "nothing above: not covered (%d)", h[0].covered);
 	S = scenes[app]; r = find(0x100); r->subs[1] = 0x102; r->nsubs = 2;
 	n = paint(app, h);
 	CHECK(n == 1 && h[0].covered, "a sibling layer drawn over the host covers it");

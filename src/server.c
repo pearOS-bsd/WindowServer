@@ -830,10 +830,11 @@ int ws_set_window_trusted_for_obscuring(ws_server *s, ws_wid id, int on)
 	return 0;
 }
 
+/* The alpha of the window does not count: on macOS 26 the panel service keeps -[NSWindow _isDrawnTrusted] YES with the host's panel window at alpha 0.6 and 0.1, and Open still acts (development/REMOTE-VIEWS.md) */
 int ws_window_drawn_trusted(ws_server *s, ws_wid id)
 {
 	window *w = get(s, id);
-	return w && EFFV(s, w) >= 0.999f && !w->mesh && !w->has_xf && w->brightness == 1.0f && !w->filter && !w->ngclip;
+	return w && !w->mesh && !w->has_xf && w->brightness == 1.0f && !w->filter && !w->ngclip;
 }
 
 /* The window server of the Mac takes from the region of a remote view the frame shape of every window above it (SkyLight, create_frame_shape_above_for_window): transparent pixels count too, only the

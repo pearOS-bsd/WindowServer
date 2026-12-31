@@ -34,7 +34,7 @@ uint32_t ca_scene_root_ctx(int scene, int i);
 int ca_ctx_hosted(uint32_t ctx);
 int ca_scene_hosts(int scene);	/* 1 when a layer of the scene is a CALayerHost: it is painted again whenever another scene changes */	/* 1 when a CALayerHost of some scene shows the context: it is drawn there, not in a window of its own */	/* the context id of the i-th root */
 void ca_paint_root(int scene, int i, uint8_t *bgra, int w, int h, int stride);
-typedef struct { uint32_t ctx; int x, y, w, h, covered, faded; } ca_host;	/* covered: the tree draws over the hosted picture, or clips it; faded: it is drawn with less than full opacity */	/* a CALayerHost that the last ca_paint_root drew: the hosted render context and where its root layer is (canvas pixels, top-left origin) */
+typedef struct { uint32_t ctx; int x, y, w, h, covered; } ca_host;	/* covered: the tree draws over the hosted picture, or clips it */	/* a CALayerHost that the last ca_paint_root drew: the hosted render context and where its root layer is (canvas pixels, top-left origin) */
 int ca_painted_hosts(ca_host *out, int max);
 int ca_paint_root_split(int scene, int i, uint8_t *bgra, int w, int h, int stride, uint8_t *under, int ustride);	/* the same, and what is painted before the first glass backdrop (a glassBackground CABackdropLayer) goes to under instead: 1 when there was one */	/* the tree of one context on a transparent canvas */
 uint32_t ca_scene_ctx(int scene);
