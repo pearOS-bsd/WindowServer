@@ -173,12 +173,33 @@ static window *get(ws_server *s, ws_wid id)
 static float eff_follow(ws_server *s, const window *w) { const window *p = get(s, w->afollow); return p ? EFFA(p) : 1.0f; }
 /* the corner radius that the pixels of a window are cut to: its own (OWN_CR); the render window that shows the content of a client window (it lies just above the client's window in its ordering group, with
  * the same frame) takes the radius of that window: AppKit sets the radius of the window it made, the pixels are in the render window */
+/* A window that sets no corner radius but whose pixels are a rounded rectangle (a clear window with a rounded content view: Calculator): the radius, read from the pixels; 0 when the four corners are not
+ * transparent or the middle of an edge is not opaque.  On the Mac the window's shadow and rim follow the window's alpha, so they are round there too. */
+static int alpha_cr(const ws_surface *sf)
+{
+	if (!sf || !sf->px || sf->w < 64 || sf->h < 64) return 0;
+#define AL(x, y) sf->px[(size_t)(y) * sf->stride + (size_t)(x) * 4 + 3]
+	int W = sf->w, H = sf->h;
+	if (AL(0, 0) >= 8 || AL(W - 1, 0) >= 8 || AL(0, H - 1) >= 8 || AL(W - 1, H - 1) >= 8) return 0;
+	if (AL(W / 2, 0) < 200 || AL(W / 2, H - 1) < 200 || AL(0, H / 2) < 200 || AL(W - 1, H / 2) < 200) return 0;
+	int d = 0; while (d < 20 && AL(d, d) < 128) d++;
+	return d < 20 ? (int)(d / 0.2929 + 0.5) : 0;		/* the circle of radius r crosses the diagonal at r (1 - 1 / sqrt 2) */
+#undef AL
+}
+#define WIN_PIXELS(w) (((w)->content && (w)->committed) ? ((w)->front ? (w)->front : (w)->content) : (w)->backing)
+static int content_cr(ws_server *s, const window *w)
+{
+	if (!w->sls_shadow || w->shadow_on != 1) return 0;
+	for (size_t i = 0; i < s->n; i++) { const window *c = &s->win[i]; if (c->ogparent == w->id && c->frame.w == w->frame.w && c->frame.h == w->frame.h) { int r = alpha_cr(WIN_PIXELS(c)); if (r) return r; } }
+	return alpha_cr(WIN_PIXELS(w));
+}
 static int win_cr(ws_server *s, const window *w)
 {
 	int r = OWN_CR(w);
+	if (!r) r = content_cr(s, w);
 	if (r || !w->ogparent) return r;
 	const window *p = get(s, w->ogparent);
-	if (p && p->frame.x == w->frame.x && p->frame.y == w->frame.y && p->frame.w == w->frame.w && p->frame.h == w->frame.h) return OWN_CR(p);
+	if (p && p->frame.x == w->frame.x && p->frame.y == w->frame.y && p->frame.w == w->frame.w && p->frame.h == w->frame.h) return OWN_CR(p) ? OWN_CR(p) : content_cr(s, p);
 	return 0;
 }
 #define EFF_CR(w) win_cr(s, (w))
