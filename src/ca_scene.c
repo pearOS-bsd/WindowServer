@@ -1432,7 +1432,7 @@ static int portal_gp(uint64_t id, int depth)		/* does the subtree have a layer w
 }
 /* The portals of the tree and what they show.  A source with hidesSourceLayer is never painted at its own place (CAPortalLayer): the portal paints it, at the place of the source when matchesPosition and
  * matchesTransform are set.  Here a portal is rendered where the picture is known: the portal of an NSGlassEffectView (hides + matches, within three levels of a layer with a glass backdrop) shows the contents
- * of the glass above the backdrop, so its source is queued and painted after the tree.  The portals of NSScrollPocket that match position (the mask of the variable blur, flags 0x1d) take their source as a mask that this painter
+ * of the glass above the backdrop, so its source is queued and painted after the tree.  A matching portal with no glass near it shows the source at the source's own place, so the source is simply painted there.  The portals of NSScrollPocket that match position (the mask of the variable blur, flags 0x1d) take their source as a mask that this painter
  * does not use: the source stays out of the picture (drawn in place its black ShapeView was the block over the top of the sidebar).  The replays of the pocket (flags 0x1 / 0: they do not match the position and show the content
  * of the scroll view, under layers of opacity 0 while the pocket is idle) are left alone: Apple hides a source only while its portal is rendered, and this painter reads the opacity of those layers only from whole records. */
 static void portal_scan(uint64_t id, layer_t **anc, int depth)
@@ -1443,7 +1443,7 @@ static void portal_scan(uint64_t id, layer_t **anc, int depth)
 		int near_gp = 0; for (int k = 0; k < 3; k++) if (anc[k] && anc[k]->subgp) near_gp = 1;
 		layer_t *ps = find(l->portal_src);
 		if (getenv("CA_PORTAL_DEBUG")) fprintf(stderr, "portal_scan: portal %llx fl %#x src %llx found %d near_gp %d\n", (unsigned long long)id, l->portal_fl, (unsigned long long)l->portal_src, ps != NULL, near_gp);
-		if (ps) { ps->portal_hidden = 1; if (near_gp && !(l->portal_fl & 0x10)) { ps->portal_defer = 1; ps->portal_flush = 0; for (int k = 0; k < 3 && !ps->portal_flush; k++) if (anc[k] && anc[k]->subgp) ps->portal_flush = anc[k]->id; } psrc_marked[npsrc_marked++] = l->portal_src; } }
+		if (ps && (near_gp || (l->portal_fl & 0x10))) { ps->portal_hidden = 1; if (near_gp && !(l->portal_fl & 0x10)) { ps->portal_defer = 1; ps->portal_flush = 0; for (int k = 0; k < 3 && !ps->portal_flush; k++) if (anc[k] && anc[k]->subgp) ps->portal_flush = anc[k]->id; } psrc_marked[npsrc_marked++] = l->portal_src; } }
 	layer_t *na[3] = { l, anc[0], anc[1] };
 	for (int i = 0; i < l->nsubs; i++) portal_scan(l->subs[i], na, depth + 1);
 }
@@ -1600,6 +1600,32 @@ static void host_compare(const ca_canvas *win)
 		free(host_snap[n]); host_snap[n] = NULL;
 	}
 }
+/* masksToBounds with a cornerRadius: what the layer and its sublayers draw is also cut at the rounded corners (Calculator's content view: a fill through drawRect, cornerRadius 26, masksToBounds; rounded
+ * on the Mac).  The four corner squares of the canvas are copied before the layer is painted and mixed back after it by the coverage of the corner circle. */
+typedef struct { uint8_t *px; int x, y, w, h, r; } corner_save;
+static void corners_save(const ca_canvas *win, corner_save *s, int x, int y, int w, int h, double cr)
+{
+	s->px = NULL; s->r = (int)ceil(cr); s->x = x; s->y = y; s->w = w; s->h = h;
+	if (s->r < 1 || !(s->px = calloc((size_t)s->r * s->r * 4, 4))) return;
+	for (int c = 0; c < 4; c++) for (int j = 0; j < s->r; j++) for (int i = 0; i < s->r; i++) {
+		int X = c & 1 ? x + w - 1 - i : x + i, Y = c & 2 ? y + h - 1 - j : y + j;
+		if (X >= 0 && Y >= 0 && X < win->w && Y < win->h) memcpy(s->px + ((size_t)c * s->r * s->r + (size_t)j * s->r + i) * 4, win->px + (size_t)Y * win->stride + (size_t)X * 4, 4);
+	}
+}
+static void corners_restore(ca_canvas *win, corner_save *s, double cr)
+{
+	if (!s->px) return;
+	for (int c = 0; c < 4; c++) for (int j = 0; j < s->r; j++) for (int i = 0; i < s->r; i++) {
+		int X = c & 1 ? s->x + s->w - 1 - i : s->x + i, Y = c & 2 ? s->y + s->h - 1 - j : s->y + j;
+		if (X < 0 || Y < 0 || X >= win->w || Y >= win->h) continue;
+		double dx = cr - (i + 0.5), dy = cr - (j + 0.5), cov = 1.0;
+		if (dx > 0 && dy > 0) { cov = cr - __builtin_sqrt(dx * dx + dy * dy) + 0.5; cov = cov < 0 ? 0 : cov > 1 ? 1 : cov; }
+		if (cov >= 1) continue;
+		const uint8_t *b = s->px + ((size_t)c * s->r * s->r + (size_t)j * s->r + i) * 4; uint8_t *a = win->px + (size_t)Y * win->stride + (size_t)X * 4;
+		for (int k = 0; k < 4; k++) a[k] = (uint8_t)(a[k] * cov + b[k] * (1 - cov) + 0.5);
+	}
+	free(s->px); s->px = NULL;
+}
 static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth, int pflip, double ph)
 {
 	layer_t *l = find(id);
@@ -1642,6 +1668,11 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 		int x0 = (int)floor(x), y0 = (int)floor(H - (y + l->h)), x1 = (int)ceil(x + l->w), y1 = (int)ceil(H - y);
 		if (win->clip) { if (x0 < win->cx0) x0 = win->cx0; if (y0 < win->cy0) y0 = win->cy0; if (x1 > win->cx1) x1 = win->cx1; if (y1 > win->cy1) y1 = win->cy1; }
 		win->clip = 1; win->cx0 = x0; win->cy0 = y0; win->cx1 = x1; win->cy1 = y1;
+	}
+	corner_save corners = { 0 }; double mcr = 0;
+	if ((l->unk[2] & CA_MASKS_TO_BOUNDS) && depth > 0 && l->w > 0 && l->h > 0 && l->cr > 0.5) {
+		mcr = l->cr; if (mcr > l->w / 2) mcr = l->w / 2; if (mcr > l->h / 2) mcr = l->h / 2;
+		corners_save(win, &corners, (int)x, (int)(H - (y + l->h)), (int)l->w, (int)l->h, mcr);
 	}
 	/* Contents at their natural size on a layer without one: RenderBox's surface layers have bounds 0 x 0 (on the Mac too), a corner contentsGravity and a
 	 * contentsRect that picks their piece of the surface.  contentsGravity is bits 12..15 of the second flag word (center 0, top 1, bottom 2, left 3, right 4,
@@ -1812,7 +1843,7 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 			if (hn >= 0) host_snapshot(win, hn);
 		}
 		l = find(id);
-		if (!l) { win->plusl = saved_pl; win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1; return; }
+		if (!l) { corners_restore(win, &corners, mcr); win->plusl = saved_pl; win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1; return; }
 	}
 	if (l->vblur && l->cls == 'B' && op2 > 0 && l->w > 0 && l->h > 0 && access("/tmp/ca-nopocket", F_OK) != 0) pocket_effect(win, l, (int)x, (int)(H - (y + l->h)), (int)l->w, (int)l->h, op2);		/* NSScrollPocket's blur: see pocket_effect */
 	uint8_t *sv_bgpx = pocket_bgpx; int sv_bgx = pocket_bgx, sv_bgy = pocket_bgy, sv_bgw = pocket_bgw, sv_bgh = pocket_bgh, own_bg = 0;
@@ -1831,6 +1862,7 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 		for (int k = defer_base; k < defer_n; k++) if (!defer_q[k].done) { defer_q[k].done = 1; paint_deferred(win, defer_q[k]); }
 		defer_now = 0; defer_n = defer_base;
 	}
+	corners_restore(win, &corners, mcr);
 	win->plusl = saved_pl; win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1;
 }
 static void paint_scene(ca_canvas *win)
