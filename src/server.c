@@ -493,6 +493,8 @@ static int by_key(const void *a, const void *b)
 	return x->id < y->id ? -1 : 1;
 }
 
+ws_wid sls_render_bound_window(ws_wid rw);
+__attribute__((weak)) ws_wid sls_render_bound_window(ws_wid rw) { (void)rw; return 0; }	/* SkyLight/server/sls_carender.c defines the real one; the unit tests link server.c alone (a weak definition: macOS ld refuses an undefined weak reference) */
 /* Places w among the on-screen windows and renumbers the order field (1 = rearmost) so that it is strictly increasing.
  * Behaviour verified against the real WindowServer (see test/test_diff.c): without a usable relative window the window goes to the
  * front (WS_ABOVE) or to the back (WS_BELOW) of its own level group; a relative window that is out, unknown, itself or at another level
@@ -507,6 +509,8 @@ static void place(ws_server *s, window *w, int mode, window *rel)
 	size_t at = 0;
 	if (rel && rel != w && rel->on_screen && rel->level == w->level) {
 		for (size_t i = 0; i < n; i++) if (v[i] == rel) { at = mode == WS_ABOVE ? i + 1 : i; break; }
+		/* the render windows of rel hold rel's own pixels (on the Mac they are in rel itself): a window ordered above rel goes above them too, else a sheet is under its parent's content */
+		if (mode == WS_ABOVE && sls_render_bound_window(w->id) != rel->id) while (at < n && sls_render_bound_window(v[at]->id) == rel->id) at++;
 	} else if (mode == WS_ABOVE) {
 		at = 0; for (size_t i = 0; i < n; i++) if (key_cmp(v[i], w) <= 0) at = i + 1;
 	} else {
@@ -521,8 +525,6 @@ static void place(ws_server *s, window *w, int mode, window *rel)
 	free(v);
 }
 
-ws_wid sls_render_bound_window(ws_wid rw);
-__attribute__((weak)) ws_wid sls_render_bound_window(ws_wid rw) { (void)rw; return 0; }	/* SkyLight/server/sls_carender.c defines the real one; the unit tests link server.c alone (a weak definition: macOS ld refuses an undefined weak reference) */
 /* the program that owns a window for the purpose of the keyboard: a render window (owner 0) shows a window of a client program, and that program is its owner */
 static uint32_t key_owner(ws_server *s, ws_wid id)
 {
