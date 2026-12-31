@@ -2,6 +2,7 @@
  * 2 matchesPosition, 3 matchesTransform, 4 allowsBackdropGroups ...): the portals of the glass views carry 0xd, those of NSScrollPocket's masks 0x1d, its replays 0x1 or 0.
  *   - the source of a 0xd portal within three levels of a glass backdrop is not drawn in place but on top of the glass layer that holds the portal and the backdrop (the contents stay sharp above the glass),
  *     below the layers that come after the glass layer in the tree (traffic lights, toolbar);
+ *   - the source of a 0xd portal with no glass backdrop near it is painted in its place (where the portal would show it);
  *   - the source of a 0x1d portal (a mask: the black ShapeView of the pocket) is not drawn at all;
  *   - the source of a portal that does not hide it (flags 0 or 0x1d without bit 0) stays where it is.
  * Includes ca_scene.c for its static painter. */
@@ -63,6 +64,9 @@ int main(void)
 	CHECK(at(20, 30) == RED, "replay portal (0x1, matches nothing): the source stays in place: %06x", at(20, 30));
 	scene(0xc, 1, 1); find(7)->unk[0] = 0; paint();
 	CHECK(at(20, 30) == RED, "a portal that does not hide its source: the source stays in place: %06x", at(20, 30));
+	/* SwiftUI's glass stand-in draws the portal alone, with no glass backdrop near it: the portal shows the source where it is, so it must not vanish */
+	scene(0xd, 0, 1); find(7)->unk[0] = 0; paint();
+	CHECK(at(20, 30) == RED, "portal 0xd with no glass near: the source stays visible: %06x", at(20, 30));
 	ca_reset();
 	if (fail) { printf("%d check(s) failed\n", fail); return 1; }
 	printf("test_portal: ok\n");

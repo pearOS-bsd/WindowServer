@@ -1429,7 +1429,7 @@ static int portal_gp(uint64_t id, int depth)		/* does the subtree have a layer w
 }
 /* The portals of the tree and what they show.  A source with hidesSourceLayer is never painted at its own place (CAPortalLayer): the portal paints it, at the place of the source when matchesPosition and
  * matchesTransform are set.  Here a portal is rendered where the picture is known: the portal of an NSGlassEffectView (hides + matches, within three levels of a layer with a glass backdrop) shows the contents
- * of the glass above the backdrop, so its source is queued and painted after the tree.  The portals of NSScrollPocket that match position (the mask of the variable blur, flags 0x1d) take their source as a mask that this painter
+ * of the glass above the backdrop, so its source is queued and painted after the tree.  A matching portal with no glass near it shows the source at the source's own place, so the source is simply painted there.  The portals of NSScrollPocket that match position (the mask of the variable blur, flags 0x1d) take their source as a mask that this painter
  * does not use: the source stays out of the picture (drawn in place its black ShapeView was the block over the top of the sidebar).  The replays of the pocket (flags 0x1 / 0: they do not match the position and show the content
  * of the scroll view, under layers of opacity 0 while the pocket is idle) are left alone: Apple hides a source only while its portal is rendered, and this painter reads the opacity of those layers only from whole records. */
 static void portal_scan(uint64_t id, layer_t **anc, int depth)
@@ -1440,7 +1440,7 @@ static void portal_scan(uint64_t id, layer_t **anc, int depth)
 		int near_gp = 0; for (int k = 0; k < 3; k++) if (anc[k] && anc[k]->subgp) near_gp = 1;
 		layer_t *ps = find(l->portal_src);
 		if (getenv("CA_PORTAL_DEBUG")) fprintf(stderr, "portal_scan: portal %llx fl %#x src %llx found %d near_gp %d\n", (unsigned long long)id, l->portal_fl, (unsigned long long)l->portal_src, ps != NULL, near_gp);
-		if (ps) { ps->portal_hidden = 1; if (near_gp && !(l->portal_fl & 0x10)) { ps->portal_defer = 1; ps->portal_flush = 0; for (int k = 0; k < 3 && !ps->portal_flush; k++) if (anc[k] && anc[k]->subgp) ps->portal_flush = anc[k]->id; } psrc_marked[npsrc_marked++] = l->portal_src; } }
+		if (ps && (near_gp || (l->portal_fl & 0x10))) { ps->portal_hidden = 1; if (near_gp && !(l->portal_fl & 0x10)) { ps->portal_defer = 1; ps->portal_flush = 0; for (int k = 0; k < 3 && !ps->portal_flush; k++) if (anc[k] && anc[k]->subgp) ps->portal_flush = anc[k]->id; } psrc_marked[npsrc_marked++] = l->portal_src; } }
 	layer_t *na[3] = { l, anc[0], anc[1] };
 	for (int i = 0; i < l->nsubs; i++) portal_scan(l->subs[i], na, depth + 1);
 }
