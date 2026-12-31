@@ -427,6 +427,24 @@ void wsd_tell_window_moved(uint32_t wid)
 void wsd_datagram_push(conn *c, uint32_t kind, const void *payload, uint32_t n);
 /* events queued for a window are also pushed to its owner's event channel, if the connection opened one */
 extern ws_wid sls_render_bound_window(ws_wid rw);
+extern ws_wid sls_render_remote_target(ws_server *s, ws_wid host, int x, int y, int key, int *rx, int *ry);
+/* the pointer and the keyboard over a remote view (a CALayerHost) go to the window of the view service (sls_render_remote_target); a button pressed there keeps them until it is released */
+static uint32_t remote_retarget(ws_event *ev, uint32_t owner)
+{
+	static ws_wid host, to; static int dx, dy;
+	int key = ev->type == WS_EV_KEY_DOWN || ev->type == WS_EV_KEY_UP || ev->type == WS_EV_FLAGS;
+	if (!key && ev->type != WS_EV_MOUSE_MOVE && ev->type != WS_EV_MOUSE_DOWN && ev->type != WS_EV_MOUSE_UP && ev->type != WS_EV_SCROLL) return owner;
+	ws_wid r = 0; int rx = 0, ry = 0;
+	if (to && ev->wid == host && (ev->type == WS_EV_MOUSE_UP || (ev->type == WS_EV_MOUSE_MOVE && ev->buttons))) { r = to; rx = ev->x - dx; ry = ev->y - dy; }
+	else r = sls_render_remote_target(srv, ev->wid, ev->x, ev->y, key, &rx, &ry);
+	if (ev->type == WS_EV_MOUSE_DOWN) { to = r; host = ev->wid; dx = ev->x - rx; dy = ev->y - ry; }
+	else if (ev->type == WS_EV_MOUSE_UP && !ev->buttons) to = 0;
+	uint32_t o = r ? ws_window_owner(srv, r) : 0;
+	if (!o) return owner;
+	ev->wid = r;
+	if (!key) { ev->x = rx; ev->y = ry; }
+	return o;
+}
 static void push_event(void *ctx, uint32_t owner, const ws_event *e0)
 {
 	(void)ctx;
@@ -437,12 +455,15 @@ static void push_event(void *ctx, uint32_t owner, const ws_event *e0)
 	if (owner == 0) { ws_wid b = sls_render_bound_window(ev.wid); if (b) { ev.wid = b; owner = ws_window_owner(srv, b); } }
 	if (ev.type == WS_EV_MOUSE_DOWN && ev.wid && sls_statusbar_is_item(ev.wid)) sls_menubar_clear_forced_inactive();	/* a click on a status item ends a forced inactive bar (PKGRetargetEventForStatusItems on the Mac) */	/* the keyboard focus can sit on the render window that shows a client's window: its events are the client window's */
 	count_click(e); tap_deliver(e);
+	ws_rect at = { 0, 0, 0, 0 }; ws_window_frame(srv, ev.wid, &at);
+	int scx = at.x + ev.x, scy = at.y + ev.y;		/* the place on the screen, before the event may go to a remote view's window */
+	owner = remote_retarget(&ev, owner);
 	conn *c = conn_by_id(owner);
 	if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer: event %d for window %u -> owner %u (%s)\n", e->type, (unsigned)e->wid, owner, c ? (c->efd >= 0 ? "pushed" : "no event channel") : "no connection");
 	if (!c || c->efd < 0) return;
 	if (c->mach && !getenv("WSD_NO_MAC_DG")) {		/* the SkyLight of the Mac takes the events as serialized CGEvents from the datagram stream (woken by a message on its notification port) */
-		int cg; uint8_t rec[512]; size_t n = 0; ws_rect f = { 0, 0, 0, 0 }; ws_window_frame(srv, e->wid, &f);
-		float gx = (float)(f.x + e->x), gy = (float)(f.y + e->y);
+		int cg; uint8_t rec[512]; size_t n = 0;
+		float gx = (float)scx, gy = (float)scy;
 		switch (e->type) {
 		case WS_EV_MOUSE_MOVE: cg = (e->buttons & 1) ? 6 : (e->buttons & 2) ? 7 : 5; n = ws_evrec_make_mouse(rec, sizeof rec, cg, gx, gy, e->flags, 0, 0, 0); break;      /* a move with a button down is a drag */
 		case WS_EV_MOUSE_DOWN: cg = (e->buttons & 2) ? 3 : 1; n = ws_evrec_make_mouse(rec, sizeof rec, cg, gx, gy, e->flags, g_click_state, (e->buttons & 2) ? 1 : 0, 0); break;

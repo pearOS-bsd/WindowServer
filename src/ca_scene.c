@@ -1410,6 +1410,8 @@ static float *lanczos_resize(const img_t *im, int dw, int dh)
 	free(src); free(tmp); return out;
 }
 static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth, int pflip, double ph);
+static ca_host painted_host[16]; static int npainted_host;	/* see ca_painted_hosts */
+int ca_painted_hosts(ca_host *out, int max) { int n = npainted_host < max ? npainted_host : max; memcpy(out, painted_host, (size_t)n * sizeof *out); return n; }
 #define DEFER_MAX 64
 typedef struct { uint64_t id; double ox, oy, pbx, pby, op; int depth, pflip; double ph; uint64_t flush; int done; } defer_t;
 static defer_t defer_q[DEFER_MAX]; static int defer_n, defer_strict; static uint64_t defer_now;	/* sources of portals, drawn after the tree (see paint_layer_f) */
@@ -1776,7 +1778,8 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 	if (l->hostctx && op2 > 0) {		/* a CALayerHost: the root layer of the hosted context, at this layer's origin */
 		struct scene *sv = S; uint32_t hc = l->hostctx;
 		for (int k = 0; k < nscenes; k++) for (int j = 0; j < scenes[k]->nroots; j++) if (scenes[k]->roots[j].used && scenes[k]->roots[j].ctx == hc && !(scenes[k] == sv && scenes[k]->roots[j].id == id)) {
-			S = scenes[k]; if (getenv("CA_HOST_DEBUG")) { layer_t *hr = find(S->roots[j].id); if (hr) fprintf(stderr, "ca_scene: host %u at %g,%g (layer %gx%g, canvas %dx%d): root %gx%g dd %g %g %g %g unk2 %#x nsubs %d\n", hc, x, y, l->w, l->h, win->w, win->h, hr->w, hr->h, hr->dd[0], hr->dd[1], hr->dd[2], hr->dd[3], hr->unk[2], hr->nsubs); for (int q = 0; q < hr->nsubs && q < 2; q++) { layer_t *hc2 = find(hr->subs[q]); if (hc2) fprintf(stderr, "ca_scene:   sub %gx%g dd %g %g %g %g unk %#x %#x %#x %#x nsubs %d\n", hc2->w, hc2->h, hc2->dd[0], hc2->dd[1], hc2->dd[2], hc2->dd[3], hc2->unk[0], hc2->unk[1], hc2->unk[2], hc2->unk[3], hc2->nsubs); } } paint_layer_f(win, S->roots[j].id, x, y, 0, 0, op2, depth + 1, 0, 0); S = sv;
+			S = scenes[k]; { layer_t *hb = find(S->roots[j].id); if (hb && npainted_host < 16) painted_host[npainted_host++] = (ca_host){ hc, (int)x, (int)(H - (y + hb->h)), (int)hb->w, (int)hb->h }; }	/* for the events: the pointer and the keyboard over this rectangle belong to the hosted context's program */
+			if (getenv("CA_HOST_DEBUG")) { layer_t *hr = find(S->roots[j].id); if (hr) fprintf(stderr, "ca_scene: host %u at %g,%g (layer %gx%g, canvas %dx%d): root %gx%g dd %g %g %g %g unk2 %#x nsubs %d\n", hc, x, y, l->w, l->h, win->w, win->h, hr->w, hr->h, hr->dd[0], hr->dd[1], hr->dd[2], hr->dd[3], hr->unk[2], hr->nsubs); for (int q = 0; q < hr->nsubs && q < 2; q++) { layer_t *hc2 = find(hr->subs[q]); if (hc2) fprintf(stderr, "ca_scene:   sub %gx%g dd %g %g %g %g unk %#x %#x %#x %#x nsubs %d\n", hc2->w, hc2->h, hc2->dd[0], hc2->dd[1], hc2->dd[2], hc2->dd[3], hc2->unk[0], hc2->unk[1], hc2->unk[2], hc2->unk[3], hc2->nsubs); } } paint_layer_f(win, S->roots[j].id, x, y, 0, 0, op2, depth + 1, 0, 0); S = sv;
 		}
 		l = find(id);
 		if (!l) { win->plusl = saved_pl; win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1; return; }
@@ -1945,6 +1948,7 @@ int ca_paint_root_split(int scene, int i, uint8_t *bgra, int w_, int h_, int str
 }
 void ca_paint_root(int scene, int i, uint8_t *bgra, int w_, int h_, int stride)
 {
+	npainted_host = 0;
 	ca_canvas cv = { bgra, w_, h_, stride };
 	for (int j = 0; j < h_; j++) memset(bgra + (size_t)j * stride, 0, (size_t)w_ * 4);
 	if (scene < 0 || scene >= nscenes || i < 0 || i >= scenes[scene]->nroots || !scenes[scene]->roots[i].used) return;
