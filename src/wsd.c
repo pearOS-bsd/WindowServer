@@ -427,6 +427,7 @@ void wsd_tell_window_moved(uint32_t wid)
 void wsd_datagram_push(conn *c, uint32_t kind, const void *payload, uint32_t n);
 /* events queued for a window are also pushed to its owner's event channel, if the connection opened one */
 extern ws_wid sls_render_bound_window(ws_wid rw);
+extern void sls_remote_views_check(ws_server *s);
 extern ws_wid sls_render_remote_target(ws_server *s, ws_wid host, int x, int y, int key, int *rx, int *ry);
 /* the pointer and the keyboard over a remote view (a CALayerHost) go to the window of the view service (sls_render_remote_target); a button pressed there keeps them until it is released */
 static uint32_t remote_retarget(ws_event *ev, uint32_t owner)
@@ -457,6 +458,7 @@ static void push_event(void *ctx, uint32_t owner, const ws_event *e0)
 	count_click(e); tap_deliver(e);
 	ws_rect at = { 0, 0, 0, 0 }; ws_window_frame(srv, ev.wid, &at);
 	int scx = at.x + ev.x, scy = at.y + ev.y;		/* the place on the screen, before the event may go to a remote view's window */
+	if (ev.type == WS_EV_MOUSE_DOWN || ev.type == WS_EV_KEY_DOWN) sls_remote_views_check(srv);	/* the program of a remote view hears that it was covered before the click or the key arrives */
 	owner = remote_retarget(&ev, owner);
 	conn *c = conn_by_id(owner);
 	if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer: event %d for window %u -> owner %u (%s)\n", e->type, (unsigned)e->wid, owner, c ? (c->efd >= 0 ? "pushed" : "no event channel") : "no connection");
@@ -634,6 +636,21 @@ static int conn_is_dock(conn *c)
 	}
 #endif
 	return c->dock > 0;
+}
+
+/* who may mark a window as not covering remote views (SLSWindowSetTrustedForObscuring).  The Mac asks for the universal-owner or accessibility entitlement; signatures are not enforced here, so it is the
+ * Dock of the system: the name, and an executable under /System (the read-only image).  A program that could mark its own window would cover a panel unseen. */
+int wsd_may_trust_for_obscuring(conn *c)
+{
+	if (!conn_is_dock(c)) return 0;
+#ifdef __FreeBSD__
+	struct xucred cr; socklen_t l = sizeof cr; int cpid = c->cpid;
+	if (cpid > 0 || (getsockopt(c->fd, 0, LOCAL_PEERCRED, &cr, &l) == 0 && (cpid = cr.cr_pid) > 0)) {
+		int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, cpid }; char path[1024]; size_t n = sizeof path;
+		if (sysctl(mib, 4, path, &n, NULL, 0) == 0) return strncmp(path, "/System/", 8) == 0;
+	}
+#endif
+	return 0;
 }
 
 uint32_t wsd_rights_held(const conn *c, uint32_t wid)
@@ -1414,22 +1431,55 @@ void wsd_window_visible(conn *c, uint32_t wid)
 
 /* A render context of a client is shown by a CALayerHost in a window of another process (a remote view: the Open and Save panels).  AppKit in the owner keeps the controls that give access to something
  * disabled until the window server says that the view can be trusted (NSOcclusionDetectionView).  The notifications and their data, read from AppKit and SkyLight of the Mac: 818 (remote context status)
- * {context, 3: the event shape is valid}, 1343 (drawn trusted) {context}, 1319 (unobscured) {context, 0, a 64-bit token}.  Told once, when the owner listens for 1319 (its view is set up by then). */
-void wsd_remote_context_hosted(uint32_t owner, uint32_t ctx)
+ * {context, 3: the event shape is valid}, 1343 / 1344 (drawn trusted / not) {context}, 1319 / 1318 (unobscured / obscured) {context, 0, the 64-bit time since which it is unobscured, 0 when it is not}.
+ * Sent when the state changes, to an owner that listens for 1319 (its view is set up by then).  The state is looked at again by sls_remote_views_check (SkyLight server/sls_carender.c). */
+#define RVIEWS 64
+static struct rview { uint32_t conn, ctx; uint64_t since; uint8_t used, seen, unob, trusted, sent_unob, sent_trusted; } rview[RVIEWS];
+static uint64_t rview_now(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec; }
+void wsd_remote_views_begin(void) { for (int i = 0; i < RVIEWS; i++) rview[i].seen = 0; }
+void wsd_remote_view_state(uint32_t owner, uint32_t ctx, int unobscured, int trusted)
 {
-	static struct { uint32_t conn, ctx; } told[64]; static int next;
-	conn *c = conn_by_id(owner);
-	if (!c || !c->mach) return;
-	for (int i = 0; i < 64; i++) if (told[i].conn == owner && told[i].ctx == ctx) return;
-	for (uint32_t k = 0; k < c->notify_n; k++) if (c->notify[k] == 1319) {
-		uint32_t status[2] = { ctx, 3 }, unobscured[4] = { ctx, 0, 1, 0 };
+	struct rview *v = NULL, *empty = NULL;
+	for (int i = 0; i < RVIEWS && !v; i++) if (rview[i].used && rview[i].conn == owner && rview[i].ctx == ctx) v = &rview[i]; else if (!rview[i].used && !empty) empty = &rview[i];
+	if (!v) {
+		conn *c = conn_by_id(owner);
+		if (!c || !c->mach || !empty) return;
+		uint32_t k = 0; while (k < c->notify_n && c->notify[k] != 1319) k++;
+		if (k == c->notify_n) return;
+		v = empty; memset(v, 0, sizeof *v); v->used = 1; v->conn = owner; v->ctx = ctx;
+		uint32_t status[2] = { ctx, 3 };
 		uint8_t rec[20]; uint32_t type = 818; memset(rec, 0, sizeof rec); memcpy(rec, &type, 4); memcpy(rec + 12, status, 8);	/* 818: a notify procedure of the process (SLSInstallRemoteContextNotificationHandlerV2), sent without asking the interest list */
 		wsd_datagram_push(c, 1, rec, sizeof rec);
-		wsd_note_mach(c, 1343, &ctx, sizeof ctx);
-		wsd_note_mach(c, 1319, unobscured, sizeof unobscured);
-		told[next].conn = owner; told[next].ctx = ctx; next = (next + 1) % 64;
-		return;
 	}
+	if (!v->seen) { v->seen = 1; v->unob = 1; v->trusted = 1; }
+	v->unob &= !!unobscured; v->trusted &= !!trusted;	/* shown twice: every place has to be clean */
+}
+static void rview_send(struct rview *v)
+{
+	conn *c = conn_by_id(v->conn);
+	if (!c) { v->used = 0; return; }
+	if (v->trusted != v->sent_trusted) { wsd_note_mach(c, v->trusted ? 1343 : 1344, &v->ctx, sizeof v->ctx); v->sent_trusted = v->trusted; }
+	if (v->unob != v->sent_unob) {
+		uint32_t d[4] = { v->ctx, 0, 0, 0 };
+		v->since = v->unob ? rview_now() : 0; memcpy(d + 2, &v->since, 8);
+		wsd_note_mach(c, v->unob ? 1319 : 1318, d, sizeof d); v->sent_unob = v->unob;
+		if (getenv("WSD_REMOTE_DEBUG")) { uint32_t k = 0, want = v->unob ? 1319 : 1318; while (k < c->notify_n && c->notify[k] != want) k++; fprintf(stderr, "WindowServer: remote view context %u: %s (conn %u, %s %u)\n", v->ctx, v->unob ? "unobscured" : "obscured", c->id, k < c->notify_n ? "told with" : "not listening for", want); }
+	}
+}
+void wsd_remote_views_end(void)
+{
+	for (int i = 0; i < RVIEWS; i++) {
+		struct rview *v = &rview[i];
+		if (!v->used) continue;
+		if (!v->seen) v->unob = v->trusted = 0;	/* shown nowhere any more */
+		rview_send(v);
+		if (!v->seen) v->used = 0;
+	}
+}
+int wsd_remote_view_token_valid(uint32_t ctx, uint64_t token)
+{
+	for (int i = 0; i < RVIEWS; i++) if (rview[i].used && rview[i].ctx == ctx && rview[i].sent_unob) return rview[i].since <= token;
+	return 0;
 }
 
 /* the client of a pid (the render server knows its clients by pid) */
@@ -2052,6 +2102,7 @@ int main(int argc, char **argv)
 			}
 		}
 		{ int pcx, pcy; ws_cursor_pos(srv, &pcx, &pcy); sls_scoreboard_set_cursor(pcx, pcy); sls_scoreboard_set_input(ws_server_buttons(srv), ws_server_modifier_flags(srv)); }   /* the cursor, the buttons and the modifiers in the event scoreboard that SkyLight clients read */
+		sls_remote_views_check(srv);                                               /* a remote view that was covered or uncovered: its program is told */
 		sls_menubar_refresh(w, h);                                                 /* the bar of the active application (it may have changed with the key window) */
 		if (vnc_ls >= 0 && wsd_vnc_backlog()) wsd_vnc_flush();                      /* a slow viewer: keep draining its queue between other work */
 		if (vnc_ls >= 0) {                                                         /* update the viewer when it asked and something moved or changed */

@@ -103,6 +103,14 @@ int sls_tap_filter_key(int key, int down);                                  /* 1
 void sls_tap_post_result(uint32_t tap_id, uint32_t seq, const uint8_t *data, size_t n);
 int sls_transition_poll(void);                                                 /* ends the due transitions; ms until the next one, -1 when none */
 int sls_tap_poll(void);                                                      /* ms until a held event times out, -1 when none */
+/* remote views (wsd.c keeps what the owners were told; src/sls_carender.c looks at the screen) */
+void wsd_remote_views_begin(void);
+void wsd_remote_view_state(uint32_t owner, uint32_t ctx, int unobscured, int trusted);
+void wsd_remote_views_end(void);
+int wsd_remote_view_token_valid(uint32_t ctx, uint64_t token);
+struct ws_server;
+void sls_remote_views_check(ws_server *srv);
+int wsd_may_trust_for_obscuring(conn *c);
 /* CoreAnimation render server (src/sls_carender.c) */
 int wsd_ca_listen(const char *path);                                         /* the listening descriptor, -1 on failure */
 int wsd_ca_accept(int ls);                                                   /* the descriptor of a new client to watch, -1 if none */

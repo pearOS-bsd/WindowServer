@@ -136,7 +136,11 @@ int ws_set_window_warp(ws_server *, ws_wid, int cols, int rows, const float *mes
 int ws_window_warp(ws_server *, ws_wid, int *cols, int *rows);
 int ws_set_window_brightness(ws_server *, ws_wid, float brightness);
 int ws_window_brightness(ws_server *, ws_wid, float *brightness);
-ws_wid ws_find_window(ws_server *, int x, int y);            /* topmost on-screen at point */
+ws_wid ws_find_window(ws_server *, int x, int y);
+int ws_set_window_trusted_for_obscuring(ws_server *, ws_wid, int on);	/* SLSWindowSetTrustedForObscuring: the window does not count as covering a remote view (the Dock's) */            /* topmost on-screen at point */
+/* remote views (development/REMOTE-VIEWS.md): is anything drawn over the screen rectangle r above the window shown_in (the window that holds the picture)?  1 when covered, off the screen, or shown_in is out */
+int ws_window_rect_obscured(ws_server *, ws_wid shown_in, ws_rect r, ws_wid *by);
+int ws_window_drawn_trusted(ws_server *, ws_wid);           /* 1 when the window is drawn as it is: opaque alpha, no warp, transform, filter, brightness or clip */
 int ws_window_set_space(ws_server *, ws_wid id, uint32_t space);   /* 0: the desktop; else a full-screen space */
 void ws_server_set_space(ws_server *, uint32_t space);              /* the space on the screen */
 uint32_t ws_server_space(const ws_server *);

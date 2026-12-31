@@ -1411,6 +1411,9 @@ static float *lanczos_resize(const img_t *im, int dw, int dh)
 }
 static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth, int pflip, double ph);
 static ca_host painted_host[16]; static int npainted_host;	/* see ca_painted_hosts */
+/* The picture of each host as the hosted context left it: what differs at the end of the paint was drawn over it by the tree that hosts it (the window server of the Mac takes the unobscured shape of a
+ * hosted layer from the render server, layers above it included: development/REMOTE-VIEWS.md) */
+static uint8_t *host_snap[16]; static int host_split[16]; static const uint8_t *host_root_px;
 int ca_painted_hosts(ca_host *out, int max) { int n = npainted_host < max ? npainted_host : max; memcpy(out, painted_host, (size_t)n * sizeof *out); return n; }
 #define DEFER_MAX 64
 typedef struct { uint64_t id; double ox, oy, pbx, pby, op; int depth, pflip; double ph; uint64_t flush; int done; } defer_t;
@@ -1571,6 +1574,32 @@ static void pocket_effect(ca_canvas *win, layer_t *bl, int bx, int by, int iw, i
 }
 static double flipped_y(double ph, double fy, double pby, double h) { return ph - (fy - pby + h); }
 /* pflip, ph: the parent has geometryFlipped (bit 0x800 of the word at pod offset 8: NSHostingView's backing layer has it, its children measure y from the top) and this height */
+static void host_snapshot(const ca_canvas *win, int n)
+{
+	ca_host *h = &painted_host[n];
+	/* clipped by a masksToBounds layer, outside the canvas, or painted into a picture of its own (a blur): not what the hosted context drew */
+	if (win->px != host_root_px || h->w <= 0 || h->h <= 0 || h->x < 0 || h->y < 0 || h->x + h->w > win->w || h->y + h->h > win->h || (win->clip && (h->x < win->cx0 || h->y < win->cy0 || h->x + h->w > win->cx1 || h->y + h->h > win->cy1))) { h->covered = 1; return; }
+	if (!(host_snap[n] = malloc((size_t)h->w * h->h * 4))) { h->covered = 1; return; }
+	for (int y = 0; y < h->h; y++) memcpy(host_snap[n] + (size_t)y * h->w * 4, win->px + (size_t)(h->y + y) * win->stride + (size_t)h->x * 4, (size_t)h->w * 4);
+	host_split[n] = split_done;
+}
+static void host_compare(const ca_canvas *win)
+{
+	for (int n = 0; n < npainted_host; n++) {
+		ca_host *h = &painted_host[n];
+		if (!host_snap[n]) continue;
+		int moved = split_under && split_done && !host_split[n];	/* the canvas moved under a glass backdrop after the host was drawn: nothing may have been drawn above it since */
+		for (int y = 0; y < h->h && !h->covered; y++) {
+			const uint8_t *was = host_snap[n] + (size_t)y * h->w * 4, *now = win->px + (size_t)(h->y + y) * win->stride + (size_t)h->x * 4;
+			if (!moved) h->covered = memcmp(was, now, (size_t)h->w * 4) != 0;
+			else {
+				h->covered = memcmp(was, split_under + (size_t)(h->y + y) * split_ustride + (size_t)h->x * 4, (size_t)h->w * 4) != 0;
+				for (int x = 0; x < h->w && !h->covered; x++) h->covered = now[x * 4 + 3] != 0;
+			}
+		}
+		free(host_snap[n]); host_snap[n] = NULL;
+	}
+}
 static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, double pbx, double pby, double op, int depth, int pflip, double ph)
 {
 	layer_t *l = find(id);
@@ -1778,8 +1807,9 @@ static void paint_layer_f(ca_canvas *win, uint64_t id, double ox, double oy, dou
 	if (l->hostctx && op2 > 0) {		/* a CALayerHost: the root layer of the hosted context, at this layer's origin */
 		struct scene *sv = S; uint32_t hc = l->hostctx;
 		for (int k = 0; k < nscenes; k++) for (int j = 0; j < scenes[k]->nroots; j++) if (scenes[k]->roots[j].used && scenes[k]->roots[j].ctx == hc && !(scenes[k] == sv && scenes[k]->roots[j].id == id)) {
-			S = scenes[k]; { layer_t *hb = find(S->roots[j].id); if (hb && npainted_host < 16) painted_host[npainted_host++] = (ca_host){ hc, (int)x, (int)(H - (y + hb->h)), (int)hb->w, (int)hb->h }; }	/* for the events: the pointer and the keyboard over this rectangle belong to the hosted context's program */
+			S = scenes[k]; int hn = -1; { layer_t *hb = find(S->roots[j].id); if (hb && npainted_host < 16) { hn = npainted_host++; painted_host[hn] = (ca_host){ hc, (int)x, (int)(H - (y + hb->h)), (int)hb->w, (int)hb->h, 0, op2 < 0.999 }; host_snap[hn] = NULL; } }	/* for the events: the pointer and the keyboard over this rectangle belong to the hosted context's program */
 			if (getenv("CA_HOST_DEBUG")) { layer_t *hr = find(S->roots[j].id); if (hr) fprintf(stderr, "ca_scene: host %u at %g,%g (layer %gx%g, canvas %dx%d): root %gx%g dd %g %g %g %g unk2 %#x nsubs %d\n", hc, x, y, l->w, l->h, win->w, win->h, hr->w, hr->h, hr->dd[0], hr->dd[1], hr->dd[2], hr->dd[3], hr->unk[2], hr->nsubs); for (int q = 0; q < hr->nsubs && q < 2; q++) { layer_t *hc2 = find(hr->subs[q]); if (hc2) fprintf(stderr, "ca_scene:   sub %gx%g dd %g %g %g %g unk %#x %#x %#x %#x nsubs %d\n", hc2->w, hc2->h, hc2->dd[0], hc2->dd[1], hc2->dd[2], hc2->dd[3], hc2->unk[0], hc2->unk[1], hc2->unk[2], hc2->unk[3], hc2->nsubs); } } paint_layer_f(win, S->roots[j].id, x, y, 0, 0, op2, depth + 1, 0, 0); S = sv;
+			if (hn >= 0) host_snapshot(win, hn);
 		}
 		l = find(id);
 		if (!l) { win->plusl = saved_pl; win->clip = saved_clip; win->cx0 = scx0; win->cy0 = scy0; win->cx1 = scx1; win->cy1 = scy1; return; }
@@ -1961,7 +1991,9 @@ void ca_paint_root(int scene, int i, uint8_t *bgra, int w_, int h_, int stride)
 		fprintf(stderr, "ca_scene: scene layers %d: %d sized, %d with a colour (%d visible), %d with an image, %d SDF element, %d SDF, %d backdrop\n", nL, nsized, ncol, nvis, nimg, ncls[0], ncls[1], ncls[2]);
 	}
 	cham_seen = 0;
+	host_root_px = cv.px;
 	paint_layer(&cv, S->roots[i].id, 0, 0, 0, 0, 1.0, 0);
+	host_compare(&cv); host_root_px = NULL;
 	S->roots[i].cham = cham_seen; S->roots[i].cham_col = cham_have ? ((int)(cham_rgb[0] * 255 + 0.5) << 16 | (int)(cham_rgb[1] * 255 + 0.5) << 8 | (int)(cham_rgb[2] * 255 + 0.5)) : -1;
 }
 /* every scene over a dark background (opaque): for a viewer that shows the whole stream in one picture */

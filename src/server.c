@@ -18,6 +18,7 @@ typedef struct {
 	ws_rect *gclip; int ngclip;   /* SetWindowListGlobalClipShape: screen rectangles the window is cut to */
 	uint32_t fade_prop;     /* SetWindowListFadeProperties: the property word of the window's fade (kept, not interpreted) */
 	float brightness;       /* SetWindowListBrightness: the colour is multiplied by it (1 = unchanged); software compositor */
+	int trusted_obscuring;  /* SetTrustedForObscuring: does not count as covering a remote view */
 	float sys_alpha;        /* SetWindowListSystemAlpha: multiplies the alpha (fades done by the system); 1 by default */
 	int syslevel;           /* SetWindowListSystemLevel class, kept */
 	int on_screen;
@@ -819,6 +820,62 @@ static size_t sorted(ws_server *s, window **out)
 	for (size_t i = 0; i < s->n; i++) if (s->win[i].on_screen && space_shown(s, &s->win[i])) out[n++] = &s->win[i];
 	qsort(out, n, sizeof *out, back_to_front);
 	return n;
+}
+
+int ws_set_window_trusted_for_obscuring(ws_server *s, ws_wid id, int on)
+{
+	window *w = get(s, id);
+	if (!w) return -1;
+	w->trusted_obscuring = !!on;
+	return 0;
+}
+
+int ws_window_drawn_trusted(ws_server *s, ws_wid id)
+{
+	window *w = get(s, id);
+	return w && EFFV(s, w) >= 0.999f && !w->mesh && !w->has_xf && w->brightness == 1.0f && !w->filter && !w->ngclip;
+}
+
+/* The window server of the Mac takes from the region of a remote view the frame shape of every window above it (SkyLight, create_frame_shape_above_for_window): transparent pixels count too, only the
+ * picture decides for nobody.  Here one window of the Mac is a client window plus its render windows (owner 0; those bound to no window have no counterpart on the Mac and fill the screen), so a
+ * render window counts where it has pixels, a client window by its frame.  A window drawn through a warp or a transform can be anywhere: it covers. */
+int ws_window_rect_obscured(ws_server *s, ws_wid shown_in, ws_rect r, ws_wid *by)
+{
+	if (by) *by = 0;
+	if (r.w <= 0 || r.h <= 0 || r.x < 0 || r.y < 0 || r.x + r.w > s->w || r.y + r.h > s->h) return 1;
+	window **v = malloc((s->n + 1) * sizeof *v);
+	if (!v) return 1;
+	size_t n = sorted(s, v), i = 0;
+	while (i < n && v[i]->id != shown_in) i++;
+	int covered = i == n;
+	for (i++; !covered && i < n; i++) {
+		window *w = v[i], *of = w->owner ? NULL : get(s, sls_render_bound_window(w->id));
+		if (w->trusted_obscuring || (of && of->trusted_obscuring)) continue;	/* create_frame_shape_above_for_window, the trusted variant */
+		if (w->mesh || w->has_xf) covered = EFFA(w) > 0;
+		else {
+			int x0 = r.x > w->frame.x ? r.x : (int)w->frame.x, y0 = r.y > w->frame.y ? r.y : (int)w->frame.y;
+			int x1 = r.x + r.w < w->frame.x + w->frame.w ? r.x + r.w : (int)(w->frame.x + w->frame.w), y1 = r.y + r.h < w->frame.y + w->frame.h ? r.y + r.h : (int)(w->frame.y + w->frame.h);
+			if (x1 <= x0 || y1 <= y0) continue;
+			if (!w->owner) {
+				const ws_surface *px = (w->content && w->committed) ? (w->front ? w->front : w->content) : w->backing;
+				if (w->nglass > 0 || w->blur_radius > 0) covered = 1;
+				else if (px && px->px && EFFV(s, w) > 0) {
+					int bx = (int)w->frame.x, by0 = (int)w->frame.y;
+					for (int y = y0; y < y1 && !covered && y - by0 < px->h; y++)
+						for (int x = x0; x < x1 && x - bx < px->w; x++)
+							if (px->px[(size_t)(y - by0) * px->stride + (size_t)(x - bx) * 4 + 3]) { covered = 1; break; }
+				}
+			} else if (w->nshape) {
+				for (int k = 0; k < w->nshape && !covered; k++) {
+					ws_rect q = w->shape[k];
+					covered = x0 < w->frame.x + q.x + q.w && x1 > w->frame.x + q.x && y0 < w->frame.y + q.y + q.h && y1 > w->frame.y + q.y;
+				}
+			} else covered = 1;
+		}
+		if (covered && by) *by = w->id;
+	}
+	free(v);
+	return covered;
 }
 
 ws_wid ws_find_window(ws_server *s, int x, int y)
