@@ -105,7 +105,7 @@ int sls_transition_poll(void);                                                 /
 int sls_tap_poll(void);                                                      /* ms until a held event times out, -1 when none */
 /* remote views (wsd.c keeps what the owners were told; src/sls_carender.c looks at the screen) */
 void wsd_remote_views_begin(void);
-void wsd_remote_view_state(uint32_t owner, uint32_t ctx, int unobscured, int trusted);
+void wsd_remote_view_state(uint32_t owner, uint32_t ctx, int shown, int unobscured, int trusted);
 void wsd_remote_views_end(void);
 int wsd_remote_view_token_valid(uint32_t ctx, uint64_t token);
 struct ws_server;

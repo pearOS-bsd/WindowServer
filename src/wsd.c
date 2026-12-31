@@ -1434,10 +1434,10 @@ void wsd_window_visible(conn *c, uint32_t wid)
  * {context, 3: the event shape is valid}, 1343 / 1344 (drawn trusted / not) {context}, 1319 / 1318 (unobscured / obscured) {context, 0, the 64-bit time since which it is unobscured, 0 when it is not}.
  * Sent when the state changes, to an owner that listens for 1319 (its view is set up by then).  The state is looked at again by sls_remote_views_check (SkyLight server/sls_carender.c). */
 #define RVIEWS 64
-static struct rview { uint32_t conn, ctx; uint64_t since; uint8_t used, seen, unob, trusted, sent_unob, sent_trusted; } rview[RVIEWS];
+static struct rview { uint32_t conn, ctx; uint64_t since; uint8_t used, seen, placed, unob, trusted, sent_unob, sent_trusted; } rview[RVIEWS];
 static uint64_t rview_now(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec; }
-void wsd_remote_views_begin(void) { for (int i = 0; i < RVIEWS; i++) rview[i].seen = 0; }
-void wsd_remote_view_state(uint32_t owner, uint32_t ctx, int unobscured, int trusted)
+void wsd_remote_views_begin(void) { for (int i = 0; i < RVIEWS; i++) rview[i].seen = rview[i].placed = 0; }
+void wsd_remote_view_state(uint32_t owner, uint32_t ctx, int shown, int unobscured, int trusted)
 {
 	struct rview *v = NULL, *empty = NULL;
 	for (int i = 0; i < RVIEWS && !v; i++) if (rview[i].used && rview[i].conn == owner && rview[i].ctx == ctx) v = &rview[i]; else if (!rview[i].used && !empty) empty = &rview[i];
@@ -1451,7 +1451,9 @@ void wsd_remote_view_state(uint32_t owner, uint32_t ctx, int unobscured, int tru
 		uint8_t rec[20]; uint32_t type = 818; memset(rec, 0, sizeof rec); memcpy(rec, &type, 4); memcpy(rec + 12, status, 8);	/* 818: a notify procedure of the process (SLSInstallRemoteContextNotificationHandlerV2), sent without asking the interest list */
 		wsd_datagram_push(c, 1, rec, sizeof rec);
 	}
-	if (!v->seen) { v->seen = 1; v->unob = 1; v->trusted = 1; }
+	v->seen = 1;
+	if (!shown) return;	/* a window that is not on the screen is no place where the view is: it neither covers it nor makes it usable */
+	if (!v->placed) { v->placed = 1; v->unob = 1; v->trusted = 1; }
 	v->unob &= !!unobscured; v->trusted &= !!trusted;	/* shown twice: every place has to be clean */
 }
 static void rview_send(struct rview *v)
@@ -1471,7 +1473,7 @@ void wsd_remote_views_end(void)
 	for (int i = 0; i < RVIEWS; i++) {
 		struct rview *v = &rview[i];
 		if (!v->used) continue;
-		if (!v->seen) v->unob = v->trusted = 0;	/* shown nowhere any more */
+		if (!v->placed) v->unob = v->trusted = 0;	/* on the screen nowhere */
 		rview_send(v);
 		if (!v->seen) v->used = 0;
 	}
