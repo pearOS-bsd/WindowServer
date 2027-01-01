@@ -8,6 +8,9 @@
 #include <sys/extattr.h>
 #include <sys/user.h>
 #include <unistd.h>
+#elif defined(__APPLE__)
+#include <sys/xattr.h>
+#include <libproc.h>
 #endif
 
 #define MAXOWN 16
@@ -35,13 +38,23 @@ static int ind_set(uint32_t owner, int kind, int on)
 	return 1;
 }
 
+/* the entitlement is the attribute com.apple.rootless.entitlements of the protected executable (SIP.md): of the system namespace on FreeBSD, an extended attribute of that
+ * name for a Mac program (darwinator serves it from there) */
 static int default_entitled(int pid, int kind)
 {
-#ifdef __FreeBSD__
+#if defined(__FreeBSD__) || defined(__APPLE__)
+	char val[512];
+	ssize_t r;
 	if (pid <= 0) return 0;
+#ifdef __FreeBSD__
 	int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, pid }; char path[1024]; size_t n = sizeof path;
 	if (sysctl(mib, 4, path, &n, NULL, 0) != 0) return 0;
-	char val[512]; ssize_t r = extattr_get_file(path, EXTATTR_NAMESPACE_SYSTEM, "com.apple.rootless.entitlements", val, sizeof val - 1);
+	r = extattr_get_file(path, EXTATTR_NAMESPACE_SYSTEM, "com.apple.rootless.entitlements", val, sizeof val - 1);
+#else
+	char path[PROC_PIDPATHINFO_MAXSIZE];
+	if (proc_pidpath(pid, path, sizeof path) <= 0) return 0;
+	r = getxattr(path, "com.apple.rootless.entitlements", val, sizeof val - 1, 0, 0);
+#endif
 	if (r <= 0) return 0;
 	val[r] = 0;
 	const char *want = kind == WS_IND_CAMERA ? "com.apple.private.camera" : "com.apple.private.microphone";

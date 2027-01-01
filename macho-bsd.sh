@@ -13,7 +13,7 @@ mkdir -p "$O/o" "$O/hdr"; cp /usr/include/zlib.h /usr/include/zconf.h "$W/xnu/li
 [ -d "$W/CommonCrypto" ] || git clone -q --depth 1 https://github.com/apple-oss-distributions/CommonCrypto "$W/CommonCrypto"	# vnc.c
 mkdir -p "$O/hdr/CommonCrypto"; cp "$W"/CommonCrypto/include/*.h "$O/hdr/CommonCrypto/"
 FL="--target=x86_64-apple-macosx14.0 -O2 -std=c99 -nostdinc -isystem $RES -isystem $I -isystem $O/hdr -I$R/include -I$R/src -I$SKYLIGHT/include -I$SKYLIGHT/server -I$METAL/client -I$IOKIT/include
- -DXNU_PLATFORM_MacOSX -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE -DWS_DARWIN_ON_BSD -DWS_KMS -DWS_BRIDGE -fblocks -fno-stack-protector -D_FORTIFY_SOURCE=0 -Wno-nullability-completeness -Wno-availability -Wno-deprecated-declarations"
+ -DXNU_PLATFORM_MacOSX -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE -DWS_DARWIN_ON_BSD -DWS_KMS -DWS_BRIDGE -DWS_MACH_SERVICES -fblocks -fno-stack-protector -D_FORTIFY_SOURCE=0 -Wno-nullability-completeness -Wno-availability -Wno-deprecated-declarations"
 # the sources are the Makefile's: one list
 SRC="$(gmake -s -C "$R" macho-sources SKYLIGHT="$SKYLIGHT" METAL="$METAL" IOKIT="$IOKIT")"
 OBJ=""
