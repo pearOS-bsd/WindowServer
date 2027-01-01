@@ -285,6 +285,8 @@ As a service: pearOS has no rc(8).  The image starts the server from the launchd
 
 Being moved, not the default.  `sh test/macho/build.sh DIR` on macOS builds the server and its protocol tests, `sh DIR/test/macho/check.sh` runs them on pearOS;
 `make macho` builds the server with the `-b bridge` display backend, which needs the FreeBSD helper (`gmake WindowServerDisplay`, `include/ws_display.h`).
+It takes the keyboard, mouse and touchpad as the Mac's window server does, by hosting the HID event system of IOKit.framework (`src/hid_input.c`); the devices come from
+`pear-hid-evdev` (pearOS-bsd/IOKit `hid-evdev`), and the IOKit checkout is next to this one (`IOKIT=`).  See pearOS-bsd/docs `development/WINDOWSERVER-INPUT.md`.
 Stages, results and what is missing: pearOS-bsd/docs `development/WINDOWSERVER-MACHO.md`.
 
 ## Core Animation

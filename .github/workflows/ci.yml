@@ -59,6 +59,8 @@ jobs:
         run: git -C SkyLight fetch -q --depth 1 origin "$GITHUB_REF_NAME" && git -C SkyLight checkout -q FETCH_HEAD || true
       - uses: actions/checkout@v4
         with: { repository: pearOS-bsd/Metal, path: Metal }
+      - uses: actions/checkout@v4
+        with: { repository: pearOS-bsd/IOKit, path: IOKit }
       - name: Build, test and render
         run: |
           make SKYLIGHT=$PWD/SkyLight METAL=$PWD/Metal
@@ -75,7 +77,7 @@ jobs:
       # sequenced-packet local sockets, and this runner no darwinator.  (A step of this job: a second macOS runner was hard to get.)
       - name: Build as the Mac program of pearOS (x86_64)
         run: |
-          SKYLIGHT=$PWD/SkyLight METAL=$PWD/Metal sh test/macho/build.sh "$RUNNER_TEMP/macho"
+          SKYLIGHT=$PWD/SkyLight METAL=$PWD/Metal IOKIT=$PWD/IOKit sh test/macho/build.sh "$RUNNER_TEMP/macho"
           file "$RUNNER_TEMP/macho/WindowServer" | grep "Mach-O 64-bit executable x86_64"
           tar czf windowserver-macho.tgz -C "$RUNNER_TEMP/macho" .
       - uses: actions/upload-artifact@v4
