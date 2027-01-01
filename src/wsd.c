@@ -28,7 +28,6 @@
 #include "wsd_priv.h"
 #include "peer.h"
 #include "ws_mach_front.h"
-#include "ws_mach_front.h"
 #include "sls_menubar.h"
 #include "sls_statusbar.h"
 #include <errno.h>
@@ -84,7 +83,6 @@ int wsd_dirty;
 static void cursors_owner_cleanup(uint32_t owner);
 int wsd_vnc_read(ws_server *srv, ws_input *in, int sw, int sh, const char *name);
 static int fps_overlay;        /* -F: draw the system-wide frame rate on the screen */
-static int mach_services;      /* -m: the Mac's Mach services are this program's own (src/mach_front.c) */
 static int mach_services;      /* -m: the Mac's Mach services are this program's own (src/mach_front.c) */
 static int test_mode;          /* -t: enables the private test requests (screenshot to a file, input injection, quit) */
 static uint8_t rbuf[WS_IPC_RECV_CAP];        /* receive buffer: requests are parsed in place, nothing is allocated per message */
@@ -1729,9 +1727,7 @@ static int dispatch(conn *c, uint8_t *buf, size_t len, int *fds, int nfds)
 	if (set < 0) { const char *e = getenv("WSD_OPSET"); set = e && atoi(e) == 26 ? 26 : 27; }
 	if (len >= 28 && h0->msgh_id == 0x50494400) {			/* the hello of the front of the Mach programs (wsbridge): the pid of the client that this socket belongs to (the peer of the socket is the front itself) */
 		if (mach_services && (len < 40 || rd32(buf, 0x20) != (uint32_t)ws_mach_cookie || rd32(buf, 0x24) != (uint32_t)(ws_mach_cookie >> 32))) return -1;	/* with the Mac's services of its own no other program may speak for a process */
-		if (mach_services && (len < 40 || rd32(buf, 0x20) != (uint32_t)ws_mach_cookie || rd32(buf, 0x24) != (uint32_t)(ws_mach_cookie >> 32))) return -1;	/* with the Mac's services of its own no other program may speak for a process */
 		c->cpid = (int)rd32(buf, 0x18); c->dock = 0;
-		if (mach_services) c->uid = (uid_t)rd32(buf, 0x1c);		/* the account of the client, from the audit token of its message */
 		if (mach_services) c->uid = (uid_t)rd32(buf, 0x1c);		/* the account of the client, from the audit token of its message */
 		if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer: conn %u is the process %d\n", c->id, c->cpid);
 		return 0;
@@ -1902,7 +1898,6 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-n") && i + 1 < argc) render_node = argv[++i];
 		else if (!strcmp(argv[i], "-t")) test_mode = 1;
 		else if (!strcmp(argv[i], "-m")) mach_services = 1;                                 /* the Mac's Mach services (a Mach-O build only) */
-		else if (!strcmp(argv[i], "-m")) mach_services = 1;                                 /* the Mac's Mach services (a Mach-O build only) */
 		else if (!strcmp(argv[i], "-F")) fps_overlay = 1;                                  /* the frame rate in the top right corner (also WSD_FPS=1) */
 		else if (!strcmp(argv[i], "-S")) sandbox = 1;
 		else if (!strcmp(argv[i], "-V") && i + 1 < argc) vnc_port = atoi(argv[++i]);
@@ -1985,13 +1980,6 @@ int main(int argc, char **argv)
 		fprintf(stderr, "WindowServer: VNC on 127.0.0.1:%d%s\n", vnc_port, pw && *pw ? " (password)" : " (no password)");
 	}
 	fprintf(stderr, "WindowServer: %dx%d, backend %s, listening on %s\n", w, h, backend, path);
-	if (mach_services) {
-#ifdef WS_MACH_SERVICES
-		if (ws_mach_front_start(path) != 0) { fprintf(stderr, "WindowServer: cannot serve the Mach services\n"); return 1; }
-#else
-		fprintf(stderr, "WindowServer: -m: built without the Mach services (make macho)\n"); return 1;
-#endif
-	}
 	if (mach_services) {
 #ifdef WS_MACH_SERVICES
 		if (ws_mach_front_start(path) != 0) { fprintf(stderr, "WindowServer: cannot serve the Mach services\n"); return 1; }
