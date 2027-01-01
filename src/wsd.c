@@ -1903,7 +1903,11 @@ int main(int argc, char **argv)
 	int hw_cursor = 0;                          /* the cursor lives on the hardware plane: moving it needs no frame */
 	uint64_t last_gen = ~0ULL; uint32_t last_cursor_serial = ~0u; int last_cx = -1, last_cy = -1;
 	int vt_ok = 0, vt_active = 1;               /* console switching: vt_active is 0 while another VT is in front */
-	if (!strcmp(backend, "kms")) {
+	if (!strcmp(backend, "kms")
+#ifdef WS_BRIDGE
+	    || !strcmp(backend, "bridge")		/* -b bridge -c SOCKET: the display helper (src/backend_bridge.c) */
+#endif
+	    ) {
 		kms = ws_kms_open(card, &w, &h);
 		if (!kms) { fprintf(stderr, "WindowServer: cannot open KMS device %s\n", card); return 1; }
 		input = ws_evdev_open("/dev/input");

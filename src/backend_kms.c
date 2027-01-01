@@ -23,7 +23,7 @@ struct ws_kms {
 	int fd;
 	uint32_t crtc, conn;
 	drmModeModeInfo mode;
-	struct { uint32_t handle, fb; size_t size; ws_surface *s; } buf[2];
+	struct { uint32_t handle, fb; size_t size; ws_surface *s; uint64_t offset; } buf[2];
 	int front, flip_pending;
 	drmModeCrtc *saved;
 	struct { uint32_t handle; uint8_t *map; size_t size; uint32_t w, h; int on; } cur;   /* hardware cursor buffer */
@@ -68,7 +68,7 @@ static int make_buf(ws_kms *k, int i)
 	ws_surface *s = calloc(1, sizeof *s);
 	if (!s) return -1;
 	s->w = (int)c.width; s->h = (int)c.height; s->stride = c.pitch; s->px = p; s->map = p; s->maplen = c.size;
-	k->buf[i].s = s;
+	k->buf[i].s = s; k->buf[i].offset = m.offset;
 	return 0;
 }
 
@@ -109,6 +109,13 @@ int ws_kms_fd(ws_kms *k) { return k->fd; }
 ws_surface *ws_kms_back(ws_kms *k) { return k->buf[1 - k->front].s; }
 
 int ws_kms_present_ready(ws_kms *k) { return !k->flip_pending; }
+int ws_kms_flips(ws_kms *k) { (void)k; return 1; }
+int ws_kms_buffer(ws_kms *k, int i, int *fd, uint64_t *offset, uint64_t *size, uint32_t *stride, int *back)
+{
+	if (i < 0 || i > 1 || !k->buf[i].s) return -1;
+	*fd = k->fd; *offset = k->buf[i].offset; *size = k->buf[i].size; *stride = (uint32_t)k->buf[i].s->stride; *back = 1 - k->front;
+	return 0;
+}
 int ws_kms_present(ws_kms *k);
 int ws_kms_present_rect(ws_kms *k, int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; return ws_kms_present(k); }
 
@@ -201,12 +208,12 @@ int ws_kms_set_mode(ws_kms *k, int *w, int *h)
 	k->flip_pending = 0;
 	drmModeModeInfo old_mode = k->mode, nm = c->modes[pick_mode(c)];
 	drmModeFreeConnector(c);
-	struct { uint32_t handle, fb; size_t size; ws_surface *s; } old[2] = { { k->buf[0].handle, k->buf[0].fb, k->buf[0].size, k->buf[0].s }, { k->buf[1].handle, k->buf[1].fb, k->buf[1].size, k->buf[1].s } };
+	struct { uint32_t handle, fb; size_t size; ws_surface *s; uint64_t offset; } old[2] = { { k->buf[0].handle, k->buf[0].fb, k->buf[0].size, k->buf[0].s, k->buf[0].offset }, { k->buf[1].handle, k->buf[1].fb, k->buf[1].size, k->buf[1].s, k->buf[1].offset } };
 	k->mode = nm;
 	if (make_buf(k, 0) || make_buf(k, 1) || drmModeSetCrtc(k->fd, k->crtc, k->buf[0].fb, 0, 0, &k->conn, 1, &k->mode)) {
 		free_buf(k, 0); free_buf(k, 1);                         /* whatever was made of the new ones */
 		k->mode = old_mode;
-		for (int i = 0; i < 2; i++) { k->buf[i].handle = old[i].handle; k->buf[i].fb = old[i].fb; k->buf[i].size = old[i].size; k->buf[i].s = old[i].s; }
+		for (int i = 0; i < 2; i++) { k->buf[i].handle = old[i].handle; k->buf[i].fb = old[i].fb; k->buf[i].size = old[i].size; k->buf[i].s = old[i].s; k->buf[i].offset = old[i].offset; }
 		return -1;
 	}
 	for (int i = 0; i < 2; i++) {                               /* release the old buffers (the mode set no longer scans them out) */

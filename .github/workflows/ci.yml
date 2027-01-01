@@ -35,6 +35,11 @@ jobs:
             gmake $SK
             gmake $SK check
             gmake $SK demo OUT=freebsd-sw
+            # the display helper of the Mach-O WindowServer, and WindowServer drawing through it
+            pkg install -y libdrm
+            gmake $SK WindowServerDisplay WindowServerDisplay.fb display-mem
+            gmake $SK bridge
+            sh test/run_display.sh
             ls -l *.png *.ppm || true
       - uses: actions/upload-artifact@v4
         if: always()

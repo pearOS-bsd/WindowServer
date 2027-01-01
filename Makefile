@@ -22,12 +22,25 @@ all: WindowServer test_bplist test_window test_interactive test_robust test_comp
 WindowServer: $(CORE) src/indicator.c $(EXTRA_SRC) $(FAMILIES) src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(HDRS)
 	$(CC) $(CFLAGS) $(EXTRA_CFLAGS) -o $@ $(CORE) src/indicator.c $(EXTRA_SRC) $(FAMILIES) src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(EXTRA_LIBS) $(LDLIBS) $$([ "$$(uname -s)" = Darwin ] || echo -lcrypto) -lz
 
-# WindowServer as a Mac (Mach-O) program: the portable core (server, software compositor, SkyLight handlers; headless), built on macOS, run on pearOS under darwinator
+# WindowServer as a Mac (Mach-O) program: the portable core (server, software compositor, SkyLight handlers; headless, or -b bridge), built on macOS, run on pearOS under darwinator
 # next to the FreeBSD WindowServer, which stays the default (docs development/WINDOWSERVER-MACHO.md). WS_DARWIN_ON_BSD: the same sequenced packets as native clients.
 MACHO_ARCH ?= x86_64
 macho: WindowServer.macho
-WindowServer.macho: $(CORE) src/indicator.c $(FAMILIES) src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(HDRS)
-	$(CC) -arch $(MACHO_ARCH) -mmacosx-version-min=14.0 $(CFLAGS) -DWS_DARWIN_ON_BSD -o $@ $(CORE) src/indicator.c $(FAMILIES) src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(LDLIBS) -lz
+WindowServer.macho: $(CORE) src/indicator.c $(FAMILIES) src/backend_bridge.c src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(HDRS) include/ws_display.h
+	$(CC) -arch $(MACHO_ARCH) -mmacosx-version-min=14.0 $(CFLAGS) -DWS_DARWIN_ON_BSD -DWS_KMS -DWS_BRIDGE -o $@ $(CORE) src/indicator.c $(FAMILIES) src/backend_bridge.c src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(LDLIBS) -lz
+
+# The display helper of a WindowServer that is a Mac program (display/displayd.c, include/ws_display.h), FreeBSD: kms needs libdrm, .fb the vt(4) framebuffer, .mem is a display in memory for tests.
+DISPLAY_SRC = display/displayd.c src/ipc.c src/buffer.c src/compositor_sw.c src/region.c
+display-mem: WindowServerDisplay.mem
+WindowServerDisplay.mem: $(DISPLAY_SRC) display/display_mem.c include/ws_display.h include/ws_backend.h
+	$(CC) $(CFLAGS) -DWS_KMS -o $@ $(DISPLAY_SRC) display/display_mem.c $(LDLIBS)
+WindowServerDisplay: $(DISPLAY_SRC) src/backend_kms.c include/ws_display.h include/ws_backend.h
+	$(CC) $(CFLAGS) -DWS_KMS `pkg-config --cflags libdrm` -o $@ $(DISPLAY_SRC) src/backend_kms.c `pkg-config --libs libdrm` $(LDLIBS)
+WindowServerDisplay.fb: $(DISPLAY_SRC) src/backend_fb.c include/ws_display.h include/ws_backend.h
+	$(CC) $(CFLAGS) -DWS_KMS -DWS_FB -o $@ $(DISPLAY_SRC) src/backend_fb.c $(LDLIBS)
+# WindowServer drawing through the helper (-b bridge).  Built natively this is how the bridge backend is tested (test/run_display.sh)
+bridge: clean
+	$(MAKE) WindowServer wsshot EXTRA_SRC=src/backend_bridge.c EXTRA_CFLAGS="-DWS_KMS -DWS_BRIDGE"
 
 test_interactive: src/client.c src/compositor_sw.c src/region.c src/ipc.c src/evrec.c src/buffer.c test/test_interactive.c $(HDRS)
 	$(CC) $(CFLAGS) $(EXTRA_CFLAGS) -o $@ src/client.c src/compositor_sw.c src/region.c src/ipc.c src/evrec.c src/buffer.c test/test_interactive.c $(EXTRA_LIBS) $(LDLIBS)
