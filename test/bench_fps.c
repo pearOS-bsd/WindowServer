@@ -13,17 +13,19 @@ int main(void)
 {
 	ws_conn *c = ws_connect(NULL); if (!c) { printf("no connection\n"); return 1; }
 	int sw = 1280, sh = 800, secs = getenv("BENCH_SECONDS") ? atoi(getenv("BENCH_SECONDS")) : 8; ws_conn_screen(c, &sw, &sh);
+	int plain = getenv("BENCH_PLAIN") != NULL;	/* opaque windows without shadow or glass: the scene of probe/macho-bridge */
 	int nwin = getenv("BENCH_WINDOWS") ? atoi(getenv("BENCH_WINDOWS")) : 4; if (nwin < 1) nwin = 1; if (nwin > 16) nwin = 16;
 	int ww = getenv("BENCH_WIDTH") ? atoi(getenv("BENCH_WIDTH")) : 560, wh = ww * 380 / 560;
 	ws_win w[16];
 	for (int i = 0; i < nwin; i++) {
 		if (ws_win_create(c, (ws_rect){ 100 + 40 * i, 100 + 30 * i, ww, wh }, 3, &w[i])) { printf("window %d failed\n", i); return 1; }
-		ws_win_shadow(c, &w[i], 12, 1);
-		ws_win_glass(c, &w[i], (ws_rect){ 0, 0, ww, wh }, 18, 0);
+		if (!plain) { ws_win_shadow(c, &w[i], 12, 1); ws_win_glass(c, &w[i], (ws_rect){ 0, 0, ww, wh }, 18, 0); }
 		ws_win_order(c, &w[i], 1, 0);
 	}
 	double t0 = now(), sum_fps = 0, sum_ms = 0; int n = 0; double next = t0 + 1000; unsigned long f0 = 0, f1 = 0; int first = 1;
+	int pace = getenv("BENCH_PACE_MS") ? atoi(getenv("BENCH_PACE_MS")) : 0;	/* a pause after each round of moves: the server composes when the requests stop */
 	while (now() - t0 < secs * 1000.0) {
+		if (pace) usleep(pace * 1000);
 		double t = (now() - t0) / 1000.0;
 		for (int i = 0; i < nwin; i++) ws_win_move(c, &w[i], (int)(sw / 2 - ww / 2 + 220 * cos(t * 1.7 + i * 1.6)), (int)(sh / 2 - wh / 2 + 160 * sin(t * 1.3 + i * 1.6)));
 		if (now() >= next) { double fps, ms; unsigned long fr; if (!ws_fps(c, &fps, &ms, &fr)) { sum_fps += fps; sum_ms += ms; n++; if (first) { f0 = fr; first = 0; } f1 = fr; } next += 1000; }

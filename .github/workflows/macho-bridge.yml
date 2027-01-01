@@ -1,0 +1,34 @@
+name: Mach-O bridge probe
+# probe/macho-bridge: the bridge builds on FreeBSD, the Mac program builds and runs its CPU measure on macOS.  No GPU and no display here:
+# the run through the bridge is a VM test (docs development/WINDOWSERVER-MACHO.md).
+on:
+  push:
+    paths: ['probe/**', '.github/workflows/macho-bridge.yml']
+  pull_request:
+    paths: ['probe/**', '.github/workflows/macho-bridge.yml']
+  workflow_dispatch:
+jobs:
+  freebsd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: WindowServer }
+      - uses: actions/checkout@v4
+        with: { repository: pearOS-bsd/darwinator, path: darwinator }
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: "14.3"
+          arch: x86_64
+          usesh: true
+          prepare: pkg install -y libdrm mesa-libs libglvnd
+          run: make -C WindowServer/probe/macho-bridge freebsd CFLAGS="-O2 -Wall -Wextra -Werror" DARWINATOR="$PWD/darwinator"
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for pearOS (x86_64)
+        run: make -C probe/macho-bridge mac
+      - name: CPU measure on the runner
+        run: make -B -C probe/macho-bridge mac ARCH=arm64 && probe/macho-bridge/pws-probe bench 60
