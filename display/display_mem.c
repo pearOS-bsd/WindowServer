@@ -18,6 +18,8 @@ ws_kms *ws_kms_open(const char *card, int *w, int *h)
 	return k;
 }
 int ws_kms_fd(ws_kms *k) { return k->p[0]; }
+void ws_kms_pause(ws_kms *k) { (void)k; }				/* no console to leave */
+int ws_kms_resume(ws_kms *k) { (void)k; return 0; }
 ws_surface *ws_kms_back(ws_kms *k) { return k->s; }
 int ws_kms_present_ready(ws_kms *k) { (void)k; return 1; }
 int ws_kms_present_rect(ws_kms *k, int x, int y, int w, int h)
