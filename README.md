@@ -281,6 +281,12 @@ wsstart -- your-client     # a private server for this user, stopped when the cl
 As a service: pearOS has no rc(8).  The image starts the server from the launchd job `com.apple.WindowServer` (pearOS-bsd/iso `launchd/`).  Clients find the socket through
 `XDG_RUNTIME_DIR` or `WS_SOCKET`. See `man WindowServer` and `docs/FREEBSD.md`.
 
+## As a Mac (Mach-O) program
+
+Being moved, not the default.  `sh test/macho/build.sh DIR` on macOS builds the server and its protocol tests, `sh DIR/test/macho/check.sh` runs them on pearOS;
+`make macho` builds the server with the `-b bridge` display backend, which needs the FreeBSD helper (`gmake WindowServerDisplay`, `include/ws_display.h`).
+Stages, results and what is missing: pearOS-bsd/docs `development/WINDOWSERVER-MACHO.md`.
+
 ## Core Animation
 
 `quartzcore/` is an implementation of QuartzCore that is checked value by value against Apple's own on a Mac (animations, implicit actions, rendering of scenes), with layer-backed `NSView`s, `NSAnimationContext` and `CAFilter` blur / colour filters. See [quartzcore/README.md](quartzcore/README.md).

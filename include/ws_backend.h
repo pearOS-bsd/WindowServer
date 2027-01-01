@@ -22,6 +22,10 @@ int ws_kms_handle_events(ws_kms *);                         /* call when ws_kms_
 int ws_kms_poll_mode(ws_kms *, int *w, int *h);              /* 1 when the connector's preferred mode differs from the current one (w, h: the new size) */
 int ws_kms_set_mode(ws_kms *, int *w, int *h);               /* switch to it: new buffers, new mode set; 0 on success */
 void ws_kms_close(ws_kms *);
+/* for the display helper (display/displayd.c) */
+int ws_kms_flips(ws_kms *);                                  /* 1: a present is a page flip between two buffers, its end comes through ws_kms_fd */
+/* scan-out buffer i (0, 1) as something another process can map: 0, its descriptor, offset, size and stride, and back: the buffer to draw into.  -1: this backend cannot */
+int ws_kms_buffer(ws_kms *, int i, int *fd, uint64_t *offset, uint64_t *size, uint32_t *stride, int *back);
 
 typedef struct ws_evdev ws_evdev;
 ws_evdev *ws_evdev_open(const char *dir);                   /* opens every /dev/input/event* it can read */

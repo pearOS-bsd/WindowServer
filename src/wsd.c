@@ -26,6 +26,7 @@
 #endif
 #include "sls_wire.h"
 #include "wsd_priv.h"
+#include "peer.h"
 #include "sls_menubar.h"
 #include "sls_statusbar.h"
 #include <errno.h>
@@ -298,19 +299,6 @@ static int do_cursor_get_data(conn *c, const mach_msg_header_t *h, const cursor_
 	memcpy(m + 0x34, v, sizeof v);
 	struct iovec iov[2] = { { m, sizeof m }, { e->px, bytes } };         /* out-of-line data follows the message in the same datagram */
 	return ws_ipc_send(c->fd, iov, 2, NULL, 0);
-}
-
-static int peer_pid(int fd)
-{
-#if defined(__APPLE__)
-	int pid = 0; socklen_t l = sizeof pid;
-	return getsockopt(fd, 0 /* SOL_LOCAL */, 2 /* LOCAL_PEERPID */, &pid, &l) == 0 ? pid : 0;
-#elif defined(__FreeBSD__)
-	struct xucred xu; socklen_t l = sizeof xu;
-	return getsockopt(fd, 0 /* SOL_LOCAL */, LOCAL_PEERCRED, &xu, &l) == 0 ? xu.cr_pid : 0;
-#else
-	(void)fd; return 0;
-#endif
 }
 
 #define conn_by_id wsd_conn_by_id
@@ -622,19 +610,8 @@ static int conn_is_dock(conn *c)
 {
 	if (c->dock) return c->dock > 0;
 	c->dock = -1;
-#ifdef __FreeBSD__
-	struct xucred cr; socklen_t l = sizeof cr; int cpid = c->cpid;
-	if (cpid > 0 || (getsockopt(c->fd, 0, LOCAL_PEERCRED, &cr, &l) == 0 && (cpid = cr.cr_pid) > 0)) {
-		int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, cpid }; char path[1024]; size_t n = sizeof path;
-		const char *b = NULL;
-		if (sysctl(mib, 4, path, &n, NULL, 0) == 0) { b = strrchr(path, '/'); b = b ? b + 1 : path; }
-		else {        /* a program of the Mac (run by darwinator) has no path for the kernel (KERN_PROC_PATHNAME: ENOENT, seen with dtrace on the GPU VM): the command name of its process is its executable's name */
-			struct kinfo_proc kp; size_t kn = sizeof kp; int m2[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, cpid };
-			if (sysctl(m2, 4, &kp, &kn, NULL, 0) == 0 && kn >= sizeof kp) { strncpy(path, kp.ki_comm, sizeof path - 1); path[sizeof path - 1] = 0; b = path; }
-		}
-		if (b && (!strcmp(b, "Dock") || !strcmp(b, "wm-stub") || !strcmp(b, "WindowManager"))) c->dock = 1;                /* wm-stub: our WindowManager (com.apple.windowmanager.server), which orders the windows of the applications */
-	}
-#endif
+	char b[1024];
+	if (wsd_pid_name(c->cpid > 0 ? c->cpid : wsd_peer_pid(c->fd), b, sizeof b) == 0 && (!strcmp(b, "Dock") || !strcmp(b, "wm-stub") || !strcmp(b, "WindowManager"))) c->dock = 1;                /* wm-stub: our WindowManager (com.apple.windowmanager.server), which orders the windows of the applications */
 	return c->dock > 0;
 }
 
@@ -643,14 +620,8 @@ static int conn_is_dock(conn *c)
 int wsd_may_trust_for_obscuring(conn *c)
 {
 	if (!conn_is_dock(c)) return 0;
-#ifdef __FreeBSD__
-	struct xucred cr; socklen_t l = sizeof cr; int cpid = c->cpid;
-	if (cpid > 0 || (getsockopt(c->fd, 0, LOCAL_PEERCRED, &cr, &l) == 0 && (cpid = cr.cr_pid) > 0)) {
-		int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, cpid }; char path[1024]; size_t n = sizeof path;
-		if (sysctl(mib, 4, path, &n, NULL, 0) == 0) return strncmp(path, "/System/", 8) == 0;
-	}
-#endif
-	return 0;
+	char path[1024];
+	return wsd_pid_path(c->cpid > 0 ? c->cpid : wsd_peer_pid(c->fd), path, sizeof path) == 0 && strncmp(path, "/System/", 8) == 0;
 }
 
 uint32_t wsd_rights_held(const conn *c, uint32_t wid)
@@ -1220,11 +1191,7 @@ static int do_simple(conn *c, const uint8_t *buf, size_t len)
 		return reply_simple(c->fd, h, bad ? 0x3e9 : 0);
 	}
 	case WS_MSG_PrivacyIndicator: {                                                /* the privacy indicator on or off (ws_indicator.h); the peer is the process on the socket, not what it says about itself */
-		int pid = 0;
-#ifdef __FreeBSD__
-		struct xucred cr; socklen_t cl = sizeof cr;
-		if (getsockopt(c->fd, 0, LOCAL_PEERCRED, &cr, &cl) == 0) pid = cr.cr_pid;
-#endif
+		int pid = wsd_peer_pid(c->fd);
 		unsigned g0 = ws_ind_generation();
 		int rc = ws_ind_request(c->id, pid, buf, len, h->msgh_size);
 		if (ws_ind_generation() != g0) ws_server_invalidate(srv);
@@ -1648,7 +1615,7 @@ static int do_new_connection(conn *c, const uint8_t *buf, size_t len, int *fds, 
 	}
 	memset(c->app, 0, sizeof c->app);
 	memcpy(c->app, buf + sizeof hd, n < sizeof c->app - 1 ? n : sizeof c->app - 1);
-	c->efd = sv[0]; c->handshaken = 1; c->pid = peer_pid(c->fd); c->mach = nfds >= 1;		/* a program of the Mac (through wsbridge) */
+	c->efd = sv[0]; c->handshaken = 1; c->pid = wsd_peer_pid(c->fd); c->mach = nfds >= 1;		/* a program of the Mac (through wsbridge) */
 	if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer: conn %u new connection, app \"%s\" (peer pid %d)\n", c->id, c->app, c->pid);
 	sls_new_connection_rep r; memset(&r, 0, sizeof r);
 	{ mach_msg_header_t rh; fill_reply_header(&rh, h, sizeof r, 1); memcpy(&r.h, &rh, sizeof rh); }
@@ -1936,7 +1903,11 @@ int main(int argc, char **argv)
 	int hw_cursor = 0;                          /* the cursor lives on the hardware plane: moving it needs no frame */
 	uint64_t last_gen = ~0ULL; uint32_t last_cursor_serial = ~0u; int last_cx = -1, last_cy = -1;
 	int vt_ok = 0, vt_active = 1;               /* console switching: vt_active is 0 while another VT is in front */
-	if (!strcmp(backend, "kms")) {
+	if (!strcmp(backend, "kms")
+#ifdef WS_BRIDGE
+	    || !strcmp(backend, "bridge")		/* -b bridge -c SOCKET: the display helper (src/backend_bridge.c) */
+#endif
+	    ) {
 		kms = ws_kms_open(card, &w, &h);
 		if (!kms) { fprintf(stderr, "WindowServer: cannot open KMS device %s\n", card); return 1; }
 		input = ws_evdev_open("/dev/input");

@@ -57,6 +57,8 @@ ws_kms *ws_kms_open(const char *dev, int *w, int *h)
 int ws_kms_fd(ws_kms *k) { return k->pipe_r; }                                  /* nothing to wait for: a pipe that is never written */
 ws_surface *ws_kms_back(ws_kms *k) { return k->back; }
 int ws_kms_present_ready(ws_kms *k) { (void)k; return 1; }
+int ws_kms_flips(ws_kms *k) { (void)k; return 0; }
+int ws_kms_buffer(ws_kms *k, int i, int *fd, uint64_t *off, uint64_t *size, uint32_t *stride, int *back) { (void)k; (void)i; (void)fd; (void)off; (void)size; (void)stride; (void)back; return -1; }
 
 static int present_rows(ws_kms *k, int ya, int yb, int xa, int xb)
 {

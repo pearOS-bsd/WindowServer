@@ -35,6 +35,11 @@ jobs:
             gmake $SK
             gmake $SK check
             gmake $SK demo OUT=freebsd-sw
+            # the display helper of the Mach-O WindowServer, and WindowServer drawing through it
+            pkg install -y libdrm
+            gmake $SK WindowServerDisplay WindowServerDisplay.fb display-mem
+            gmake $SK bridge
+            sh test/run_display.sh
             ls -l *.png *.ppm || true
       - uses: actions/upload-artifact@v4
         if: always()
@@ -65,3 +70,13 @@ jobs:
           name: macos-screenshots
           path: "*.png"
           if-no-files-found: warn
+
+      # WindowServer as a Mac program (test/macho): it and its protocol tests build as x86_64 Mach-O.  They run on pearOS only (sh test/macho/check.sh): macOS has no
+      # sequenced-packet local sockets, and this runner no darwinator.  (A step of this job: a second macOS runner was hard to get.)
+      - name: Build as the Mac program of pearOS (x86_64)
+        run: |
+          SKYLIGHT=$PWD/SkyLight METAL=$PWD/Metal sh test/macho/build.sh "$RUNNER_TEMP/macho"
+          file "$RUNNER_TEMP/macho/WindowServer" | grep "Mach-O 64-bit executable x86_64"
+          tar czf windowserver-macho.tgz -C "$RUNNER_TEMP/macho" .
+      - uses: actions/upload-artifact@v4
+        with: { name: windowserver-macho, path: windowserver-macho.tgz }
