@@ -1632,12 +1632,21 @@ static void frame_done(ws_server *s, ws_surface *screen, const struct frame_dama
 }
 
 /* A compositor that does not draw with compose_impl (compositor_metal.m) shares its damage tracking.  plain: the frame is made of the windows that ws_server_walk shows and nothing else (no boot screen,
- * fade, zoom, Night Shift, gamma table or global clip).  begin: 0 nothing changed, 1 draw *r; end after that (r may have grown).  A begin without end leaves the damage for the next frame. */
-int ws_server_plain(const ws_server *s)
+ * fade, zoom, Night Shift, gamma table or global clip): NULL, else what else there is.  begin: 0 nothing changed, 1 draw *r; end after that (r may have grown).  A begin without end leaves the damage for the next frame. */
+const char *ws_server_plain(const ws_server *s)
 {
-	if (g_splash || g_shutdown_splash || s->fade.on || s->gamma_on || g_night > 0 || zoom_scale_v > 1.0f) return 0;
-	for (size_t i = 0; i < s->n; i++) if (s->win[i].on_screen && s->win[i].ngclip) return 0;
-	return 1;
+	if (g_shutdown_splash) return "the shutdown screen";
+	if (g_splash) {		/* the boot screen stays on until there is a desktop picture */
+		int desk = 0;
+		for (size_t i = 0; i < s->n; i++) if (s->win[i].on_screen && s->win[i].level == -2147483603) desk = 1;
+		if (!desk) return "the boot screen";
+	}
+	if (s->fade.on) return "a display fade";
+	if (s->gamma_on) for (int c = 0; c < 3; c++) for (int i = 0; i < 256; i++) if (s->gamma[c][i] != i) return "a gamma table";
+	if (g_night > 0) return "Night Shift";
+	if (zoom_scale_v > 1.0f) return "screen zoom";
+	for (size_t i = 0; i < s->n; i++) if (s->win[i].on_screen && s->win[i].ngclip) return "a global clip shape";
+	return NULL;
 }
 static struct frame_damage pending; static size_t pending_n;
 int ws_server_frame_begin(ws_server *s, ws_surface *screen, ws_rect *r)

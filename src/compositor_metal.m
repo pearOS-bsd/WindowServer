@@ -468,7 +468,7 @@ int wsm_render(ws_metal *m, ws_server *s, ws_surface *screen)
 {
 	@autoreleasepool {
 		m->why = NULL;
-		if (!ws_server_plain(s)) { m->why = "a screen-wide effect"; m->stale = 1; return 1; }
+		if ((m->why = ws_server_plain(s))) { m->stale = 1; ws_server_force_full(s); return 1; }
 		if (m->w != screen->w || m->h != screen->h) {
 			[m->target release]; [m->out release];
 			m->w = screen->w; m->h = screen->h;
