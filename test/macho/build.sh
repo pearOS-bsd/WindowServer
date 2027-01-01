@@ -11,4 +11,4 @@ mkdir -p "$O"; cp -R "$R/Makefile" "$R/display" "$R/src" "$R/include" "$R/test" 
 make -C "$O" CC="cc -arch ${MACHO_ARCH:-x86_64} -mmacosx-version-min=14.0 -DWS_DARWIN_ON_BSD" SKYLIGHT="$SKYLIGHT" METAL="$METAL" \
 	WindowServer test_wire test_interactive test_robust test_golden test_generic test_props test_window_release test_opset26 test_cadelete test_shim test_shim2 test_shim3 test_shim4
 # the server with the display backend of the helper (-b bridge); the tests above run the headless one
-make -C "$O" CC="cc -arch ${MACHO_ARCH:-x86_64} -mmacosx-version-min=14.0 -DWS_DARWIN_ON_BSD" SKYLIGHT="$SKYLIGHT" METAL="$METAL" WindowServer.macho
+make -C "$O" CC="cc -arch ${MACHO_ARCH:-x86_64} -mmacosx-version-min=14.0 -DWS_DARWIN_ON_BSD" SKYLIGHT="$SKYLIGHT" METAL="$METAL" WindowServer.macho compositor.metal metal_compare

@@ -263,6 +263,9 @@ int ws_server_cursor_shape(const ws_server *);                    /* the standar
 void ws_server_set_cursor_shape(ws_server *, int shape);   /* copies; NULL restores the default arrow */
 void ws_compose_scene(ws_server *, ws_surface *screen);                  /* windows only, no cursor */
 void ws_compose_scene_full(ws_server *, ws_surface *screen);             /* the same, every pixel and no damage tracking (the reference for tests) */
+int ws_server_plain(const ws_server *);                                  /* the frame is only what ws_server_walk shows (no fade, zoom, ...) */
+int ws_server_frame_begin(ws_server *, ws_surface *screen, ws_rect *r);  /* the damage tracking of ws_compose_scene for another compositor: 0 nothing changed, 1 draw *r */
+void ws_server_frame_end(ws_server *, ws_surface *screen, ws_rect r);
 /* The software compositor composes only what changed since the last frame on the same surface. After a frame: the rectangle that changed (the pointer and overlays drawn since included) so that a
  * backend copies no more than that (returns 0 when the whole surface changed); ws_server_overdraw tells it about pixels drawn on the surface after the composition (the overlay); force_full makes the next frame whole. */
 int ws_server_present_rect(const ws_server *, ws_rect *r);
@@ -279,6 +282,7 @@ unsigned long ws_fps_total(void);
 void ws_draw_fps(ws_surface *img);
 int ws_draw_text_small(ws_surface *img, int x, int y, const char *s, int scale);   /* 5x7 font; returns the x after the text */
 void ws_glass_regions(ws_surface *img, const ws_glass *g, int n, int origin_x, int origin_y);
+void ws_glass_field(const ws_glass *g, int ox, int oy, int x0, int y0, int W, int H, float *fd);	/* the distance field of a group of shapes over a W x H region at x0, y0: distance, gradient, 1 (glass_gpu.c) */
 void ws_glass_block(const ws_glass *g, int sw, int sh, int W, int H, uint8_t *u);	/* the 320-byte constant block of QuartzCore's glass_background_sdf for a shape of sw x sh in a W x H backdrop (glass_gpu.c) */
 /* the parameters of a glass slot's glassBackground filter (NULL: none) */
 int ws_set_window_glass_params(ws_server *s, ws_wid id, int slot, const float (*p)[4], const unsigned char *set, float src_blur, int nfill, const float (*fill)[24], uint64_t backdrop_id, int owner);

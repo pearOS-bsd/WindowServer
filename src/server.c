@@ -1568,15 +1568,13 @@ static void compose_impl(ws_server *s, ws_surface *screen, int reference);
 void ws_compose_scene(ws_server *s, ws_surface *screen) { compose_impl(s, screen, 0); }
 void ws_compose_scene_full(ws_server *s, ws_surface *screen) { compose_impl(s, screen, 1); }       /* every pixel, no tracking: the reference the damage path is tested against */
 
-static void compose_impl(ws_server *s, ws_surface *screen, int reference)
+/* What has to be composed again on a surface that holds the last frame composed on it: one rectangle (a window that moved or was redrawn, its shadow, what an effect reads around it, the pointer).
+ * Everything else is the full frame: another surface, a changed screen-wide setting, a warped / transformed window, the boot screen, a fade, a zoom. WSD_FULL_COMPOSE=1 turns this off.
+ * 0: nothing changed (the damage is cleared).  1: compose fd->all; frame_done() afterwards remembers how every window looked. */
+struct frame_damage { ws_rect all; dsnap *cur; uint64_t gsig; int animated; };
+static int frame_damage(ws_server *s, ws_surface *screen, int reference, window **v, size_t n, ws_wid act, struct frame_damage *out)
 {
-	window **v = malloc((s->n + 1) * sizeof *v);
-	if (!v) return;
 	ws_rect scr = { 0, 0, screen->w, screen->h }, all = scr;
-	ws_wid act = ws_active_window(s);
-	size_t n = sorted(s, v);
-	/* Damage: the surface holds the last frame composed on it, so only the rectangle that changed is composed again (a window that moved or was redrawn, its shadow, what an effect reads around it, the
-	 * pointer). Everything else is the full frame: another surface, a changed screen-wide setting, a warped / transformed window, the boot screen, a fade, a zoom. WSD_FULL_COMPOSE=1 turns this off. */
 	dsnap *cur = NULL; int track = !reference && !dm_off() && screen->w == s->w && screen->h == s->h;
 	int animated = g_splash || s->fade.on || zoom_scale_v > 1.0f;
 	int full = !track || s->dm_screen != screen || !s->dm_valid || g_splash || s->fade.on || zoom_scale_v > 1.0f;
@@ -1614,12 +1612,66 @@ static void compose_impl(ws_server *s, ws_surface *screen, int reference)
 			}
 			if (D.w <= 0) {                                                     /* nothing changed */
 				s->has_od = 0; s->present = (ws_rect){ 0, 0, 0, 0 }; s->present_full = 0;
-				ws_server_clear_damage(s); free(cur); free(v); return;
+				ws_server_clear_damage(s); out->cur = cur; return 0;
 			}
 			if ((long)D.w * D.h * 10 >= (long)scr.w * scr.h * 6) D = scr;
 			all = D;
 		}
 	}
+	*out = (struct frame_damage){ all, cur, gsig, animated };
+	return 1;
+}
+static void frame_done(ws_server *s, ws_surface *screen, const struct frame_damage *fd, size_t n)
+{
+	ws_rect scr = { 0, 0, screen->w, screen->h };
+	if (fd->cur) {                                                              /* the surface now holds this frame: remember how every window looked */
+		free(s->dm_snap); s->dm_snap = fd->cur; s->dm_n = n; s->dm_screen = screen; s->dm_gsig = fd->gsig; s->dm_valid = !fd->animated;
+		s->has_od = 0; s->present = fd->all; s->present_full = full_frame(fd->all, scr);
+		ws_server_clear_damage(s);
+	} else { s->dm_valid = 0; s->has_od = 0; s->present_full = 1; }
+}
+
+/* A compositor that does not draw with compose_impl (compositor_metal.m) shares its damage tracking.  plain: the frame is made of the windows that ws_server_walk shows and nothing else (no boot screen,
+ * fade, zoom, Night Shift, gamma table or global clip).  begin: 0 nothing changed, 1 draw *r; end after that (r may have grown).  A begin without end leaves the damage for the next frame. */
+int ws_server_plain(const ws_server *s)
+{
+	if (g_splash || g_shutdown_splash || s->fade.on || s->gamma_on || g_night > 0 || zoom_scale_v > 1.0f) return 0;
+	for (size_t i = 0; i < s->n; i++) if (s->win[i].on_screen && s->win[i].ngclip) return 0;
+	return 1;
+}
+static struct frame_damage pending; static size_t pending_n;
+int ws_server_frame_begin(ws_server *s, ws_surface *screen, ws_rect *r)
+{
+	window **v = malloc((s->n + 1) * sizeof *v);
+	if (!v) return 0;
+	ws_wid act = ws_active_window(s);
+	size_t n = sorted(s, v);
+	free(pending.cur); memset(&pending, 0, sizeof pending);
+	int any = frame_damage(s, screen, 0, v, n, act, &pending);
+	if (!any) { free(pending.cur); pending.cur = NULL; } else { pending_n = n; *r = pending.all; }
+	free(v);
+	return any;
+}
+void ws_server_frame_end(ws_server *s, ws_surface *screen, ws_rect r)
+{
+	pending.all = r;
+	frame_done(s, screen, &pending, pending_n);
+	pending.cur = NULL;
+}
+
+static void compose_impl(ws_server *s, ws_surface *screen, int reference)
+
+{
+	window **v = malloc((s->n + 1) * sizeof *v);
+	if (!v) return;
+	ws_rect scr = { 0, 0, screen->w, screen->h }, all = scr;
+	ws_wid act = ws_active_window(s);
+	size_t n = sorted(s, v);
+	struct frame_damage fd;
+	if (!frame_damage(s, screen, reference, v, n, act, &fd)) { free(fd.cur); free(v); return; }	/* nothing changed */
+	all = fd.all;
+	dsnap *cur = fd.cur;
+	uint64_t gsig = fd.gsig; int animated = fd.animated;
 	s->comp->fill(s->comp, screen, all, 37.0f / 255.0f, 37.0f / 255.0f, 37.0f / 255.0f, 1.0f);   /* desktop: #252525 */
 	if (g_splash) { int desk = 0; for (size_t i = 0; i < n; i++) if (v[i]->level == -2147483603) desk = 1; if (g_shutdown_splash) { desk = 0; n = 0; } g_splash_visible = !desk; if (!desk) { if (s->comp->flush) s->comp->flush(s->comp); { double c0 = mono_now(); draw_splash(screen); splash_cost = mono_now() - c0; } } }
 	for (size_t i = 0; i < n; i++) {
@@ -1715,11 +1767,8 @@ static void compose_impl(ws_server *s, ws_surface *screen, int reference)
 		if (e >= 1 && bl <= 0) s->fade.on = 0;
 	}
 	if (reference) return;
-	if (cur) {                                                              /* the surface now holds this frame: remember how every window looked */
-		free(s->dm_snap); s->dm_snap = cur; s->dm_n = n; s->dm_screen = screen; s->dm_gsig = gsig; s->dm_valid = !animated;
-		s->has_od = 0; s->present = all; s->present_full = full_frame(all, scr);
-		ws_server_clear_damage(s);
-	} else { s->dm_valid = 0; s->has_od = 0; s->present_full = 1; }
+	fd.cur = cur; fd.all = all; fd.gsig = gsig; fd.animated = animated;
+	frame_done(s, screen, &fd, n);
 }
 
 /* screen zoom (SetZoomParameters): the frame is magnified about the zoom centre, nearest sample; scale 1 is off */
