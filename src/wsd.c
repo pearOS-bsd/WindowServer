@@ -21,6 +21,9 @@
 #include "ws_input.h"
 #include "ws_buffer.h"
 #include "ws_indicator.h"
+#ifdef WS_METAL
+#include "ws_metal.h"
+#endif
 #ifdef WS_GL
 #include "ws_gl.h"
 #endif
@@ -106,6 +109,10 @@ static void space_changed(uint32_t space)      /* the active space changed: SLS 
 static gl_compositor *glc;           /* NULL: the software compositor renders */
 static int gl_failures;
 #endif
+#ifdef WS_METAL
+static ws_metal *metalc;       /* -DWS_METAL (the Mach-O server): WSD_COMPOSITOR=metal; NULL: the software compositor renders */
+static int metal_failures;
+#endif
 
 /* Renders the scene (windows only) into dst: GL when available (with a software fallback for a failed frame), else software.
  * The cursor is separate: it is blended afterwards when with_cursor is set (screenshots, no hardware cursor plane). */
@@ -116,6 +123,15 @@ static void render_frame(ws_surface *dst, int with_cursor)
 	if (glc) {
 		if (compositor_render_frame(glc, srv) == 0 && glc_read_pixels(glc, dst) == 0) { gl_failures = 0; done = 1; ws_server_force_full(srv); }
 		else if (++gl_failures >= 3) { fprintf(stderr, "WindowServer: GL compositor keeps failing, falling back to software\n"); glc_destroy(glc); glc = NULL; }
+	}
+#endif
+#ifdef WS_METAL
+	if (!done && metalc) {		/* 1: a frame it does not draw (the software compositor does this one) */
+		int r = wsm_render(metalc, srv, dst);
+		if (r == 0) { metal_failures = 0; done = 1; }
+		else if (r < 0 && ++metal_failures >= 3) { fprintf(stderr, "WindowServer: the Metal compositor keeps failing, falling back to software\n"); wsm_destroy(metalc); metalc = NULL; }
+		if (r != 0 && getenv("WSD_METAL_DEBUG")) fprintf(stderr, "WindowServer: software frame: %s\n", wsm_unsupported(metalc));
+		if (getenv("WSD_METAL_STATS") && metalc && r == 0) { struct ws_metal_times t; wsm_times(metalc, &t); fprintf(stderr, "metal frame: encode %.2f wait %.2f copy %.2f GPU %.2f ms\n", t.encode_ms, t.wait_ms, t.copy_ms, t.gpu_ms); }
 	}
 #endif
 	if (!done) ws_compose_scene(srv, dst);
@@ -1948,6 +1964,15 @@ int main(int argc, char **argv)
 		(void)render_node;
 #endif
 	}
+#ifdef WS_METAL
+	{
+		const char *c = getenv("WSD_COMPOSITOR");
+		if (c && !strcmp(c, "metal")) {
+			metalc = wsm_create(NULL);
+			fprintf(stderr, "WindowServer: %s%s\n", metalc ? "compositor: " : "Metal compositor unavailable, using the software compositor", metalc ? wsm_describe(metalc) : "");
+		}
+	}
+#endif
 	for (int i = 0; i < MAXCONN; i++) { conns[i].fd = -1; conns[i].efd = -1; }
 	ws_server_set_event_sink(srv, push_event, NULL); ws_owner_visible_hook = owner_on_console; ws_space_changed_hook = space_changed;
 	ws_server_set_key_filter(srv, tap_key_filter, NULL);

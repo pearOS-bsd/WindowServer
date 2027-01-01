@@ -185,6 +185,27 @@ static void vibrant_fill(uint8_t *px, int W, int H, int x0, int y0, const ws_gla
 	}
 }
 
+void ws_glass_field(const ws_glass *g, int ox, int oy, int x0, int y0, int W, int H, float *fd)
+{
+	float k = g->smooth > 1e-4f ? g->smooth : 1e-4f;
+	for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+		float px = x0 + x + 0.5f, py = y0 + y + 0.5f, D = 1e4f, Gx = 0, Gy = 0; int have = 0;
+		for (int e = 0; e < g->nel; e++) {
+			const int *el = g->el[e]; float ew = (float)el[2], eh = (float)el[3], r = (float)el[4], hw = ew / 2, hh = eh / 2;
+			if (r > hw) r = hw; if (r > hh) r = hh; if (r < 0) r = 0;
+			float dx = px - (ox + el[0] + hw), dy = py - (oy + el[1] + hh), sx_ = dx < 0 ? -1.0f : 1.0f, sy_ = dy < 0 ? -1.0f : 1.0f;
+			float qx = fabsf(dx) - (hw - r), qy = fabsf(dy) - (hh - r), d, gx, gy;
+			if (qx > 0 && qy > 0) { float l = sqrtf(qx * qx + qy * qy); d = l - r; gx = qx / l * sx_; gy = qy / l * sy_; }
+			else if (qx > qy) { d = qx - r; gx = sx_; gy = 0; }
+			else { d = qy - r; gx = 0; gy = sy_; }
+			if (!have) { D = d; Gx = gx; Gy = gy; have = 1; continue; }
+			float kk = k * clamp01(0.5f - 0.5f * (gx * Gx + gy * Gy)), h = kk > 1e-6f ? clamp01(0.5f + 0.5f * (D - d) / kk) : (D > d ? 1.0f : D < d ? 0.0f : 0.5f);
+			D = D + (d - D) * h - kk * h * (1 - h); Gx = Gx + (gx - Gx) * h; Gy = Gy + (gy - Gy) * h;
+		}
+		float *o = fd + ((size_t)y * W + x) * 4; o[0] = D; o[1] = Gx; o[2] = Gy; o[3] = 1;
+	}
+}
+
 int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy)
 {
 	if (!g->has_params || !glass_init()) return 0;
@@ -243,23 +264,7 @@ int ws_glass_gpu(ws_surface *img, const ws_glass *g, int ox, int oy)
 	if (grp) {	/* the group's distance field, as SDFElementGroupNode draws it (LayerNode::apply, decompiled): each element's signed distance in device pixels (negative inside) with its
 			 * gradient, in a float surface, the first one copied, the next ones combined with ShaderUtils::sdf_union(src, dst, k), k = max(smoothness, 1e-4):
 			 *   kk = k * saturate(0.5 - 0.5 * dot(src.g, dst.g)); h = saturate(0.5 + 0.5 * (dst.d - src.d) / kk); d = mix(dst.d, src.d, h) - kk * h * (1 - h); g = mix(dst.g, src.g, h) */
-		float k = g->smooth > 1e-4f ? g->smooth : 1e-4f; fd = malloc((size_t)W * H * 16);
-		for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
-			float px = x0 + x + 0.5f, py = y0 + y + 0.5f, D = 1e4f, Gx = 0, Gy = 0; int have = 0;
-			for (int e = 0; e < g->nel; e++) {
-				const int *el = g->el[e]; float ew = (float)el[2], eh = (float)el[3], r = (float)el[4], hw = ew / 2, hh = eh / 2;
-				if (r > hw) r = hw; if (r > hh) r = hh; if (r < 0) r = 0;
-				float dx = px - (ox + el[0] + hw), dy = py - (oy + el[1] + hh), sx_ = dx < 0 ? -1.0f : 1.0f, sy_ = dy < 0 ? -1.0f : 1.0f;
-				float qx = fabsf(dx) - (hw - r), qy = fabsf(dy) - (hh - r), d, gx, gy;
-				if (qx > 0 && qy > 0) { float l = sqrtf(qx * qx + qy * qy); d = l - r; gx = qx / l * sx_; gy = qy / l * sy_; }
-				else if (qx > qy) { d = qx - r; gx = sx_; gy = 0; }
-				else { d = qy - r; gx = 0; gy = sy_; }
-				if (!have) { D = d; Gx = gx; Gy = gy; have = 1; continue; }
-				float kk = k * clamp01(0.5f - 0.5f * (gx * Gx + gy * Gy)), h = kk > 1e-6f ? clamp01(0.5f + 0.5f * (D - d) / kk) : (D > d ? 1.0f : D < d ? 0.0f : 0.5f);
-				D = D + (d - D) * h - kk * h * (1 - h); Gx = Gx + (gx - Gx) * h; Gy = Gy + (gy - Gy) * h;
-			}
-			float *o = fd + ((size_t)y * W + x) * 4; o[0] = D; o[1] = Gx; o[2] = Gy; o[3] = 1;
-		}
+		fd = malloc((size_t)W * H * 16); ws_glass_field(g, ox, oy, x0, y0, W, H, fd);
 	}
 	pmwc_texture_replace(dst, (uint32_t)W, (uint32_t)H, lv, (uint64_t)W * 4);	/* the target: the backdrop as it is */
 	if (g->src_blur > 0) {		/* the glass reads its container's gaussianBlur backdrop (inputRadius; sigma = radius / WS_GLASS_BLUR_DIV, 2 by default) */
