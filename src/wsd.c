@@ -1697,6 +1697,7 @@ static int do_private(conn *c, const uint8_t *buf, size_t len)
 		render_frame(screen, !(a[0] & 1));                       /* a[0] bit 0: leave the cursor out */
 		if (fps_overlay) ws_draw_fps(screen);
 		r.retcode = ws_write_ppm(screen, q.s) ? CGS_ERROR_FAILURE : 0;
+		if (getenv("WSD_METAL_DEBUG")) { char p[sizeof q.s + 8]; snprintf(p, sizeof p, "%s.sw.ppm", q.s); ws_compose_scene_full(srv, screen); ws_write_ppm(screen, p); ws_server_force_full(srv); }	/* to compare: the same state drawn by the software compositor */
 		break;
 	case WSX_INJECT_MOUSE: ws_server_mouse(srv, a[0], a[1], a[2]); if (a[3] == 1) ws_server_scroll(srv, a[0], a[1], a[4], a[5], 0); break;        /* a[3] = 1: a scroll of (a[4], a[5]) points at the pointer */
 	case WSX_INJECT_KEY:

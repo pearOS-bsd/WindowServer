@@ -114,6 +114,12 @@ int main(int argc, char **argv)
 			ws_move_window(a.s, a.w[2], 560, 360);
 			ws_compose_scene_full(a.s, sw);
 			if (wsm_render(m, a.s, mt) == 0) { printf("after a move, "); compare(names[i], sw, mt); }
+			/* pixels that change without reported damage show with the next redraw of that area, as in the software compositor */
+			ws_rect r = { 480, 300, 100, 60 };
+			ws_fill(ws_window_backing(a.s, a.w[1]), r, 1.0f, 0.0f, 0.0f, 1.0f);
+			ws_move_window(a.s, a.w[2], 564, 364);
+			ws_compose_scene_full(a.s, sw);
+			if (wsm_render(m, a.s, mt) == 0) { printf("pixels without damage, "); compare(names[i], sw, mt); }
 		}
 		ws_surface_free(sw); ws_surface_free(mt); ws_server_free(a.s);
 	}

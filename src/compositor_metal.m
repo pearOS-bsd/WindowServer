@@ -17,7 +17,7 @@
 typedef struct { float pos[2], uv[2]; } vtx;
 struct quad_args { float size[2], drawn[2], opacity, radius, brightness, invert; };
 
-struct layer { const uint8_t *px; int w, h; uint32_t buffer_id, gen; };
+struct layer { const uint8_t *px; int w, h; uint32_t buffer_id, gen; uint8_t *sent; };	/* sent: what the texture holds */
 struct wtex { ws_wid id; int seen; id<MTLTexture> t[3]; struct layer l[3]; };	/* 0 content, 1 under the glass, 2 shadow */
 
 struct ws_metal {
@@ -108,7 +108,7 @@ const char *wsm_describe(const ws_metal *m) { return m->desc; }
 void wsm_times(const ws_metal *m, struct ws_metal_times *t) { *t = m->times; }
 const char *wsm_unsupported(const ws_metal *m) { return m->why ? m->why : ""; }
 
-static void drop(struct wtex *x) { for (int i = 0; i < 3; i++) [x->t[i] release]; }
+static void drop(struct wtex *x) { for (int i = 0; i < 3; i++) { [x->t[i] release]; free(x->l[i].sent); } }
 
 void wsm_destroy(ws_metal *m)
 {
@@ -144,26 +144,38 @@ static struct wtex *texture_of(ws_metal *m, ws_wid id)
 	return x;
 }
 
-static void upload(ws_metal *m, struct wtex *x, int i, const ws_surface *s, uint32_t buffer_id, uint32_t gen, int all, const ws_rect *damage)
+/* The software compositor reads a window's pixels whenever it draws an area again, so a program that changes pixels outside the damage it reported (a picture that arrives late) shows up with the next
+ * redraw of that area.  A texture is a copy: it follows when the rows of the window's damage and of the frame's are compared with what was sent, and what differs is sent again. */
+static void upload(ws_metal *m, struct wtex *x, int i, const ws_surface *s, uint32_t buffer_id, uint32_t gen, int all, const ws_rect *damage, const ws_rect *frame)
 {
 	struct layer *l = &x->l[i];
 	if (!s || !s->px || s->w <= 0 || s->h <= 0) return;
 	if (!x->t[i] || l->w != s->w || l->h != s->h) {
 		[x->t[i] release];
 		x->t[i] = new_texture(m, MTLPixelFormatBGRA8Unorm, s->w, s->h, 0, MTLTextureUsageShaderRead, 0);
+		free(l->sent); l->sent = malloc((size_t)s->w * s->h * 4);
 		all = 1;
 	}
 	if (l->px != s->px || l->buffer_id != buffer_id || l->gen != gen) all = 1;
 	l->px = s->px; l->w = s->w; l->h = s->h; l->buffer_id = buffer_id; l->gen = gen;
-	ws_rect r = { 0, 0, s->w, s->h };
-	if (!all) {
-		if (!damage) return;
-		int x0 = damage->x < 0 ? 0 : damage->x, y0 = damage->y < 0 ? 0 : damage->y;
-		int x1 = damage->x + damage->w > s->w ? s->w : damage->x + damage->w, y1 = damage->y + damage->h > s->h ? s->h : damage->y + damage->h;
+	int x0 = 0, y0 = 0, x1 = s->w, y1 = s->h;
+	if (!all && l->sent) {
+		x0 = s->w; y0 = s->h; x1 = 0; y1 = 0;
+		for (int k = 0; k < 2; k++) {
+			const ws_rect *q = k ? frame : damage;
+			if (!q || q->w <= 0 || q->h <= 0) continue;
+			if (q->x < x0) x0 = q->x; if (q->y < y0) y0 = q->y;
+			if (q->x + q->w > x1) x1 = q->x + q->w; if (q->y + q->h > y1) y1 = q->y + q->h;
+		}
+		if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > s->w) x1 = s->w; if (y1 > s->h) y1 = s->h;
 		if (x1 <= x0 || y1 <= y0) return;
-		r = (ws_rect){ x0, y0, x1 - x0, y1 - y0 };
+		size_t row = (size_t)(x1 - x0) * 4;
+		while (y0 < y1 && !memcmp(s->px + (size_t)y0 * s->stride + (size_t)x0 * 4, l->sent + ((size_t)y0 * s->w + x0) * 4, row)) y0++;
+		while (y1 > y0 && !memcmp(s->px + (size_t)(y1 - 1) * s->stride + (size_t)x0 * 4, l->sent + ((size_t)(y1 - 1) * s->w + x0) * 4, row)) y1--;
+		if (y1 <= y0) return;
 	}
-	[x->t[i] replaceRegion:MTLRegionMake2D((NSUInteger)r.x, (NSUInteger)r.y, (NSUInteger)r.w, (NSUInteger)r.h) mipmapLevel:0 withBytes:s->px + (size_t)r.y * s->stride + (size_t)r.x * 4 bytesPerRow:s->stride];
+	[x->t[i] replaceRegion:MTLRegionMake2D((NSUInteger)x0, (NSUInteger)y0, (NSUInteger)(x1 - x0), (NSUInteger)(y1 - y0)) mipmapLevel:0 withBytes:s->px + (size_t)y0 * s->stride + (size_t)x0 * 4 bytesPerRow:s->stride];
+	if (l->sent) for (int y = y0; y < y1; y++) memcpy(l->sent + ((size_t)y * s->w + x0) * 4, s->px + (size_t)y * s->stride + (size_t)x0 * 4, (size_t)(x1 - x0) * 4);
 }
 
 /* ---- passes ---- */
@@ -418,9 +430,12 @@ static void draw_window(void *ctx, const ws_visit *v)
 	struct wtex *x = texture_of(m, v->id);
 	if (!x) return;
 	x->seen = 1;
-	upload(m, x, 0, v->pixels, v->buffer_id, 0, v->full_damage, v->has_damage ? &v->damage : NULL);
-	if (v->has_under) upload(m, x, 1, v->under, 0, 0, v->full_damage || v->has_damage, NULL);
-	upload(m, x, 2, v->shadow, 0, v->shadow_gen, 0, NULL);
+	/* the frame's damage in the window's own pixels; a window that a transform or a mesh moves is compared whole */
+	ws_rect in = { f->d.x - v->frame.x, f->d.y - v->frame.y, f->d.w, f->d.h };
+	if (v->has_xf || v->mesh) in = (ws_rect){ 0, 0, 1 << 15, 1 << 15 };
+	upload(m, x, 0, v->pixels, v->buffer_id, 0, v->full_damage, v->has_damage ? &v->damage : NULL, &in);
+	if (v->has_under) upload(m, x, 1, v->under, 0, 0, v->full_damage, v->has_damage ? &v->damage : NULL, &in);
+	upload(m, x, 2, v->shadow, 0, v->shadow_gen, 0, NULL, NULL);
 
 	int transformed = v->has_xf, moved = v->has_xf && translation(v->xf);
 	int gx = (int)floorf(v->frame.x + (moved ? v->xf[4] : 0) + 0.5f), gy = (int)floorf(v->frame.y + (moved ? v->xf[5] : 0) + 0.5f);
