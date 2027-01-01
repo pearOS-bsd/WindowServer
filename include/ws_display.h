@@ -16,10 +16,12 @@ enum {
 	WSDD_CURSOR_SET,	/* w h (0: hide), x y: hot spot; then w * h premultiplied BGRA pixels.  No answer */
 	WSDD_CURSOR_MOVE,	/* x y: top left corner.  No answer */
 	WSDD_SET_MODE,		/* take the mode MODE_CHANGED announced.  Answered with MODE */
+	WSDD_VT_ACTIVATE,	/* x: switch to that console (vt(4)).  No answer */
 	/* display to client */
 	WSDD_MODE,		/* the first message, and the answer to SET_MODE: struct ws_display_mode, one descriptor per buffer.  status != 0: SET_MODE failed, no buffers */
 	WSDD_PRESENTED,		/* x: the buffer to draw into next */
 	WSDD_MODE_CHANGED,	/* w h: the display has a new size */
+	WSDD_VT,		/* x: 0 another console is in front (do not draw), 1 this one is back (draw everything) */
 };
 
 struct ws_display_msg { uint32_t op, a; int32_t x, y, w, h; };

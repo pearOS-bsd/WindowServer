@@ -156,7 +156,7 @@ void ws_compose(ws_server *, ws_surface *screen);            /* one full frame *
 /* Input and cursor. The server is fed absolute pointer positions and key events by a backend (evdev on FreeBSD,
  * injection in tests); it picks the target window, raises on click, grabs while a button is held and queues
  * events per window. Clients drain their window's queue. */
-enum { WS_EV_NONE = 0, WS_EV_MOUSE_MOVE, WS_EV_MOUSE_DOWN, WS_EV_MOUSE_UP, WS_EV_KEY_DOWN, WS_EV_KEY_UP, WS_EV_FOCUS_IN, WS_EV_FOCUS_OUT, WS_EV_SCROLL, WS_EV_FLAGS, WS_EV_TRACK_ENTER, WS_EV_TRACK_EXIT };   /* track events: key = low 32 bits of the region id, dy = high 32 bits */
+enum { WS_EV_NONE = 0, WS_EV_MOUSE_MOVE, WS_EV_MOUSE_DOWN, WS_EV_MOUSE_UP, WS_EV_KEY_DOWN, WS_EV_KEY_UP, WS_EV_FOCUS_IN, WS_EV_FOCUS_OUT, WS_EV_SCROLL, WS_EV_FLAGS, WS_EV_TRACK_ENTER, WS_EV_TRACK_EXIT, WS_EV_GESTURE };   /* track events: key = low 32 bits of the region id, dy = high 32 bits */
 /* x,y are window-local; flags are the CGEventFlags modifier mask; dx,dy the scroll deltas in points (continuous: pixel deltas from a trackpad) */
 typedef struct { int type; ws_wid wid; int x, y; int buttons, key; uint32_t flags; int dx, dy, continuous; } ws_event;
 int ws_window_post(ws_server *, ws_wid, const ws_event *);          /* queues an event for one window (and pushes it to its owner) without routing it */
@@ -173,6 +173,10 @@ int ws_tracking_set_shape(ws_server *, uint64_t id, const ws_rect *rects, int n)
 void ws_set_cursor_scale(ws_server *, float k);                              /* the pointer is drawn k times larger (0 < k < 16) */
 void ws_server_decouple(ws_server *, uint32_t owner, int on);                 /* the pointer stops following the mouse (motion arrives as dx / dy); on = 0 releases, owner 0 releases whoever holds it */
 void ws_server_scroll(ws_server *, int x, int y, int dx, int dy, int continuous);   /* to the window under the pointer */
+/* a scroll with the phase and momentum of a trackpad (WS_EV_SCROLL: key = phase | momentum << 8), and a magnify or rotate gesture (WS_EV_GESTURE: key = IOHIDEventType | phase << 8,
+ * dx = the bits of the float value); gestures reach Mac programs only */
+void ws_server_scroll_phase(ws_server *, int x, int y, int dx, int dy, int phase, int momentum);
+void ws_server_gesture(ws_server *, int x, int y, int kind, int phase, float value);
 void ws_server_flags(ws_server *, uint32_t flags);                    /* modifier state changed: event to the key window; later key events carry it */
 uint32_t ws_server_modifier_flags(const ws_server *);
 int ws_next_event(ws_server *, ws_wid, ws_event *out);          /* 1 if an event was returned */

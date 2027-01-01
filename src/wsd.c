@@ -355,7 +355,11 @@ static size_t evrec_to_datagram(const uint8_t *r, size_t n, uint8_t *o, size_t c
 		uint32_t t = (uint32_t)r[i] << 24 | (uint32_t)r[i + 1] << 16 | (uint32_t)r[i + 2] << 8 | r[i + 3];
 		unsigned kind = t >> 16, top = (t >> 14) & 3, id = t & 0x3fff; i += 4;
 		memcpy(o + w, &t, 4); w += 4;				/* the tag, little-endian */
-		if (top == 1 && kind > 1) {				/* an array of 32-bit integers (the 15 data words of an AppKit-defined event, field 0x54): each word little-endian */
+		if ((t & 0xffff) == WS_EV_TAG_HID) {			/* the attached IOHIDEvent: bytes, as they are */
+			size_t bytes = (kind + 3u) & ~3u;
+			if (i + bytes > n || w + bytes > cap) return 0;
+			memcpy(o + w, r + i, bytes); i += bytes; w += bytes;
+		} else if (top == 1 && kind > 1) {				/* an array of 32-bit integers (the 15 data words of an AppKit-defined event, field 0x54): each word little-endian */
 			if (i + 4 * kind > n || w + 4 * kind > cap) return 0;
 			for (unsigned k = 0; k < kind; k++) { uint32_t v = (uint32_t)r[i] << 24 | (uint32_t)r[i + 1] << 16 | (uint32_t)r[i + 2] << 8 | r[i + 3]; i += 4; memcpy(o + w, &v, 4); w += 4; }
 		} else if (top == 1 || (top == 3 && kind == 1)) {
@@ -422,7 +426,7 @@ static uint32_t remote_retarget(ws_event *ev, uint32_t owner)
 {
 	static ws_wid host, to; static int dx, dy;
 	int key = ev->type == WS_EV_KEY_DOWN || ev->type == WS_EV_KEY_UP || ev->type == WS_EV_FLAGS;
-	if (!key && ev->type != WS_EV_MOUSE_MOVE && ev->type != WS_EV_MOUSE_DOWN && ev->type != WS_EV_MOUSE_UP && ev->type != WS_EV_SCROLL) return owner;
+	if (!key && ev->type != WS_EV_MOUSE_MOVE && ev->type != WS_EV_MOUSE_DOWN && ev->type != WS_EV_MOUSE_UP && ev->type != WS_EV_SCROLL && ev->type != WS_EV_GESTURE) return owner;
 	ws_wid r = 0; int rx = 0, ry = 0;
 	if (to && ev->wid == host && (ev->type == WS_EV_MOUSE_UP || (ev->type == WS_EV_MOUSE_MOVE && ev->buttons))) { r = to; rx = ev->x - dx; ry = ev->y - dy; }
 	else r = sls_render_remote_target(srv, ev->wid, ev->x, ev->y, key, &rx, &ry);
@@ -434,6 +438,10 @@ static uint32_t remote_retarget(ws_event *ev, uint32_t owner)
 	if (!key) { ev->x = rx; ev->y = ry; }
 	return o;
 }
+/* the IOHIDEvent whose translation is being dispatched (hid_input.c): the events it makes for Mac programs carry it, as on the Mac */
+static const void *g_hid; static size_t g_hid_len;
+void wsd_set_hid_event(const void *p, size_t n) { g_hid = p; g_hid_len = n; }
+
 static void push_event(void *ctx, uint32_t owner, const ws_event *e0)
 {
 	(void)ctx;
@@ -452,24 +460,27 @@ static void push_event(void *ctx, uint32_t owner, const ws_event *e0)
 	if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer: event %d for window %u -> owner %u (%s)\n", e->type, (unsigned)e->wid, owner, c ? (c->efd >= 0 ? "pushed" : "no event channel") : "no connection");
 	if (!c || c->efd < 0) return;
 	if (c->mach && !getenv("WSD_NO_MAC_DG")) {		/* the SkyLight of the Mac takes the events as serialized CGEvents from the datagram stream (woken by a message on its notification port) */
-		int cg; uint8_t rec[512]; size_t n = 0;
+		int cg; uint8_t rec[1024]; size_t n = 0;
 		float gx = (float)scx, gy = (float)scy;
 		switch (e->type) {
 		case WS_EV_MOUSE_MOVE: cg = (e->buttons & 1) ? 6 : (e->buttons & 2) ? 7 : 5; n = ws_evrec_make_mouse(rec, sizeof rec, cg, gx, gy, e->flags, 0, 0, 0); break;      /* a move with a button down is a drag */
 		case WS_EV_MOUSE_DOWN: cg = (e->buttons & 2) ? 3 : 1; n = ws_evrec_make_mouse(rec, sizeof rec, cg, gx, gy, e->flags, g_click_state, (e->buttons & 2) ? 1 : 0, 0); break;
 		case WS_EV_MOUSE_UP: cg = (e->buttons & 2) ? 4 : 2; n = ws_evrec_make_mouse(rec, sizeof rec, cg, gx, gy, e->flags, g_click_state, (e->buttons & 2) ? 1 : 0, 0); break;
-		case WS_EV_SCROLL: cg = 22; n = ws_evrec_make_scroll(rec, sizeof rec, gx, gy, e->flags, e->dx, e->dy, e->continuous, 0); break;
+		case WS_EV_SCROLL: cg = 22; n = ws_evrec_make_scroll(rec, sizeof rec, gx, gy, e->flags, e->dx, e->dy, e->continuous, 0); if (n) ws_evrec_set_scroll_phase(rec, n, e->key & 0xff, e->key >> 8); break;
+		case WS_EV_GESTURE: { float v; memcpy(&v, &e->dx, 4); cg = 29; n = ws_evrec_make_gesture(rec, sizeof rec, gx, gy, e->flags, e->key & 0xff, e->key >> 8, v, 0); break; }
 		case WS_EV_KEY_DOWN: cg = 10; n = ws_evrec_make_key(rec, sizeof rec, 1, e->key, e->flags, gx, gy, 0, cgkey_char(e->key, e->flags), 0x0a); break;
 		case WS_EV_KEY_UP: cg = 11; n = ws_evrec_make_key(rec, sizeof rec, 0, e->key, e->flags, gx, gy, 0, cgkey_char(e->key, e->flags), 0x0a); break;
 		default: break;
 		}
+		if (n && g_hid_len) n = ws_evrec_attach_hid(rec, n, sizeof rec, g_hid, g_hid_len);
 		if (n) {
-			static uint32_t evno = 0x597db; uint8_t dg[640]; struct timespec tsp; clock_gettime(CLOCK_MONOTONIC, &tsp);
+			static uint32_t evno = 0x597db; uint8_t dg[1200]; struct timespec tsp; clock_gettime(CLOCK_MONOTONIC, &tsp);
 			size_t dn = evrec_to_datagram(rec, n, dg, sizeof dg, e->wid, ++evno, (float)e->x, (float)e->y, (uint64_t)tsp.tv_sec * 1000000000ull + (uint64_t)tsp.tv_nsec);
 			if (dn) wsd_datagram_push(c, 0, dg, (uint32_t)dn);
 			if (getenv("WSD_TRACE")) fprintf(stderr, "WindowServer:   datagram (kind 0) with a CGEvent record of %zu bytes for the Mac client\n", n); }
 		return;
 	}
+	if (e->type == WS_EV_GESTURE) return;		/* the programs of pearOS' own protocol have no gesture events */
 	wsx_event_msg m; memset(&m, 0, sizeof m);
 	m.h.msgh_bits = MACH_MSG_TYPE_MOVE_SEND_ONCE; m.h.msgh_size = sizeof m; m.h.msgh_id = WSX_EVENT_PUSH;
 	m.ndr = WS_NDR; m.type = e->type; m.wid = e->wid; m.x = e->x; m.y = e->y; m.buttons = e->buttons; m.key = e->key; m.flags = e->flags; m.dx = e->dx; m.dy = e->dy; m.continuous = e->continuous;

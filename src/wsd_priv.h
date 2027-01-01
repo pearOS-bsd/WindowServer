@@ -95,6 +95,8 @@ void sls_ext_owner_cleanup(uint32_t owner);
 /* little-endian field access in a request/reply buffer */
 static inline uint32_t rd32(const uint8_t *b, size_t off) { uint32_t v; __builtin_memcpy(&v, b + off, 4); return v; }
 static inline void wr32(uint8_t *b, size_t off, uint32_t v) { __builtin_memcpy(b + off, &v, 4); }
+/* hid_input.c: the IOHIDEvent behind the events being dispatched */
+void wsd_set_hid_event(const void *data, size_t n);
 #endif
 
 #define WSD_NOTE_TAP_DATA 0x54415044u          /* notification type that carries event tap data to the tapping connection ("TAPD") */

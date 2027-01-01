@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: BSD-2-Clause
  * WindowServerDisplay: the FreeBSD half of a WindowServer that is a Mac program (include/ws_display.h).  It opens the display through the same backend code as the
  * FreeBSD WindowServer (ws_backend.h: src/backend_kms.c, src/backend_fb.c, or the memory display of display/display_mem.c for tests) for one client at a time.
- *   WindowServerDisplay [-s SOCKET] [-c CARD] [-u UID]      only root and UID (default: its own user) may connect
+ *   WindowServerDisplay [-s SOCKET] [-c CARD] [-u UID] [-v CONSOLE]     only root and UID (default: its own user) may connect
+ * -v /dev/ttyv0: take that console (vt(4), src/vt_switch.c) while a client draws; switching away drops the display and tells the client, and back again.
  * With two buffers that can be mapped by descriptor (DRM) the client draws into the scan-out buffers themselves and a present is a page flip; else it draws into shared
  * memory and what changed is copied. */
 #include "ws_backend.h"
@@ -19,6 +20,9 @@
 
 static volatile sig_atomic_t quit;
 static void on_signal(int s) { (void)s; quit = 1; }
+static const char *console;
+static volatile sig_atomic_t vt_leave, vt_back;
+static void on_vt(int s) { if (s == SIGUSR1) vt_leave = 1; else vt_back = 1; }
 
 struct client {
 	int fd, w, h, direct, flipping;
@@ -99,7 +103,11 @@ static void serve(int fd, const char *card)
 	if (send_mode(&c, k, 0)) goto out;
 	fprintf(stderr, "WindowServerDisplay: client %dx%d, %s\n", c.w, c.h, c.direct ? "draws into the scan-out buffers" : "draws into shared memory");
 	int new_w = 0, new_h = 0, owed = 0;	/* owed: a PRESENT not answered yet */
+	int vt = console && wsd_vt_setup(console) == 0;
+	if (console && !vt) fprintf(stderr, "WindowServerDisplay: %s is not a vt(4) console: no console switching\n", console);
 	while (!quit) {
+		if (vt_leave) { vt_leave = 0; ws_kms_pause(k); c.flipping = 0; if (send_msg(fd, WSDD_VT, 0, 0, 0)) break; wsd_vt_release_ack(); }
+		if (vt_back) { vt_back = 0; wsd_vt_acquire_ack(); if (ws_kms_resume(k)) fprintf(stderr, "WindowServerDisplay: cannot take the display back\n"); if (send_msg(fd, WSDD_VT, 1, 0, 0)) break; }
 		struct pollfd p[2] = { { .fd = fd, .events = POLLIN }, { .fd = ws_kms_fd(k), .events = POLLIN } };
 		if (poll(p, 2, 1000) < 0) { if (errno == EINTR) continue; break; }
 		if (p[1].revents & POLLIN) { ws_kms_handle_events(k); if (ws_kms_present_ready(k)) c.flipping = 0; }
@@ -114,7 +122,8 @@ static void serve(int fd, const char *card)
 				if (c.direct) { if (ws_kms_present(k) == 0) c.flipping = ws_kms_flips(k); }
 				else damage(&c, m.x, m.y, m.w, m.h);
 				owed = 1;
-			} else if (m.op == WSDD_CURSOR_MOVE) ws_kms_cursor_move(k, m.x, m.y);
+			} else if (m.op == WSDD_VT_ACTIVATE) { if (vt) wsd_vt_activate(m.x); }
+			else if (m.op == WSDD_CURSOR_MOVE) ws_kms_cursor_move(k, m.x, m.y);
 			else if (m.op == WSDD_CURSOR_SET) {
 				if (!m.w || !m.h) ws_kms_cursor_set(k, NULL, 0, 0);
 				else if (m.w > 0 && m.h > 0 && m.w <= WSD_DISPLAY_CURSOR_MAX && m.h <= WSD_DISPLAY_CURSOR_MAX && n == (ssize_t)sizeof m + (ssize_t)m.w * m.h * 4) {
@@ -138,6 +147,7 @@ static void serve(int fd, const char *card)
 		if (ws_kms_poll_mode(k, &w, &h) && (w != new_w || h != new_h)) { new_w = w; new_h = h; if (send_msg(fd, WSDD_MODE_CHANGED, 0, w, h)) break; }
 	}
 out:
+	wsd_vt_restore();
 	if (c.shm) { ws_surface_free(c.shm); close(c.shm_fd); }
 	ws_kms_close(k);
 	fprintf(stderr, "WindowServerDisplay: client gone\n");
@@ -150,13 +160,16 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-s") && i + 1 < argc) path = argv[++i];
 		else if (!strcmp(argv[i], "-c") && i + 1 < argc) card = argv[++i];
+		else if (!strcmp(argv[i], "-v") && i + 1 < argc) console = argv[++i];
 		else if (!strcmp(argv[i], "-u") && i + 1 < argc) allowed = (uid_t)strtoul(argv[++i], NULL, 10);
-		else { fprintf(stderr, "usage: %s [-s socket] [-c card] [-u uid]\n", argv[0]); return 64; }
+		else { fprintf(stderr, "usage: %s [-s socket] [-c card] [-u uid] [-v console]\n", argv[0]); return 64; }
 	}
 	signal(SIGPIPE, SIG_IGN);
 	struct sigaction sa;
 	memset(&sa, 0, sizeof sa); sa.sa_handler = on_signal;
 	sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL);
+	sa.sa_handler = on_vt;
+	sigaction(SIGUSR1, &sa, NULL); sigaction(SIGUSR2, &sa, NULL);
 	int ls = ws_ipc_listen(path);
 	if (ls < 0) { perror("WindowServerDisplay: listen"); return 1; }
 	if (allowed != geteuid() && chown(path, allowed, (gid_t)-1)) { perror("WindowServerDisplay: chown"); return 1; }

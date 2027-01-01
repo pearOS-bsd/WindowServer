@@ -27,13 +27,17 @@ WindowServer: $(CORE) src/indicator.c $(EXTRA_SRC) $(FAMILIES) src/wsd.c src/gla
 # WindowServer as a Mac (Mach-O) program: the portable core (server, software compositor, SkyLight handlers; headless, or -b bridge), built on macOS, run on pearOS under darwinator
 # next to the FreeBSD WindowServer, which stays the default (docs development/WINDOWSERVER-MACHO.md). WS_DARWIN_ON_BSD: the same sequenced packets as native clients.
 MACHO_ARCH ?= x86_64
+MACHO_SRC = $(CORE) src/indicator.c $(FAMILIES) src/backend_bridge.c src/hid_input.c src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c
+# the same list for the build on FreeBSD (macho-bsd.sh)
+macho-sources:
+	@echo $(MACHO_SRC)
 macho: WindowServer.macho
-WindowServer.macho: $(CORE) src/indicator.c $(FAMILIES) src/backend_bridge.c src/hid_input.c src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(HDRS) include/ws_display.h $(IOKIT)/include/pear_hid_usage.h src/WindowServer.entitlements
-	$(CC) -arch $(MACHO_ARCH) -mmacosx-version-min=14.0 $(CFLAGS) -DWS_DARWIN_ON_BSD -DWS_KMS -DWS_BRIDGE -I$(IOKIT)/include -o $@ $(CORE) src/indicator.c $(FAMILIES) src/backend_bridge.c src/hid_input.c src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(LDLIBS) -lz -framework CoreFoundation -framework IOKit
+WindowServer.macho: $(MACHO_SRC) $(HDRS) include/ws_display.h $(IOKIT)/include/pear_hid_usage.h src/WindowServer.entitlements
+	$(CC) -arch $(MACHO_ARCH) -mmacosx-version-min=14.0 $(CFLAGS) -DWS_DARWIN_ON_BSD -DWS_KMS -DWS_BRIDGE -I$(IOKIT)/include -o $@ $(MACHO_SRC) $(LDLIBS) -lz -framework CoreFoundation -framework IOKit
 	codesign -f -s - --entitlements src/WindowServer.entitlements $@
 
 # The display helper of a WindowServer that is a Mac program (display/displayd.c, include/ws_display.h), FreeBSD: kms needs libdrm, .fb the vt(4) framebuffer, .mem is a display in memory for tests.
-DISPLAY_SRC = display/displayd.c src/ipc.c src/buffer.c src/compositor_sw.c src/region.c
+DISPLAY_SRC = display/displayd.c src/ipc.c src/buffer.c src/compositor_sw.c src/region.c src/vt_switch.c
 display-mem: WindowServerDisplay.mem
 WindowServerDisplay.mem: $(DISPLAY_SRC) display/display_mem.c include/ws_display.h include/ws_backend.h
 	$(CC) $(CFLAGS) -DWS_KMS -o $@ $(DISPLAY_SRC) display/display_mem.c $(LDLIBS)

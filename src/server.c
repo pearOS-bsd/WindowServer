@@ -1890,6 +1890,21 @@ void ws_server_scroll(ws_server *s, int x, int y, int dx, int dy, int continuous
 	post_ex(w, (ws_event){ WS_EV_SCROLL, w->id, x - w->frame.x, y - w->frame.y, s->buttons, 0, g_flags, dx, dy, continuous });
 }
 
+static void post_at(ws_server *s, int x, int y, int type, int key, int dx, int dy, int continuous)
+{
+	window *w = get(s, s->grab ? s->grab : ws_find_window(s, x, y));
+	if (!w) return;
+	post_ex(w, (ws_event){ type, w->id, x - w->frame.x, y - w->frame.y, s->buttons, key, g_flags, dx, dy, continuous });
+}
+
+void ws_server_scroll_phase(ws_server *s, int x, int y, int dx, int dy, int phase, int momentum) { post_at(s, x, y, WS_EV_SCROLL, (phase & 0xff) | momentum << 8, dx, dy, 1); }
+
+void ws_server_gesture(ws_server *s, int x, int y, int kind, int phase, float value)
+{
+	int bits; memcpy(&bits, &value, 4);
+	post_at(s, x, y, WS_EV_GESTURE, kind | phase << 8, bits, 0, 0);
+}
+
 void ws_server_flags(ws_server *s, uint32_t flags)
 {
 	if (flags == g_flags) return;

@@ -75,6 +75,12 @@ jobs:
 
       # WindowServer as a Mac program (test/macho): it and its protocol tests build as x86_64 Mach-O.  They run on pearOS only (sh test/macho/check.sh): macOS has no
       # sequenced-packet local sockets, and this runner no darwinator.  (A step of this job: a second macOS runner was hard to get.)
+      - name: Apple's CoreGraphics takes our scroll and gesture records with their IOHIDEvent
+        run: |
+          clang -x c -Iinclude -c src/evrec.c -o "$RUNNER_TEMP/evrec.o"
+          clang -Iinclude test/mac/hid_record_probe.m "$RUNNER_TEMP/evrec.o" -framework ApplicationServices -framework IOKit -o "$RUNNER_TEMP/probe"
+          "$RUNNER_TEMP/probe" | tee "$RUNNER_TEMP/probe.out"
+          test "$(grep -c 'hid yes' "$RUNNER_TEMP/probe.out")" = 2
       - name: Build as the Mac program of pearOS (x86_64)
         run: |
           SKYLIGHT=$PWD/SkyLight METAL=$PWD/Metal IOKIT=$PWD/IOKit sh test/macho/build.sh "$RUNNER_TEMP/macho"

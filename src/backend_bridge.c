@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: BSD-2-Clause
  * The display backend of a WindowServer that cannot open the display itself (the Mach-O one): ws_backend.h over ws_display.h, the FreeBSD helper (display/displayd.c) does
  * the work.  Card name: the helper's socket.  Input does not come from here: in the Mach-O server it is the HID event system (hid_input.c); the native build, which only tests this
- * backend, has none.  Console switching is not there yet (the console calls answer "none"). */
+ * backend, has none.  The console (VT) is the helper's: it tells with WSDD_VT when another
+ * one is in front, and that becomes the signals the server listens for (SIGUSR1 leave, SIGUSR2 come back, as vt_switch.c of the FreeBSD server). */
 #if defined(WS_KMS) && defined(WS_BRIDGE)
 #include "ws_backend.h"
 #include "ws_display.h"
 #include "ws_ipc.h"
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +20,8 @@ struct ws_kms {
 	int fd, nbuf, back, pending, hw_cursor, new_w, new_h;
 	ws_surface *buf[2];
 };
+
+static ws_kms *g_kms;			/* for the console calls, which have no display argument */
 
 static void lost(void) { fprintf(stderr, "WindowServer: the display helper is gone\n"); exit(1); }
 
@@ -63,6 +67,7 @@ static int read_one(ws_kms *k)
 	if (n < (ssize_t)sizeof u.m) lost();
 	op = (int)u.op;
 	if (op == WSDD_PRESENTED) { k->pending = 0; if (u.m.x >= 0 && u.m.x < k->nbuf) k->back = u.m.x; }
+	else if (op == WSDD_VT) kill(getpid(), u.m.x ? SIGUSR2 : SIGUSR1);
 	else if (op == WSDD_MODE_CHANGED) { k->new_w = u.m.w; k->new_h = u.m.h; }
 	else if (op == WSDD_MODE && (n != (ssize_t)sizeof u.md || take_mode(k, &u.md, fds, nfds))) op = -1;
 	for (int i = 0; i < nfds; i++) close(fds[i]);		/* the mappings stay */
@@ -88,6 +93,7 @@ ws_kms *ws_kms_open(const char *path, int *w, int *h)
 	k->fd = ws_ipc_connect(path);
 	if (k->fd < 0 || wait_mode(k)) { if (k->fd >= 0) close(k->fd); free(k); return NULL; }
 	*w = k->buf[0]->w; *h = k->buf[0]->h;
+	g_kms = k;
 	return k;
 }
 
@@ -132,7 +138,7 @@ int ws_kms_set_mode(ws_kms *k, int *w, int *h)
 	if (wait_mode(k)) return -1;
 	*w = k->buf[0]->w; *h = k->buf[0]->h; return 0;
 }
-void ws_kms_close(ws_kms *k) { if (!k) return; unmap_buffers(k); close(k->fd); free(k); }
+void ws_kms_close(ws_kms *k) { if (!k) return; g_kms = NULL; unmap_buffers(k); close(k->fd); free(k); }
 
 /* input: hid_input.c */
 #ifndef __APPLE__
@@ -145,10 +151,15 @@ int ws_evdev_rescan(ws_evdev *e) { (void)e; return -1; }
 void ws_evdev_forget(ws_evdev *e, int i) { (void)e; (void)i; }
 void ws_evdev_close(ws_evdev *e) { (void)e; }
 #endif
-/* console switching: not through the helper yet */
-int wsd_vt_setup(const char *console) { (void)console; return -1; }
+/* console switching: the helper's (see above) */
+int wsd_vt_setup(const char *console) { (void)console; return g_kms ? 0 : -1; }
 void wsd_vt_release_ack(void) { }
 void wsd_vt_acquire_ack(void) { }
 void wsd_vt_restore(void) { }
-int wsd_vt_activate(int n) { (void)n; return -1; }
+int wsd_vt_activate(int n)
+{
+	if (!g_kms || n < 1 || n > 16) return -1;
+	send_msg(g_kms, WSDD_VT_ACTIVATE, 0, n, 0, 0, 0, NULL, 0);
+	return 0;
+}
 #endif

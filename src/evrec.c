@@ -14,6 +14,12 @@ int ws_evrec_parse(const uint8_t *b, size_t len, ws_evrec *out)
 		if (i + 8 > len || out->n >= WS_EV_FIELD_MAX) return -1;
 		uint32_t tag = rd32(b + i);
 		unsigned kind = tag >> 16, top = (tag >> 14) & 3;
+		if ((tag & 0xffff) == WS_EV_TAG_HID) {		/* a byte array of `kind` bytes: not a field of this table */
+			size_t bytes = (kind + 3u) & ~3u;
+			if (i + 4 + bytes > len) return -1;
+			i += 4 + bytes;
+			continue;
+		}
 		if (kind != 1 && kind != 2) return -1;
 		ws_evfield *f = &out->f[out->n];
 		f->id = (uint16_t)(tag & 0x3fff); f->kind = (uint8_t)kind;
@@ -114,7 +120,7 @@ size_t ws_evrec_make_scroll(uint8_t *out, size_t cap, float x, float y, uint32_t
 	i32f(&w, 0x33, 0); i32f(&w, 0x34, 0); i32f(&w, 0x6a, 0); i32f(&w, 0x6b, 0);
 	i32f(&w, 0x0b, (uint32_t)l1); i32f(&w, 0x0c, (uint32_t)l2); i32f(&w, 0x0d, 0);
 	i32f(&w, 0x58, continuous ? 1u : 0); i32f(&w, 0x89, 0);
-	i32f(&w, 0x5d, (uint32_t)(l1 * 65536)); i32f(&w, 0x5e, (uint32_t)(l2 * 65536)); i32f(&w, 0x5f, 0);
+	i32f(&w, 0x5d, (uint32_t)(dy_pts * 65536 / 10)); i32f(&w, 0x5e, (uint32_t)(dx_pts * 65536 / 10)); i32f(&w, 0x5f, 0);
 	i32f(&w, 0x60, (uint32_t)dy_pts); i32f(&w, 0x61, (uint32_t)dx_pts); i32f(&w, 0x62, 0);
 	i32f(&w, 0xad, 0); i32f(&w, 0x63, 0); i32f(&w, 0x64, 0);
 	w32(&w, 0x0001c000u | 0xaf); w32(&w, 0); w32(&w, 0x0001c000u | 0xb0); w32(&w, 0);
@@ -151,4 +157,44 @@ size_t ws_evrec_make_system(uint8_t *out, size_t cap, int subtype, uint32_t flag
 	i32f(&w, 0x53, (uint32_t)subtype);
 	w32(&w, 0x000f4000u | 0x54); w32(&w, (uint32_t)data1); w32(&w, (uint32_t)data2); for (int i = 2; i < 15; i++) w32(&w, 0);
 	return w.bad ? 0 : w.n;
+}
+
+void ws_evrec_set_scroll_phase(uint8_t *rec, size_t n, int phase, int momentum)
+{
+	for (size_t i = 4; i + 8 <= n; i += 4) {		/* the scroll record is 32-bit fields after the head: find the tags */
+		uint32_t t = rd32(rec + i);
+		if (t == (0x00014000u | 0x63)) wr32(rec + i + 4, (uint32_t)phase);
+		else if (t == (0x00014000u | 0x64)) wr32(rec + i + 4, momentum || (phase & 6) ? 1u : 0);
+		else if (t == (0x00014000u | 0xad)) wr32(rec + i + 4, (uint32_t)momentum);
+	}
+}
+
+size_t ws_evrec_make_gesture(uint8_t *out, size_t cap, float x, float y, uint32_t flags, int kind, int phase, float value, uint64_t ts)
+{
+	wbuf w = { out, cap, 0, 0 };
+	uint32_t v; memcpy(&v, &value, 4);
+	head(&w, 29, x, y, ts, flags);
+	i32f(&w, 0x6e, (uint32_t)kind); i32f(&w, 0x6f, 0); i32f(&w, 0x70, 0); i32f(&w, 0x84, (uint32_t)phase); i32f(&w, 0x85, 0);
+	if (kind == 5) { w32(&w, 0x0001c000u | 0x72); w32(&w, v); }
+	else {
+		w32(&w, 0x0001c000u | 0x71); w32(&w, v);
+		w32(&w, 0x0001c000u | 0x8b); w32(&w, 0); w32(&w, 0x0001c000u | 0x8c); w32(&w, 0);
+	}
+	return w.bad ? 0 : w.n;
+}
+
+size_t ws_evrec_attach_hid(uint8_t *rec, size_t n, size_t cap, const void *hid, size_t len)
+{
+	size_t add = 4 + ((len + 3) & ~(size_t)3);
+	if (!hid || !len || len > 0xffff || n + add > cap) return n;
+	for (size_t i = 4; i + 8 <= n; i += 4) {
+		if (rd32(rec + i) != (0x00014000u | 0x6b)) continue;
+		i += 8;
+		memmove(rec + i + add, rec + i, n - i);
+		memset(rec + i, 0, add);
+		wr32(rec + i, (uint32_t)len << 16 | WS_EV_TAG_HID);
+		memcpy(rec + i + 4, hid, len);
+		return n + add;
+	}
+	return n;
 }

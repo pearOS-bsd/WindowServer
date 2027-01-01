@@ -39,4 +39,12 @@ size_t ws_evrec_make_appkit(uint8_t *out, size_t cap, int subtype, uint32_t wid,
 /* type 14 (NSSystemDefined / NX_SYSDEFINED): the same NXEventData.compound as type 13; subtype 8 (NX_SUBTYPE_AUX_CONTROL_BUTTONS) has data1 = key << 16 | (0x0a down, 0x0b up) << 8 | repeat */
 size_t ws_evrec_make_system(uint8_t *out, size_t cap, int subtype, uint32_t flags, float x, float y, int32_t data1, int32_t data2);
 size_t ws_evrec_make_key(uint8_t *out, size_t cap, int down, int keycode, uint32_t flags, float x, float y, uint64_t ts, int ch, int f50);
+/* what the HID event system's events add (hid_input.c; byte for byte as macOS 26.7.2 translates them, docs development/WINDOWSERVER-INPUT.md) */
+#define WS_EV_TAG_HID 0x106d		/* the tag of the attached IOHIDEvent: length << 16 | 0x106d, then its IOHIDEventCreateData bytes */
+/* phase (kCGScrollPhase values) and momentum (1 begin, 2 continue, 3 end) into a record of ws_evrec_make_scroll */
+void ws_evrec_set_scroll_phase(uint8_t *rec, size_t n, int phase, int momentum);
+/* a gesture event (type 29): kind is the IOHIDEventType (5 rotation: value in degrees; 8 scale: the magnification), phase 1 began, 2 changed, 4 ended, 8 cancelled */
+size_t ws_evrec_make_gesture(uint8_t *out, size_t cap, float x, float y, uint32_t flags, int kind, int phase, float value, uint64_t ts);
+/* puts the IOHIDEvent of the record in it (after field 0x6b, where the Mac has it); the new length, n when it does not fit */
+size_t ws_evrec_attach_hid(uint8_t *rec, size_t n, size_t cap, const void *hid, size_t len);
 #endif
