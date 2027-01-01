@@ -1636,9 +1636,12 @@ static void frame_done(ws_server *s, ws_surface *screen, const struct frame_dama
 const char *ws_server_plain(const ws_server *s)
 {
 	if (g_shutdown_splash) return "the shutdown screen";
-	if (g_splash) {		/* the boot screen stays on until there is a desktop picture */
+	if (g_splash) {		/* the boot screen is drawn below every window until the desktop is there: a desktop picture over the whole screen hides it */
 		int desk = 0;
-		for (size_t i = 0; i < s->n; i++) if (s->win[i].on_screen && s->win[i].level == -2147483603) desk = 1;
+		for (size_t i = 0; i < s->n; i++) {
+			const window *w = &s->win[i];
+			if (w->on_screen && (w->level == -2147483603 || (WS_DESKTOP_PICTURE_LEVEL(w->level) && w->alpha >= 1.0f && w->frame.x <= 0 && w->frame.y <= 0 && w->frame.w >= s->w && w->frame.h >= s->h))) desk = 1;
+		}
 		if (!desk) return "the boot screen";
 	}
 	if (s->fade.on) return "a display fade";
