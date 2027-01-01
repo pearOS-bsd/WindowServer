@@ -9,11 +9,11 @@ METAL ?= ../Metal
 CFLAGS  += -std=c99 -D_DEFAULT_SOURCE -D_BSD_SOURCE -Wall -Wextra -Iinclude -Isrc -I$(SKYLIGHT)/include -I$(SKYLIGHT)/server -I$(METAL)/client
 LDLIBS   = -lm -lpthread
 CORE     = src/input.c src/keymap.c src/cursor.c src/fps.c src/compositor_sw.c src/blur.c src/server.c src/shadow.c src/region.c src/ipc.c src/evrec.c src/buffer.c
-HDRS = include/ws_gl.h include/ws_buffer.h include/ws_evrec.h include/ws.h include/ws_client.h include/ws_backend.h include/ws_ipc.h include/ws_region.h include/mach_compat.h $(SKYLIGHT)/include/sls_wire.h $(SKYLIGHT)/include/sls_msgids.h src/wsd_priv.h $(SKYLIGHT)/server/sls_zero_ndr.h src/bplist.h
+HDRS = src/peer.h include/ws_gl.h include/ws_buffer.h include/ws_evrec.h include/ws.h include/ws_client.h include/ws_backend.h include/ws_ipc.h include/ws_region.h include/mach_compat.h $(SKYLIGHT)/include/sls_wire.h $(SKYLIGHT)/include/sls_msgids.h src/wsd_priv.h $(SKYLIGHT)/server/sls_zero_ndr.h src/bplist.h
 OUT          = window
 # set by the `kms` target
 EXTRA_SRC    =
-FAMILIES     = $(SKYLIGHT)/server/sls_ext.c $(SKYLIGHT)/server/sls_session.c $(SKYLIGHT)/server/sls_sessctl.c $(SKYLIGHT)/server/sls_cursor.c $(SKYLIGHT)/server/sls_transition.c $(SKYLIGHT)/server/sls_batch2.c $(SKYLIGHT)/server/sls_window.c $(SKYLIGHT)/server/sls_tap.c $(SKYLIGHT)/server/sls_transaction.c $(SKYLIGHT)/server/sls_golden.c $(SKYLIGHT)/server/sls_blobs.c $(SKYLIGHT)/server/sls_display.c $(SKYLIGHT)/server/sls_display_tpl.c $(SKYLIGHT)/server/sls_display_mac.c $(SKYLIGHT)/server/sls_harvest.c $(SKYLIGHT)/server/sls_generic.c $(SKYLIGHT)/server/sls_hotkey.c $(SKYLIGHT)/server/sls_hotkey_defaults.c $(SKYLIGHT)/server/sls_capture.c $(SKYLIGHT)/server/sls_space.c src/bplist.c src/sandbox.c src/vnc.c $(SKYLIGHT)/server/sls_carender.c $(SKYLIGHT)/server/sls_menubar.c $(SKYLIGHT)/server/sls_statusbar.c src/ca_scene.c
+FAMILIES     = $(SKYLIGHT)/server/sls_ext.c $(SKYLIGHT)/server/sls_session.c $(SKYLIGHT)/server/sls_sessctl.c $(SKYLIGHT)/server/sls_cursor.c $(SKYLIGHT)/server/sls_transition.c $(SKYLIGHT)/server/sls_batch2.c $(SKYLIGHT)/server/sls_window.c $(SKYLIGHT)/server/sls_tap.c $(SKYLIGHT)/server/sls_transaction.c $(SKYLIGHT)/server/sls_golden.c $(SKYLIGHT)/server/sls_blobs.c $(SKYLIGHT)/server/sls_display.c $(SKYLIGHT)/server/sls_display_tpl.c $(SKYLIGHT)/server/sls_display_mac.c $(SKYLIGHT)/server/sls_harvest.c $(SKYLIGHT)/server/sls_generic.c $(SKYLIGHT)/server/sls_hotkey.c $(SKYLIGHT)/server/sls_hotkey_defaults.c $(SKYLIGHT)/server/sls_capture.c $(SKYLIGHT)/server/sls_space.c src/bplist.c src/peer.c src/sandbox.c src/vnc.c $(SKYLIGHT)/server/sls_carender.c $(SKYLIGHT)/server/sls_menubar.c $(SKYLIGHT)/server/sls_statusbar.c src/ca_scene.c
 EXTRA_CFLAGS =
 EXTRA_LIBS   =
 
@@ -21,6 +21,13 @@ all: WindowServer test_bplist test_window test_interactive test_robust test_comp
 
 WindowServer: $(CORE) src/indicator.c $(EXTRA_SRC) $(FAMILIES) src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(HDRS)
 	$(CC) $(CFLAGS) $(EXTRA_CFLAGS) -o $@ $(CORE) src/indicator.c $(EXTRA_SRC) $(FAMILIES) src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(EXTRA_LIBS) $(LDLIBS) $$([ "$$(uname -s)" = Darwin ] || echo -lcrypto) -lz
+
+# WindowServer as a Mac (Mach-O) program: the portable core (server, software compositor, SkyLight handlers; headless), built on macOS, run on pearOS under darwinator
+# next to the FreeBSD WindowServer, which stays the default (docs development/WINDOWSERVER-MACHO.md). WS_DARWIN_ON_BSD: the same sequenced packets as native clients.
+MACHO_ARCH ?= x86_64
+macho: WindowServer.macho
+WindowServer.macho: $(CORE) src/indicator.c $(FAMILIES) src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(HDRS)
+	$(CC) -arch $(MACHO_ARCH) -mmacosx-version-min=14.0 $(CFLAGS) -DWS_DARWIN_ON_BSD -o $@ $(CORE) src/indicator.c $(FAMILIES) src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(LDLIBS) -lz
 
 test_interactive: src/client.c src/compositor_sw.c src/region.c src/ipc.c src/evrec.c src/buffer.c test/test_interactive.c $(HDRS)
 	$(CC) $(CFLAGS) $(EXTRA_CFLAGS) -o $@ src/client.c src/compositor_sw.c src/region.c src/ipc.c src/evrec.c src/buffer.c test/test_interactive.c $(EXTRA_LIBS) $(LDLIBS)
