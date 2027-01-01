@@ -4,6 +4,8 @@ CFLAGS  ?= -O2 -g
 # SkyLight (github.com/pearOS-bsd/SkyLight): the SLS wire headers, the server handlers (server/sls_*.c), the client shim (client/skylight.c)
 SKYLIGHT ?= ../SkyLight
 COREUI ?= ../CoreUI
+# IOKit (github.com/pearOS-bsd/IOKit): the table of HID usages of the Mach-O build's input
+IOKIT ?= ../IOKit
 # Metal (github.com/pearOS-bsd/Metal): client/pmwc.c, the client of pear-metal-helper (Liquid Glass with QuartzCore's shaders, src/glass_gpu.c)
 METAL ?= ../Metal
 CFLAGS  += -std=c99 -D_DEFAULT_SOURCE -D_BSD_SOURCE -Wall -Wextra -Iinclude -Isrc -I$(SKYLIGHT)/include -I$(SKYLIGHT)/server -I$(METAL)/client
@@ -26,8 +28,9 @@ WindowServer: $(CORE) src/indicator.c $(EXTRA_SRC) $(FAMILIES) src/wsd.c src/gla
 # next to the FreeBSD WindowServer, which stays the default (docs development/WINDOWSERVER-MACHO.md). WS_DARWIN_ON_BSD: the same sequenced packets as native clients.
 MACHO_ARCH ?= x86_64
 macho: WindowServer.macho
-WindowServer.macho: $(CORE) src/indicator.c $(FAMILIES) src/backend_bridge.c src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(HDRS) include/ws_display.h
-	$(CC) -arch $(MACHO_ARCH) -mmacosx-version-min=14.0 $(CFLAGS) -DWS_DARWIN_ON_BSD -DWS_KMS -DWS_BRIDGE -o $@ $(CORE) src/indicator.c $(FAMILIES) src/backend_bridge.c src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(LDLIBS) -lz
+WindowServer.macho: $(CORE) src/indicator.c $(FAMILIES) src/backend_bridge.c src/hid_input.c src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(HDRS) include/ws_display.h $(IOKIT)/include/pear_hid_usage.h src/WindowServer.entitlements
+	$(CC) -arch $(MACHO_ARCH) -mmacosx-version-min=14.0 $(CFLAGS) -DWS_DARWIN_ON_BSD -DWS_KMS -DWS_BRIDGE -I$(IOKIT)/include -o $@ $(CORE) src/indicator.c $(FAMILIES) src/backend_bridge.c src/hid_input.c src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(LDLIBS) -lz -framework CoreFoundation -framework IOKit
+	codesign -f -s - --entitlements src/WindowServer.entitlements $@
 
 # The display helper of a WindowServer that is a Mac program (display/displayd.c, include/ws_display.h), FreeBSD: kms needs libdrm, .fb the vt(4) framebuffer, .mem is a display in memory for tests.
 DISPLAY_SRC = display/displayd.c src/ipc.c src/buffer.c src/compositor_sw.c src/region.c

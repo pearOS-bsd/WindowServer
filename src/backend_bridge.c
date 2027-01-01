@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause
  * The display backend of a WindowServer that cannot open the display itself (the Mach-O one): ws_backend.h over ws_display.h, the FreeBSD helper (display/displayd.c) does
- * the work.  Card name: the helper's socket.  Input does not come from here yet (the evdev and console calls answer "none"). */
+ * the work.  Card name: the helper's socket.  Input does not come from here: in the Mach-O server it is the HID event system (hid_input.c); the native build, which only tests this
+ * backend, has none.  Console switching is not there yet (the console calls answer "none"). */
 #if defined(WS_KMS) && defined(WS_BRIDGE)
 #include "ws_backend.h"
 #include "ws_display.h"
@@ -133,7 +134,8 @@ int ws_kms_set_mode(ws_kms *k, int *w, int *h)
 }
 void ws_kms_close(ws_kms *k) { if (!k) return; unmap_buffers(k); close(k->fd); free(k); }
 
-/* input and console switching: not through the helper yet */
+/* input: hid_input.c */
+#ifndef __APPLE__
 ws_evdev *ws_evdev_open(const char *dir) { (void)dir; return NULL; }
 int ws_evdev_count(ws_evdev *e) { (void)e; return 0; }
 int ws_evdev_fd(ws_evdev *e, int i) { (void)e; (void)i; return -1; }
@@ -142,6 +144,8 @@ int ws_evdev_drain(ws_evdev *e, int i) { (void)e; (void)i; return -1; }
 int ws_evdev_rescan(ws_evdev *e) { (void)e; return -1; }
 void ws_evdev_forget(ws_evdev *e, int i) { (void)e; (void)i; }
 void ws_evdev_close(ws_evdev *e) { (void)e; }
+#endif
+/* console switching: not through the helper yet */
 int wsd_vt_setup(const char *console) { (void)console; return -1; }
 void wsd_vt_release_ack(void) { }
 void wsd_vt_acquire_ack(void) { }
