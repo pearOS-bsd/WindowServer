@@ -3,7 +3,7 @@
  * and no other program stands in front of it.  The clients (SkyLight of the dyld cache) send their MIG messages to this port; two threads of the server receive them, turn the
  * port rights and the out-of-line memory into the descriptors and bytes of the server's own transport and hand each request to the main loop over a socket of the server, one for
  * each connection.  The answers and the events go back as Mach messages.  Taken from wsbridge (github.com/pearOS-bsd/d, darwin/wsbridge, BSD), which is still the front of the
- * FreeBSD WindowServer; changed here: threads of the server, events sent when they are written (not on a timer), the service registered again when launchd is a new one.
+ * FreeBSD WindowServer; changed here: threads of the server, events sent when they are written (not on a timer), the service taken as soon as launchd is there.
  * Own code (BSD); no header of Apple's.
  */
 #include "ws_mach_front.h"
@@ -47,9 +47,6 @@ extern void *dlopen(const char *path, int mode);
 extern void *dlsym(void *handle, const char *name);
 extern int task_get_special_port(u32 task, int which, u32 *port);
 extern int mach_port_deallocate(u32 task, u32 name);
-extern int unlink(const char *path);
-extern int open(const char *path, int flags, ...);
-extern int getpid(void);
 extern long read(int fd, void *buf, unsigned long n);
 extern int pipe(int fds[2]);
 struct kevent_ { unsigned long ident; short filter; unsigned short flags; unsigned int fflags; long data; void *udata; };	/* struct kevent of Darwin */
@@ -657,36 +654,29 @@ watch_channels(void)
 	}
 }
 
-/* the name is taken from the launchd of the system, and again whenever that is a new one (the launchd of the programs of the Mac is started after the window server and restarted
- * with the desktop): the receive right that this program has is looked up under the name and compared */
+/* the name is taken from the launchd of the system, which a Mac has from the start and never a second one; until it serves the bootstrap port the check-in is tried again */
 static void
 register_service(void)
 {
-	static u32 last;
-	u32 bp = 0, found = 0, port = 0;
+	static int told;
+	u32 bp = 0, port = 0;
 
 	if (task_get_special_port(mach_task_self_, 4 /* TASK_BOOTSTRAP_PORT */, &bp) != 0 || bp == 0)
 		return;
 	bport = bp;
-	if (service != 0 && bootstrap_look_up(bp, "com.apple.windowserver.active", &found) == 0) {
-		(void)mach_port_deallocate(mach_task_self_, found);
-		if (found == service)
-			return;
-	}
 	if (bootstrap_check_in(bp, "com.apple.windowserver.active", &port) != 0 || port == 0) {
-		if (last == 0) { say("WindowServer: mach: com.apple.windowserver.active is not mine yet (no launchd, or another program has the name)\n"); last = 1; }
+		if (!told) { say("WindowServer: mach: com.apple.windowserver.active is not mine yet (no launchd, or another program has the name)\n"); told = 1; }
 		return;
 	}
 	if (mach_port_move_member(mach_task_self_, port, set) != 0)
 		return;
-	service = port; last = 0;
+	service = port;
 	say("WindowServer: mach: serving com.apple.windowserver.active\n");
 }
 
 static void *
 serve(void *arg)
 {
-	unsigned long looked = 0;
 	int kr;
 
 	(void)arg;
@@ -694,7 +684,7 @@ serve(void *arg)
 		const u32 *tr;
 
 		reap_clients();
-		if (time(0) != looked || service == 0) { looked = time(0); register_service(); }
+		if (service == 0) register_service();
 
 		kr = mach_msg(&rq.h, MACH_RCV_MSG | MACH_RCV_LARGE | 0x100 /* MACH_RCV_TIMEOUT */ | (3u << 24), 0, sizeof(rq), set, service ? 500 : 100, 0);
 		if (kr == 0x10004003) continue;			/* timed out */
@@ -728,8 +718,6 @@ int
 ws_mach_front_start(const char *path)
 {
 	static void *t1, *t2;
-	int fd, i, n, pid = getpid();
-	char b[16];
 
 	sockpath = path;
 	arc4random_buf(&ws_mach_cookie, sizeof ws_mach_cookie);
@@ -740,15 +728,5 @@ ws_mach_front_start(const char *path)
 		return (-1);
 	if (pthread_create(&t1, 0, serve, 0) != 0 || pthread_create(&t2, 0, waker, 0) != 0)
 		return (-1);
-	/* for the scripts that start the programs of the Mac: no wsbridge beside this server */
-	unlink(WS_MACH_MARKER);
-	fd = open(WS_MACH_MARKER, 0x1 | 0x200 | 0x400, 0644);
-	if (fd >= 0) {
-		for (n = 0, i = pid; i > 0; i /= 10) n++;
-		for (i = n - 1; i >= 0; i--, pid /= 10) b[i] = '0' + pid % 10;
-		b[n] = '\n';
-		(void)write(fd, b, n + 1);
-		close(fd);
-	}
 	return (0);
 }
