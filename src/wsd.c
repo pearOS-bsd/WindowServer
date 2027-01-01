@@ -33,6 +33,7 @@
 #include "sls_menubar.h"
 #include "sls_statusbar.h"
 #include <errno.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -112,6 +113,16 @@ static int gl_failures;
 #ifdef WS_METAL
 static ws_metal *metalc;       /* -DWS_METAL (the Mach-O server): WSD_COMPOSITOR=metal; NULL: the software compositor renders */
 static int metal_failures;
+/* Made on a thread of its own: making the Metal device asks the window server (this process, through the Mach services that lead to it) and would wait for the main loop for ever */
+static ws_metal *metal_made;
+static void *metal_start(void *unused)
+{
+	(void)unused;
+	ws_metal *m = wsm_create(NULL);
+	fprintf(stderr, "WindowServer: %s%s\n", m ? "compositor: " : "Metal compositor unavailable, using the software compositor", m ? wsm_describe(m) : "");
+	__atomic_store_n(&metal_made, m, __ATOMIC_RELEASE);
+	return NULL;
+}
 #endif
 
 /* Renders the scene (windows only) into dst: GL when available (with a software fallback for a failed frame), else software.
@@ -126,6 +137,7 @@ static void render_frame(ws_surface *dst, int with_cursor)
 	}
 #endif
 #ifdef WS_METAL
+	if (!metalc && __atomic_load_n(&metal_made, __ATOMIC_ACQUIRE)) metalc = __atomic_exchange_n(&metal_made, NULL, __ATOMIC_ACQ_REL);
 	if (!done && metalc) {		/* 1: a frame it does not draw (the software compositor does this one) */
 		int r = wsm_render(metalc, srv, dst);
 		if (r == 0) { metal_failures = 0; done = 1; }
@@ -1956,10 +1968,8 @@ int main(int argc, char **argv)
 #ifdef WS_METAL
 	{
 		const char *c = getenv("WSD_COMPOSITOR");
-		if (c && !strcmp(c, "metal")) {
-			metalc = wsm_create(NULL);
-			fprintf(stderr, "WindowServer: %s%s\n", metalc ? "compositor: " : "Metal compositor unavailable, using the software compositor", metalc ? wsm_describe(metalc) : "");
-		}
+		pthread_t t;
+		if (c && !strcmp(c, "metal") && !pthread_create(&t, NULL, metal_start, NULL)) pthread_detach(t);
 	}
 #endif
 	for (int i = 0; i < MAXCONN; i++) { conns[i].fd = -1; conns[i].efd = -1; }

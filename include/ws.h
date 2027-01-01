@@ -263,7 +263,7 @@ int ws_server_cursor_shape(const ws_server *);                    /* the standar
 void ws_server_set_cursor_shape(ws_server *, int shape);   /* copies; NULL restores the default arrow */
 void ws_compose_scene(ws_server *, ws_surface *screen);                  /* windows only, no cursor */
 void ws_compose_scene_full(ws_server *, ws_surface *screen);             /* the same, every pixel and no damage tracking (the reference for tests) */
-int ws_server_plain(const ws_server *);                                  /* the frame is only what ws_server_walk shows (no fade, zoom, ...) */
+const char *ws_server_plain(const ws_server *);                          /* NULL: the frame is only what ws_server_walk shows; else what else is on (a fade, zoom, ...) */
 int ws_server_frame_begin(ws_server *, ws_surface *screen, ws_rect *r);  /* the damage tracking of ws_compose_scene for another compositor: 0 nothing changed, 1 draw *r */
 void ws_server_frame_end(ws_server *, ws_surface *screen, ws_rect r);
 /* The software compositor composes only what changed since the last frame on the same surface. After a frame: the rectangle that changed (the pointer and overlays drawn since included) so that a
