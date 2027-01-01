@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <time.h>
 #include <poll.h>
 
 #define DEFAULT_SOCKET ws_default_socket_path()
@@ -84,7 +85,9 @@ int ws_conn_event_fd(ws_conn *c) { return c->efd; }
 /* reads the event channel until something of the wanted kind has been queued (events and notifications share the channel) */
 static void drain_channel(ws_conn *c, int timeout_ms, int want_event)
 {
-	int orig_timeout = timeout_ms; (void)orig_timeout;
+#ifdef WS_DARWIN_ON_BSD
+	struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
+#endif
 	for (;;) {
 		if (want_event ? c->evh != c->evt : c->nh != c->nt) return;
 #ifdef WS_DARWIN_ON_BSD
@@ -92,12 +95,11 @@ static void drain_channel(ws_conn *c, int timeout_ms, int want_event)
 			static int nb;
 			if (!nb) { fcntl(c->efd, F_SETFL, fcntl(c->efd, F_GETFL) | O_NONBLOCK); nb = 1; }
 		}
-		timeout_ms = 0;
 #else
 		struct pollfd p = { c->efd, POLLIN, 0 };
 		if (poll(&p, 1, timeout_ms) <= 0 || !(p.revents & POLLIN)) return;
-#endif
 		timeout_ms = 0;
+#endif
 		union { wsx_event_msg e; wsx_notify_msg n; } m; int fds[WS_IPC_MAX_FDS], nfds = 0;
 		ssize_t got = ws_ipc_recv(c->efd, &m, sizeof m, fds, &nfds);
 		if (got == (ssize_t)sizeof m.e && m.e.h.msgh_id == WSX_EVENT_PUSH) {
@@ -108,7 +110,10 @@ static void drain_channel(ws_conn *c, int timeout_ms, int want_event)
 			ws_notif *q = &c->nq[c->nh++ % 64]; q->type = m.n.type; q->len = m.n.len; memcpy(q->data, m.n.data, sizeof q->data);
 		} else if (got <= 0) {
 #ifdef WS_DARWIN_ON_BSD
-			if (orig_timeout > 0) usleep((useconds_t)(orig_timeout < 5 ? orig_timeout : 5) * 1000);
+			if (got < 0 && errno == EAGAIN && timeout_ms > 0) {		/* empty: sleep a little and read again, for as long as the caller waits */
+				struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+				if ((t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000 < timeout_ms) { usleep(2000); continue; }
+			}
 #endif
 			return;
 		}

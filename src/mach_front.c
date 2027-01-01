@@ -52,8 +52,9 @@ extern int open(const char *path, int flags, ...);
 extern int getpid(void);
 extern long read(int fd, void *buf, unsigned long n);
 extern int pipe(int fds[2]);
-struct pollfd_ { int fd; short events, revents; };
-extern int poll(struct pollfd_ *fds, unsigned int n, int timeout);
+struct kevent_ { unsigned long ident; short filter; unsigned short flags; unsigned int fflags; long data; void *udata; };	/* struct kevent of Darwin */
+extern int kqueue(void);
+extern int kevent(int kq, const struct kevent_ *ch, int nch, struct kevent_ *ev, int nev, const void *timeout);
 extern int pthread_create(void **t, const void *attr, void *(*fn)(void *), void *arg);
 
 #define	MACH_SEND_MSG	1
@@ -78,7 +79,8 @@ static char oolpool[1 << 20];		/* the out-of-line payloads of the replies in fli
 static unsigned long oolpos;
 static u32 set;
 static u32 service, wakeport, bport;		/* the port of the service, the port that the waker thread writes to, the bootstrap port of the system as it is now */
-static int wakepipe[2] = { -1, -1 };		/* this thread -> the waker: the events were sent, or there is a channel more */
+static int wakepipe[2] = { -1, -1 };		/* this thread -> the waker: the events were read */
+static int evkq = -1;				/* the event channels, watched by the waker thread */
 static const char *sockpath;
 
 /* The tables of the bridge.  They had 64 clients, 256 ports and 64 event channels; the ports table was full after the first hour of a session: NotificationCenter alone made 7753 ports (every reply that carries a port
@@ -622,28 +624,37 @@ static int create_layer_context(void)
 	return (0);
 }
 
-/* the waker: sleeps on the event channels and tells the receiving thread with a message when one of them has something.  Only that thread reads and changes the table; a channel
- * that it closes meanwhile makes poll answer for it, which is one wake more. */
+/* the waker: sleeps on the event channels (kqueue, not poll: on the FreeBSD kernel poll does not report the packets of a sequenced-packet socket after the first) and tells the
+ * receiving thread with a message when one of them has something.  Only that thread reads and changes the table. */
 static void *
 waker(void *arg)
 {
-	struct pollfd_ p[NEVCH + 1];
+	struct kevent_ ev[8];
 	struct hdr m;
 	char b[64];
-	int n, k;
 
 	(void)arg;
 	for (;;) {
-		p[0].fd = wakepipe[0]; p[0].events = 1 /* POLLIN */; p[0].revents = 0;
-		for (n = 1, k = 0; k < NEVCH; k++)
-			if (evch[k].fd > 0) { p[n].fd = evch[k].fd; p[n].events = 1; p[n].revents = 0; n++; }
-		if (poll(p, n, 1000) <= 0) continue;
-		if (p[0].revents) { (void)read(wakepipe[0], b, sizeof(b)); continue; }		/* the table changed */
+		if (kevent(evkq, 0, 0, ev, 8, 0) <= 0) continue;
 		m.bits = 0x14 /* MAKE_SEND */; m.size = sizeof(m); m.remote = wakeport; m.local = 0; m.voucher = 0; m.id = 1;
-		(void)mach_msg(&m, MACH_SEND_MSG | 0x10 /* MACH_SEND_TIMEOUT */, sizeof(m), 0, 0, 100, 0);
+		if (mach_msg(&m, MACH_SEND_MSG | 0x10 /* MACH_SEND_TIMEOUT */, sizeof(m), 0, 0, 100, 0) != 0) continue;
 		(void)read(wakepipe[0], b, sizeof(b));						/* until the events were read */
 	}
 	return (0);
+}
+
+/* the event channels of the table are watched (adding one a second time changes nothing; closing a descriptor takes it out) */
+static void
+watch_channels(void)
+{
+	struct kevent_ c;
+	int k;
+
+	for (k = 0; k < NEVCH; k++) {
+		if (evch[k].fd <= 0) continue;
+		c.ident = (unsigned long)evch[k].fd; c.filter = -1 /* EVFILT_READ */; c.flags = 1 /* EV_ADD */; c.fflags = 0; c.data = 0; c.udata = 0;
+		(void)kevent(evkq, &c, 1, 0, 0, 0);
+	}
 }
 
 /* the name is taken from the launchd of the system, and again whenever that is a new one (the launchd of the programs of the Mac is started after the window server and restarted
@@ -709,7 +720,7 @@ serve(void *arg)
 			continue;
 		cur_uid = tr[6];				/* the effective user of the audit token */
 		forward(tr, rq.h.local == service ? 0 : rq.h.local);
-		if (rq.h.bits & 0x80000000u) (void)write(wakepipe[1], "n", 1);		/* a request with rights may have made an event channel */
+		if (rq.h.bits & 0x80000000u) watch_channels();		/* a request with rights may have made an event channel */
 	}
 }
 
@@ -725,7 +736,7 @@ ws_mach_front_start(const char *path)
 	trace = getenv("WSD_TRACE") != 0;
 	signal(13 /* SIGPIPE */, (void *)1 /* SIG_IGN */);
 	if (mach_port_allocate(mach_task_self_, 3, &set) != 0 || mach_port_allocate(mach_task_self_, 1, &wakeport) != 0 ||
-	    mach_port_insert_right(mach_task_self_, wakeport, wakeport, 20) != 0 || mach_port_move_member(mach_task_self_, wakeport, set) != 0 || pipe(wakepipe) != 0)
+	    mach_port_insert_right(mach_task_self_, wakeport, wakeport, 20) != 0 || mach_port_move_member(mach_task_self_, wakeport, set) != 0 || pipe(wakepipe) != 0 || (evkq = kqueue()) < 0)
 		return (-1);
 	if (pthread_create(&t1, 0, serve, 0) != 0 || pthread_create(&t2, 0, waker, 0) != 0)
 		return (-1);
