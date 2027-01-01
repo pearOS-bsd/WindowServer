@@ -60,6 +60,17 @@ static void test_gradient(uint32_t of, uint8_t cs)
 	CHECK(!r.err && r.p == bn && ct.grad && ct.grad->n == 2, "gradient layer flags %#x colorspace %u: read %zu of %zu (err %d)", (unsigned)of, cs, r.p, bn, r.err);
 	if (ct.grad) { free(ct.grad->v); free(ct.grad->loc); free(ct.grad); }
 }
+/* a Surface (0x39) whose Object flags have bit 12 ends with 5 floats, as an Image does.  They were left in the stream: the rest of the layer record and every command after it were read one byte off, and
+ * the Finder's desktop (a 1920 x 1080 Surface in its first record) stayed without icons whenever the byte read as a command was not one ("unknown command 0x4e at 624 of 1700") */
+static void test_surface_tail(uint32_t of, int tail)
+{
+	bn = 0; b1(0x39); b1(0); b4(of); b4(1); b1(1); for (int i = 0; i < 7; i++) b1(0);
+	b1(0); b4(0); b4(0); b4(0); b4(0); b4(1920); b4(1080);		/* colorspace, i32, 4 x i16, no shape, the size */
+	for (int i = 0; i < tail; i++) b4(0x3f800000u);
+	rd r = { buf, bn, 0, 0 }; contents_t ct; memset(&ct, 0, sizeof ct);
+	skip_obj(&r, 0, &ct);
+	CHECK(!r.err && r.p == bn && ct.w == 1920 && ct.h == 1080, "Surface flags %#x: read %zu of %zu (err %d)", (unsigned)of, r.p, bn, r.err);
+}
 /* add_animation (command 4) with its Animation objects, as AppKit sent them (bytes of captured Finder commits: the command byte, the layer id, the object).  Until they were read to their end
  * the decoder looked for the next layer record after an animation, and a commit whose tail had none was cut ("no layer record after the animation ... the rest of the commit is dropped"): the server
  * kept the old layers (ghost copies of the Finder's sidebar and icons).  The root layer follows each command: it must be seen. */
@@ -123,6 +134,8 @@ int main(void)
 	bn = 0; b1(9); b1(1); b1(2); roots_after("set_colorspace (9), a named one", ctx++);
 	bn = 0; b1(9); b1(2); b1(5); b8(0x240); for (int i = 0; i < 72; i++) b8(0x4040404040404040ULL); roots_after("set_colorspace (9), ICC data of 576 bytes (read as two bytes it gave \"unknown command 0x40\")", ctx++);
 	bn = 0; b1(0x17); b8(0x44a951bc88fa83e7ULL); b4(1); b4(2); b4(3); b1(0); b4(4); b4(5); roots_after("ImageProvider::set_subimage (0x17)", ctx++);
+	test_surface_tail(0x00800400, 0);
+	test_surface_tail(0x00811400, 5);
 	test_animations(&ctx);
 	test_built_animations();
 	/* several of them in a row, as AppKit sends them when a window's animations are cancelled */

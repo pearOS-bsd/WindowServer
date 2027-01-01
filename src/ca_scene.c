@@ -634,7 +634,7 @@ static void skip_obj_(rd *r, int depth, contents_t *ct)
 			else if (src == 1 || src == 3) shm = 1;		/* the pixels are in the memory the next port descriptor names */
 		}
 		for (int i = 0; i < 7; i++) u8(r);
-		texture_tail(r, 0);
+		texture_tail(r, w0);	/* flag 0x1000 of a Surface too: 5 floats (a colour) follow; not skipped, they were read as the rest of the layer record and the commands after it were lost (the Finder's desktop without icons) */
 		if (ct) { ct->kind = 1; ct->w = (int)tt_a; ct->h = (int)tt_b; ct->bpp = 4; ct->stride = ((int)tt_a * 4 + 15) & ~15; ct->attached = shm && tt_a && tt_b ? 2 : 0; ct->shm = shm; ct->ios = shm && !(tt_a && tt_b); }	/* a Surface of 0 x 0 has no memory behind it, so no port descriptor belongs to it: the layer of NSScrollPocket's mask carries one (src 1, size 0 x 0); it took the port of the next layer that had pixels, and every picture after it (the labels of the Finder's sidebar, 40 of 72 in a window) went to the layer before its own */
 		break; }
 	case 0x17: {
