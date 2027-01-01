@@ -11,7 +11,7 @@ METAL ?= ../Metal
 CFLAGS  += -std=c99 -D_DEFAULT_SOURCE -D_BSD_SOURCE -Wall -Wextra -Iinclude -Isrc -I$(SKYLIGHT)/include -I$(SKYLIGHT)/server -I$(METAL)/client
 LDLIBS   = -lm -lpthread
 CORE     = src/input.c src/keymap.c src/cursor.c src/fps.c src/compositor_sw.c src/blur.c src/server.c src/shadow.c src/region.c src/ipc.c src/evrec.c src/buffer.c
-HDRS = src/peer.h include/ws_gl.h include/ws_buffer.h include/ws_evrec.h include/ws.h include/ws_client.h include/ws_backend.h include/ws_ipc.h include/ws_region.h include/mach_compat.h $(SKYLIGHT)/include/sls_wire.h $(SKYLIGHT)/include/sls_msgids.h src/wsd_priv.h $(SKYLIGHT)/server/sls_zero_ndr.h src/bplist.h
+HDRS = src/peer.h include/ws_mach_front.h include/ws_gl.h include/ws_buffer.h include/ws_evrec.h include/ws.h include/ws_client.h include/ws_backend.h include/ws_ipc.h include/ws_region.h include/mach_compat.h $(SKYLIGHT)/include/sls_wire.h $(SKYLIGHT)/include/sls_msgids.h src/wsd_priv.h $(SKYLIGHT)/server/sls_zero_ndr.h src/bplist.h
 OUT          = window
 # set by the `kms` target
 EXTRA_SRC    =
@@ -28,8 +28,8 @@ WindowServer: $(CORE) src/indicator.c $(EXTRA_SRC) $(FAMILIES) src/wsd.c src/gla
 # next to the FreeBSD WindowServer, which stays the default (docs development/WINDOWSERVER-MACHO.md). WS_DARWIN_ON_BSD: the same sequenced packets as native clients.
 MACHO_ARCH ?= x86_64
 macho: WindowServer.macho
-WindowServer.macho: $(CORE) src/indicator.c $(FAMILIES) src/backend_bridge.c src/hid_input.c src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(HDRS) include/ws_display.h $(IOKIT)/include/pear_hid_usage.h src/WindowServer.entitlements
-	$(CC) -arch $(MACHO_ARCH) -mmacosx-version-min=14.0 $(CFLAGS) -DWS_DARWIN_ON_BSD -DWS_KMS -DWS_BRIDGE -I$(IOKIT)/include -o $@ $(CORE) src/indicator.c $(FAMILIES) src/backend_bridge.c src/hid_input.c src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(LDLIBS) -lz -framework CoreFoundation -framework IOKit
+WindowServer.macho: $(CORE) src/indicator.c $(FAMILIES) src/backend_bridge.c src/hid_input.c src/mach_front.c src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(HDRS) include/ws_display.h include/ws_mach_front.h $(IOKIT)/include/pear_hid_usage.h src/WindowServer.entitlements
+	$(CC) -arch $(MACHO_ARCH) -mmacosx-version-min=14.0 $(CFLAGS) -DWS_DARWIN_ON_BSD -DWS_KMS -DWS_BRIDGE -DWS_MACH_SERVICES -I$(IOKIT)/include -o $@ $(CORE) src/indicator.c $(FAMILIES) src/backend_bridge.c src/hid_input.c src/mach_front.c src/wsd.c src/glass_gpu.c $(METAL)/client/pmwc.c $(LDLIBS) -lz -framework CoreFoundation -framework IOKit
 	codesign -f -s - --entitlements src/WindowServer.entitlements $@
 
 # The display helper of a WindowServer that is a Mac program (display/displayd.c, include/ws_display.h), FreeBSD: kms needs libdrm, .fb the vt(4) framebuffer, .mem is a display in memory for tests.
