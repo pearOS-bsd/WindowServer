@@ -71,20 +71,9 @@ jobs:
           path: "*.png"
           if-no-files-found: warn
 
-  # WindowServer as a Mac program (test/macho): it and its protocol tests build as x86_64 Mach-O.  They run on pearOS only (sh test/macho/check.sh): macOS has no
-  # sequenced-packet local sockets, and this runner no darwinator.
-  macho:
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with: { repository: pearOS-bsd/SkyLight, path: SkyLight }
-      - name: the SkyLight branch of the same name, when there is one (a change across both repositories)
-        run: git -C SkyLight fetch -q --depth 1 origin "$GITHUB_REF_NAME" && git -C SkyLight checkout -q FETCH_HEAD || true
-      - uses: actions/checkout@v4
-        with: { repository: pearOS-bsd/Metal, path: Metal }
-      - name: Build
+      # WindowServer as a Mac program (test/macho): it and its protocol tests build as x86_64 Mach-O.  They run on pearOS only (sh test/macho/check.sh): macOS has no
+      # sequenced-packet local sockets, and this runner no darwinator.  (A step of this job: a second macOS runner was hard to get.)
+      - name: Build as the Mac program of pearOS (x86_64)
         run: |
           SKYLIGHT=$PWD/SkyLight METAL=$PWD/Metal sh test/macho/build.sh "$RUNNER_TEMP/macho"
           file "$RUNNER_TEMP/macho/WindowServer" | grep "Mach-O 64-bit executable x86_64"
