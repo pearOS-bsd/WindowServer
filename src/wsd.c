@@ -145,10 +145,16 @@ static void render_frame(ws_surface *dst, int with_cursor)
 		if (r == 0) { metal_failures = 0; done = 1; }
 		else if (r < 0 && ++metal_failures >= 3) { fprintf(stderr, "WindowServer: the Metal compositor keeps failing, falling back to software\n"); wsm_destroy(metalc); metalc = NULL; }
 		if (r != 0 && getenv("WSD_METAL_DEBUG")) fprintf(stderr, "WindowServer: software frame: %s\n", wsm_unsupported(metalc));
-		if (getenv("WSD_METAL_STATS") && metalc && r == 0) { struct ws_metal_times t; wsm_times(metalc, &t); fprintf(stderr, "metal frame: encode %.2f wait %.2f copy %.2f GPU %.2f ms\n", t.encode_ms, t.wait_ms, t.copy_ms, t.gpu_ms); }
+		if (getenv("WSD_METAL_STATS") && metalc && r == 0) { struct ws_metal_times t; wsm_times(metalc, &t); fprintf(stderr, "metal frame: encode %.2f wait %.2f copy %.2f GPU %.2f ms upload %.2f n %d kB %zu new %.2f n %d field %.2f glass %d rect %dx%d begin %.2f check %.2f walk %.2f cb %.2f cmp %.2f\n", t.encode_ms, t.wait_ms, t.copy_ms, t.gpu_ms, t.upload_ms, t.uploads, t.upload_bytes / 1024, t.new_ms, t.news, t.field_ms, t.glass, t.w, t.h, t.begin_ms, t.check_ms, t.walk_ms, t.cb_ms, t.cmp_ms); }
 	}
 #endif
-	if (!done) ws_compose_scene(srv, dst);
+	if (!done) {
+		struct timespec a, b;
+		clock_gettime(CLOCK_MONOTONIC, &a);
+		ws_compose_scene(srv, dst);
+		clock_gettime(CLOCK_MONOTONIC, &b);
+		if (getenv("WSD_METAL_STATS")) fprintf(stderr, "sw frame: %.2f ms\n", (b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6);
+	}
 	if (ws_ind_mask()) {                                       /* the privacy indicator: above every window, every frame */
 		int sc = dst->w >= 2560 ? 2 : 1;
 		ws_ind_draw(dst, sc);

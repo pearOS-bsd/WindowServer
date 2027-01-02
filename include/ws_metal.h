@@ -7,7 +7,12 @@
 #include "ws.h"
 
 typedef struct ws_metal ws_metal;
-struct ws_metal_times { double encode_ms, wait_ms, copy_ms, gpu_ms; };
+struct ws_metal_times {
+	double encode_ms, wait_ms, copy_ms, gpu_ms;
+	double upload_ms, new_ms, field_ms;	/* parts of encode_ms: window pixels into textures, new textures, the distance fields of grouped glass */
+	double begin_ms, check_ms, cb_ms, walk_ms, cmp_ms;
+	int uploads, news, glass; size_t upload_bytes; int w, h;	/* w, h: the rectangle drawn */
+};
 
 /* metallib: compositor.metal compiled; NULL: compositor.metallib beside the program, else compositor.metal beside it, compiled at start.  NULL when Metal cannot be used. */
 ws_metal *wsm_create(const char *metallib);

@@ -287,6 +287,8 @@ Being moved, not the default.  `sh test/macho/build.sh DIR` on macOS builds the 
 `make macho` builds the server with the `-b bridge` display backend, which needs the FreeBSD helper (`gmake WindowServerDisplay`, `include/ws_display.h`).
 It takes the keyboard, mouse and touchpad as the Mac's window server does, by hosting the HID event system of IOKit.framework (`src/hid_input.c`); the devices come from
 `pear-hid-evdev` (pearOS-bsd/IOKit `hid-evdev`), and the IOKit checkout is next to this one (`IOKIT=`).  See pearOS-bsd/docs `development/WINDOWSERVER-INPUT.md`.
+Both builds (`make macho`, and `macho-bsd.sh` on FreeBSD) have the Metal compositor (`src/compositor_metal.m`, `compositor.metal` beside the program), chosen with `WSD_COMPOSITOR=metal` (the image: `wsbsd_compositor="metal"` in `/etc/pearos.conf`); the software compositor is the default and the fallback.  `WSD_METAL_STATS=1` prints the parts of every frame's time.
+
 Stages, results and what is missing: pearOS-bsd/docs `development/WINDOWSERVER-MACHO.md`.
 
 ## Core Animation

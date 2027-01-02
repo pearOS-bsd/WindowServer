@@ -20,7 +20,10 @@ struct quad_args { float size[2], drawn[2], opacity, radius, brightness, invert;
 struct layer { const uint8_t *px; int w, h; uint32_t buffer_id, gen; uint8_t *sent; };	/* sent: what the texture holds */
 struct wtex { ws_wid id; int seen; id<MTLTexture> t[3]; struct layer l[3]; };	/* 0 content, 1 under the glass, 2 shadow */
 
+struct spare { id<MTLTexture> t; MTLPixelFormat f; int w, h, mipmapped; unsigned frame; };
+
 struct ws_metal {
+	struct spare *spare; size_t nspare, capspare; unsigned frame;
 	id<MTLDevice> dev; id<MTLCommandQueue> queue; id<MTLLibrary> lib, qc;
 	id<MTLRenderPipelineState> window, plain_window, fill, copy, blur, under, vibrant, glass, glass_group;
 	id<MTLTexture> target; id<MTLBuffer> out; int w, h;
@@ -108,11 +111,14 @@ const char *wsm_describe(const ws_metal *m) { return m->desc; }
 void wsm_times(const ws_metal *m, struct ws_metal_times *t) { *t = m->times; }
 const char *wsm_unsupported(const ws_metal *m) { return m->why ? m->why : ""; }
 
+static void spare_trim(ws_metal *m, unsigned keep);
 static void drop(struct wtex *x) { for (int i = 0; i < 3; i++) { [x->t[i] release]; free(x->l[i].sent); } }
 
 void wsm_destroy(ws_metal *m)
 {
 	if (!m) return;
+	spare_trim(m, 0);
+	free(m->spare);
 	for (size_t i = 0; i < m->ntex; i++) drop(&m->tex[i]);
 	free(m->tex);
 	[m->target release]; [m->out release];
@@ -126,7 +132,10 @@ static id<MTLTexture> new_texture(ws_metal *m, MTLPixelFormat f, int w, int h, i
 	MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:f width:(NSUInteger)w height:(NSUInteger)h mipmapped:mipmapped ? YES : NO];
 	d.usage = usage;
 	if (private) d.storageMode = MTLStorageModePrivate;
-	return [m->dev newTextureWithDescriptor:d];
+	double t0 = now_ms();
+	id<MTLTexture> t = [m->dev newTextureWithDescriptor:d];
+	m->times.new_ms += now_ms() - t0; m->times.news++;
+	return t;
 }
 
 /* ---- the window textures ---- */
@@ -145,21 +154,36 @@ static struct wtex *texture_of(ws_metal *m, ws_wid id)
 }
 
 /* The software compositor reads a window's pixels whenever it draws an area again, so a program that changes pixels outside the damage it reported (a picture that arrives late) shows up with the next
- * redraw of that area.  A texture is a copy: it follows when the rows of the window's damage and of the frame's are compared with what was sent, and what differs is sent again. */
+ * redraw of that area.  A texture is a copy: it follows when the rows of the window's damage and of the frame's are compared with what was sent, and what differs is sent again.  The whole window is
+ * compared when the server marks it as damaged entirely or its buffer is another one (a double buffered window takes turns): most of its pixels are usually the same, and sending them all again cost
+ * more than the rest of the frame (a replaceRegion is a copy to the GPU). */
+static void send_rows(ws_metal *m, struct wtex *x, int i, const ws_surface *s, int x0, int y0, int x1, int y1)
+{
+	struct layer *l = &x->l[i];
+	double t0 = now_ms();
+	[x->t[i] replaceRegion:MTLRegionMake2D((NSUInteger)x0, (NSUInteger)y0, (NSUInteger)(x1 - x0), (NSUInteger)(y1 - y0)) mipmapLevel:0 withBytes:s->px + (size_t)y0 * s->stride + (size_t)x0 * 4 bytesPerRow:s->stride];
+	if (l->sent) for (int y = y0; y < y1; y++) memcpy(l->sent + ((size_t)y * s->w + x0) * 4, s->px + (size_t)y * s->stride + (size_t)x0 * 4, (size_t)(x1 - x0) * 4);
+	m->times.upload_ms += now_ms() - t0; m->times.uploads++; m->times.upload_bytes += (size_t)(x1 - x0) * (y1 - y0) * 4;
+}
+
+#define BAND 64		/* rows compared by one thread at a time */
+#define JOIN 16		/* runs of changed rows closer than this are sent together: one request each */
 static void upload(ws_metal *m, struct wtex *x, int i, const ws_surface *s, uint32_t buffer_id, uint32_t gen, int all, const ws_rect *damage, const ws_rect *frame)
 {
 	struct layer *l = &x->l[i];
 	if (!s || !s->px || s->w <= 0 || s->h <= 0) return;
+	int fresh = 0;
 	if (!x->t[i] || l->w != s->w || l->h != s->h) {
 		[x->t[i] release];
 		x->t[i] = new_texture(m, MTLPixelFormatBGRA8Unorm, s->w, s->h, 0, MTLTextureUsageShaderRead, 0);
 		free(l->sent); l->sent = malloc((size_t)s->w * s->h * 4);
-		all = 1;
+		fresh = 1;
 	}
 	if (l->px != s->px || l->buffer_id != buffer_id || l->gen != gen) all = 1;
 	l->px = s->px; l->w = s->w; l->h = s->h; l->buffer_id = buffer_id; l->gen = gen;
 	int x0 = 0, y0 = 0, x1 = s->w, y1 = s->h;
-	if (!all && l->sent) {
+	if (fresh || !l->sent) { send_rows(m, x, i, s, x0, y0, x1, y1); return; }
+	if (!all) {
 		x0 = s->w; y0 = s->h; x1 = 0; y1 = 0;
 		for (int k = 0; k < 2; k++) {
 			const ws_rect *q = k ? frame : damage;
@@ -168,14 +192,28 @@ static void upload(ws_metal *m, struct wtex *x, int i, const ws_surface *s, uint
 			if (q->x + q->w > x1) x1 = q->x + q->w; if (q->y + q->h > y1) y1 = q->y + q->h;
 		}
 		if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > s->w) x1 = s->w; if (y1 > s->h) y1 = s->h;
-		if (x1 <= x0 || y1 <= y0) return;
-		size_t row = (size_t)(x1 - x0) * 4;
-		while (y0 < y1 && !memcmp(s->px + (size_t)y0 * s->stride + (size_t)x0 * 4, l->sent + ((size_t)y0 * s->w + x0) * 4, row)) y0++;
-		while (y1 > y0 && !memcmp(s->px + (size_t)(y1 - 1) * s->stride + (size_t)x0 * 4, l->sent + ((size_t)(y1 - 1) * s->w + x0) * 4, row)) y1--;
-		if (y1 <= y0) return;
 	}
-	[x->t[i] replaceRegion:MTLRegionMake2D((NSUInteger)x0, (NSUInteger)y0, (NSUInteger)(x1 - x0), (NSUInteger)(y1 - y0)) mipmapLevel:0 withBytes:s->px + (size_t)y0 * s->stride + (size_t)x0 * 4 bytesPerRow:s->stride];
-	if (l->sent) for (int y = y0; y < y1; y++) memcpy(l->sent + ((size_t)y * s->w + x0) * 4, s->px + (size_t)y * s->stride + (size_t)x0 * 4, (size_t)(x1 - x0) * 4);
+	if (x1 <= x0 || y1 <= y0) return;
+	double c0 = now_ms();
+	size_t row = (size_t)(x1 - x0) * 4, rows = (size_t)(y1 - y0);
+	uint8_t *changed = calloc(rows, 1);
+	if (!changed) { send_rows(m, x, i, s, x0, y0, x1, y1); return; }
+	const uint8_t *now = s->px + (size_t)y0 * s->stride + (size_t)x0 * 4, *was = l->sent + ((size_t)y0 * s->w + x0) * 4;
+	size_t stride = s->stride, was_stride = (size_t)s->w * 4, bands = (rows + BAND - 1) / BAND;
+	void (^band)(size_t) = ^(size_t b) {
+		for (size_t y = b * BAND; y < rows && y < (b + 1) * BAND; y++) changed[y] = memcmp(now + y * stride, was + y * was_stride, row) != 0;
+	};
+	if (bands > 2) dispatch_apply(bands, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), band);
+	else for (size_t b = 0; b < bands; b++) band(b);
+	m->times.cmp_ms += now_ms() - c0;
+	for (size_t y = 0; y < rows;) {
+		if (!changed[y]) { y++; continue; }
+		size_t end = y + 1, gap = 0;
+		for (size_t q = end; q < rows && gap < JOIN; q++) { if (changed[q]) { end = q + 1; gap = 0; } else gap++; }
+		send_rows(m, x, i, s, x0, y0 + (int)y, x1, y0 + (int)end);
+		y = end;
+	}
+	free(changed);
 }
 
 /* ---- passes ---- */
@@ -210,10 +248,30 @@ static void copy_region(ws_metal *m, id<MTLTexture> from, ws_rect r, id<MTLTextu
 	[b endEncoding];
 }
 
-/* a texture of this frame, released when the command buffer has finished with it */
+/* A texture for the time of one frame.  Making one is a round trip to the GPU's side (10 ms a frame for the four glass shapes of a desktop in the VM), and the next frame asks for the same sizes:
+ * they are kept.  Whoever takes one writes all of it before reading. */
 static id<MTLTexture> scratch(ws_metal *m, MTLPixelFormat f, int w, int h, int mipmapped)
 {
-	return [new_texture(m, f, w, h, mipmapped, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, f == MTLPixelFormatBGRA8Unorm) autorelease];
+	for (size_t i = 0; i < m->nspare; i++) {
+		struct spare *p = &m->spare[i];
+		if (p->frame != m->frame && p->f == f && p->w == w && p->h == h && p->mipmapped == mipmapped) { p->frame = m->frame; return p->t; }
+	}
+	id<MTLTexture> t = new_texture(m, f, w, h, mipmapped, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, f == MTLPixelFormatBGRA8Unorm);
+	if (m->nspare == m->capspare) {
+		size_t cap = m->capspare ? m->capspare * 2 : 32;
+		struct spare *p = realloc(m->spare, cap * sizeof *p);
+		if (!p) return [t autorelease];
+		m->spare = p; m->capspare = cap;
+	}
+	m->spare[m->nspare++] = (struct spare){ t, f, w, h, mipmapped, m->frame };
+	return t;
+}
+
+/* those not asked for in the last frames go: every one after a frame of another shape would otherwise stay */
+static void spare_trim(ws_metal *m, unsigned keep)
+{
+	for (size_t i = m->nspare; i-- > 0;)
+		if (m->frame - m->spare[i].frame >= keep) { [m->spare[i].t release]; m->spare[i] = m->spare[--m->nspare]; }
 }
 
 /* the Gaussian of src (w x h) into dst, through a temporary */
@@ -368,13 +426,16 @@ static void glass(ws_metal *m, const ws_glass *g, int ox, int oy, id<MTLTexture>
 		float *fd = malloc((size_t)W * H * 16);
 		field = scratch(m, MTLPixelFormatRGBA16Float, W, H, 0);
 		if (fd && field) {
+			double t0 = now_ms();
 			ws_glass_field(g, ox, oy, x0, y0, W, H, fd);
 			uint16_t *hf = (uint16_t *)fd;		/* in place: a half is smaller than the float it replaces */
 			for (size_t q = 0; q < (size_t)W * H * 4; q++) hf[q] = half_of(fd[q]);
 			[field replaceRegion:MTLRegionMake2D(0, 0, (NSUInteger)W, (NSUInteger)H) mipmapLevel:0 withBytes:hf bytesPerRow:(NSUInteger)W * 8];
+			m->times.field_ms += now_ms() - t0;
 		} else group = 0;
 		free(fd);
 	}
+	m->times.glass++;
 	uint8_t u[320]; ws_glass_block(g, sw, sh, W, H, u);
 	float cx = sx + sw / 2.0f - x0, cy = sy + sh / 2.0f - y0, edr = 1;
 	float px[6] = { 0, (float)W, 0, (float)W, (float)W, 0 }, py[6] = { 0, 0, (float)H, 0, (float)H, (float)H }, vx[6][8];
@@ -424,7 +485,14 @@ static void check(void *ctx, const ws_visit *v)
 	}
 }
 
+static void draw_window_in(void *ctx, const ws_visit *v);
 static void draw_window(void *ctx, const ws_visit *v)
+{
+	double t0 = now_ms();
+	draw_window_in(ctx, v);
+	((struct frame *)ctx)->m->times.cb_ms += now_ms() - t0;
+}
+static void draw_window_in(void *ctx, const ws_visit *v)
 {
 	struct frame *f = ctx; ws_metal *m = f->m;
 	struct wtex *x = texture_of(m, v->id);
@@ -494,13 +562,19 @@ int wsm_render(ws_metal *m, ws_server *s, ws_surface *screen)
 		}
 		if (m->stale) ws_server_force_full(s);
 		ws_rect d;
+		double b0 = now_ms();
 		if (!ws_server_frame_begin(s, screen, &d)) return 0;
+		double b1 = now_ms();
 		struct frame f = { m, d, NULL, 0 };
 		do { f.grow_only = 0; ws_server_walk(s, check, &f); } while (f.grow_only && !f.why);
 		if (f.why) { m->why = f.why; m->stale = 1; ws_server_force_full(s); return 1; }
 		d = f.d;
 
 		double t0 = now_ms();
+		memset(&m->times, 0, sizeof m->times);
+		m->times.begin_ms = b1 - b0; m->times.check_ms = t0 - b1;
+		m->frame++;
+		spare_trim(m, 8);
 		m->cb = [m->queue commandBuffer]; m->enc = nil; m->clip = d;
 		for (size_t i = 0; i < m->ntex; i++) m->tex[i].seen = 0;
 		float rgb[3]; ws_server_desktop_color(s, rgb);
@@ -509,7 +583,9 @@ int wsm_render(ws_metal *m, ws_server *s, ws_surface *screen)
 		[m->enc setRenderPipelineState:m->fill];
 		[m->enc setFragmentBytes:color length:sizeof color atIndex:0];
 		quad(m, (float)d.x, (float)d.y, (float)d.w, (float)d.h, 0, 0);
+		double w0 = now_ms();
 		ws_server_walk(s, draw_window, &f);
+		m->times.walk_ms = now_ms() - w0;
 		pass_end(m);
 		id<MTLBlitCommandEncoder> b = [m->cb blitCommandEncoder];
 		[b copyFromTexture:m->target sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake((NSUInteger)d.x, (NSUInteger)d.y, 0) sourceSize:MTLSizeMake((NSUInteger)d.w, (NSUInteger)d.h, 1)
@@ -528,7 +604,7 @@ int wsm_render(ws_metal *m, ws_server *s, ws_surface *screen)
 		const uint8_t *from = m->out.contents;
 		for (int y = 0; y < d.h; y++) memcpy(screen->px + (size_t)(d.y + y) * screen->stride + (size_t)d.x * 4, from + (size_t)y * d.w * 4, (size_t)d.w * 4);
 		double t3 = now_ms();
-		m->times = (struct ws_metal_times){ t1 - t0, t2 - t1, t3 - t2, (m->cb.GPUEndTime - m->cb.GPUStartTime) * 1e3 };
+		m->times.encode_ms = t1 - t0; m->times.wait_ms = t2 - t1; m->times.copy_ms = t3 - t2; m->times.gpu_ms = (m->cb.GPUEndTime - m->cb.GPUStartTime) * 1e3; m->times.w = d.w; m->times.h = d.h;
 		m->cb = nil; m->stale = 0;
 		ws_server_frame_end(s, screen, d);
 		return 0;
